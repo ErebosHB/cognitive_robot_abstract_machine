@@ -22,6 +22,7 @@ from krrood.ormatic.utils import create_engine
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MassDensity,
     Ripeness,
+    RipenessStage,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Avocado,
@@ -142,6 +143,8 @@ def cutting() -> Iterator[ModuleType]:
         "adhesion",
         "fruit_material",
         "appearance",
+        "cutting_demo",
+        "export_ripeness_to_usd",
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(DemoPaths().demo_directory()))
@@ -2187,6 +2190,20 @@ def part_prims(
             )
 
 
+def painting_file(mesh: Any) -> Path:
+    """
+    :param mesh: The prim of a painted part's mesh on a stage.
+    :return: The image the material bound to it shows as its diffuse colour.
+    """
+    pxr = pytest.importorskip("pxr")
+    material, _ = pxr.UsdShade.MaterialBindingAPI(mesh).ComputeBoundMaterial()
+    surface = pxr.UsdShade.Shader(material.GetSurfaceOutput().GetConnectedSource()[0])
+    painting = pxr.UsdShade.Shader(
+        surface.GetInput("diffuseColor").GetConnectedSource()[0]
+    )
+    return Path(painting.GetInput("file").Get().resolvedPath)
+
+
 def test_painted_parts_show_their_paintings_on_the_stage(stage_of_painted_fruit):
     """
     Every part's mesh is bound to a preview surface whose diffuse colour reads its
@@ -2204,16 +2221,8 @@ def test_painted_parts_show_their_paintings_on_the_stage(stage_of_painted_fruit)
         assert len(coordinates.Get()) == points
         assert mesh.GetNormalsInterpolation() == pxr.UsdGeom.Tokens.vertex
         assert len(mesh.GetNormalsAttr().Get()) == points
-        material, _ = pxr.UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
-        surface = pxr.UsdShade.Shader(
-            material.GetSurfaceOutput().GetConnectedSource()[0]
-        )
-        painting = pxr.UsdShade.Shader(
-            surface.GetInput("diffuseColor").GetConnectedSource()[0]
-        )
-        written = painting.GetInput("file").Get().resolvedPath
         assert np.array_equal(
-            np.asarray(image.open(written).convert("RGB")),
+            np.asarray(image.open(painting_file(prim)).convert("RGB")),
             look.tissues[part.material].colour,
         )
 
@@ -2393,6 +2402,145 @@ def test_semantic_digital_twin_reads_the_painted_pieces_back(
         assert len(painted) == len(piece.parts)
 
 
+# %% every stage of ripeness side by side on a stage
+
+
+@dataclass(kw_only=True)
+class RipenessLineupOnStage:
+    """
+    The lineup of a whole avocado at each stage of ripeness, written to a file and read
+    back.
+    """
+
+    lineup: Any
+    """
+    The lineup.
+    """
+
+    stage: Any
+    """
+    The stage of its file, read back.
+    """
+
+    path: Path
+    """
+    Its file.
+    """
+
+
+@pytest.fixture(scope="module")
+def ripeness_lineup_on_stage(
+    cutting: ModuleType, tmp_path_factory: pytest.TempPathFactory
+) -> RipenessLineupOnStage:
+    """
+    The lineup of :class:`RipenessLineupOnStage`, grown from seed 5; skipped where USD
+    is not installed.
+    """
+    usd = pytest.importorskip("pxr.Usd")
+    export_ripeness_to_usd = importlib.import_module("export_ripeness_to_usd")
+    lineup = export_ripeness_to_usd.RipenessLineup(pit_seed=5)
+    path = tmp_path_factory.mktemp("lineup") / "avocado_ripeness.usda"
+    lineup.write(path=path)
+    return RipenessLineupOnStage(
+        lineup=lineup, stage=usd.Stage.Open(str(path)), path=path
+    )
+
+
+def lineup_avocados(
+    ripeness_lineup_on_stage: RipenessLineupOnStage,
+) -> dict[RipenessStage, Any]:
+    """
+    :param ripeness_lineup_on_stage: A lineup read back from its file.
+    :return: The rigid body of each avocado on its stage, by the stage of ripeness it is
+        labelled with; one body per stage.
+    """
+    pxr = pytest.importorskip("pxr")
+    bodies = [
+        prim
+        for prim in ripeness_lineup_on_stage.stage.Traverse()
+        if prim.HasAPI(pxr.UsdPhysics.RigidBodyAPI)
+    ]
+    avocados = {
+        RipenessStage[prim.GetAttribute("sdt:ripenessStage").Get().upper()]: prim
+        for prim in bodies
+    }
+    assert len(avocados) == len(bodies)
+    return avocados
+
+
+def test_lineup_holds_a_whole_avocado_from_the_middle_of_each_stage_of_ripeness(
+    ripeness_lineup_on_stage,
+):
+    """
+    The lineup holds one whole avocado at each stage of ripeness, as firm as the middle
+    of that stage.
+    """
+    texture_over_ripening = ripeness_lineup_on_stage.lineup.texture
+    avocados = lineup_avocados(ripeness_lineup_on_stage)
+    assert set(avocados) == set(RipenessStage)
+    for ripeness_stage, avocado in avocados.items():
+        assert avocado.GetAttribute("sdt:class").Get() == Avocado.__name__
+        assert avocado.GetAttribute("sdt:firmness").Get() == pytest.approx(
+            texture_over_ripening.firmness(ripeness=ripeness_stage.value.center()),
+            rel=1e-6,
+        )
+
+
+def test_lineup_lays_the_avocados_apart_in_a_row_on_one_floor_in_one_light(
+    ripeness_lineup_on_stage,
+):
+    """
+    The avocados lie apart in a row, from unripe to overripe, on the stage's one floor,
+    in its one physics scene, lit from all round and from one side once; the floors,
+    lights and physics scenes of their own stages are left out.
+    """
+    pxr = pytest.importorskip("pxr")
+    fruit_stage = importlib.import_module("fruit_stage")
+    avocados = lineup_avocados(ripeness_lineup_on_stage)
+    bounds = pxr.UsdGeom.BBoxCache(
+        pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.default_]
+    )
+    extents = [
+        bounds.ComputeWorldBound(avocados[ripeness_stage]).ComputeAlignedRange()
+        for ripeness_stage in RipenessStage
+    ]
+    for nearer, further in zip(extents, extents[1:]):
+        assert nearer.GetMax()[1] < further.GetMin()[1]
+    prims = list(ripeness_lineup_on_stage.stage.Traverse())
+    for kind in (pxr.UsdPhysics.Scene, pxr.UsdLux.DomeLight, pxr.UsdLux.DistantLight):
+        assert sum(prim.IsA(kind) for prim in prims) == 1
+    seen_colliders = [
+        prim.GetPath()
+        for prim in prims
+        if prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+        and pxr.UsdGeom.Imageable(prim).ComputePurpose() != pxr.UsdGeom.Tokens.guide
+    ]
+    assert seen_colliders == [pxr.Sdf.Path(fruit_stage.StagePath.FLOOR)]
+
+
+def test_lineup_shows_the_skin_of_a_riper_avocado_darker(ripeness_lineup_on_stage):
+    """
+    Each avocado's skin shows a painting written into the folder next to the lineup's
+    file, darker the riper the avocado.
+    """
+    image = pytest.importorskip("PIL.Image")
+    avocados = lineup_avocados(ripeness_lineup_on_stage)
+    paintings = []
+    for ripeness_stage in RipenessStage:
+        [skin] = [
+            part
+            for part in avocados[ripeness_stage].GetChildren()
+            if part.GetAttribute("sdt:class").Get() == Peel.__name__
+        ]
+        paintings.append(painting_file(skin))
+    folder = ripeness_lineup_on_stage.path.with_suffix("")
+    assert all(painting.is_relative_to(folder) for painting in paintings)
+    brightness = [
+        np.asarray(image.open(painting).convert("RGB")).mean() for painting in paintings
+    ]
+    assert np.all(np.diff(brightness) < 0)
+
+
 # %% the texture over ripening
 
 
@@ -2464,6 +2612,21 @@ def test_stage_follows_firmness(texture):
     for firmness in (defaults.overripe_firmness, 0.5 * defaults.overripe_firmness):
         ripeness = defaults.ripeness(firmness=firmness)
         assert ripeness.value.upper == Ripeness.scale.upper
+
+
+def test_firmness_undoes_ripeness(texture):
+    """
+    A fruit as ripe as one of some firmness between hard and overripe is that firm, and
+    where a stage of ripeness begins it is as firm as that stage begins.
+    """
+    defaults = texture.AvocadoTexture()
+    for firmness in np.geomspace(defaults.hard_firmness, defaults.overripe_firmness, 9):
+        ripeness = defaults.ripeness(firmness=firmness)
+        assert defaults.firmness(ripeness=ripeness.value.lower) == pytest.approx(
+            firmness
+        )
+    for stage, firmness in defaults.stage_firmness.items():
+        assert defaults.firmness(ripeness=stage.value.lower) == pytest.approx(firmness)
 
 
 def test_same_seed_gives_the_same_fruit(texture):

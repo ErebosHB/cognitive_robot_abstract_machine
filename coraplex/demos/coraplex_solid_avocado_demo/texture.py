@@ -236,6 +236,22 @@ class AvocadoTexture:
         )
         return min(1.0, max(0.0, share))
 
+    @property
+    def boundary_firmness(self) -> dict[float, float]:
+        """
+        The firmness in newtons at the start of ripening, where each later stage of
+        ripeness begins and at the end of ripening, by those positions on
+        :attr:`Ripeness.scale`.
+        """
+        return {
+            Ripeness.scale.lower: self.hard_firmness,
+            **{
+                stage.value.lower: stage_firmness
+                for stage, stage_firmness in self.stage_firmness.items()
+            },
+            Ripeness.scale.upper: self.overripe_firmness,
+        }
+
     def ripeness(self, *, firmness: float) -> Ripeness:
         """
         :param firmness: The firmness of a fruit, in newtons.
@@ -243,23 +259,29 @@ class AvocadoTexture:
             :attr:`hard_firmness` to its end at :attr:`overripe_firmness`, entering each
             stage at its :attr:`stage_firmness`; log-linear in between, clipped.
         """
-        points = sorted(
-            [
-                (self.hard_firmness, Ripeness.scale.lower),
-                *(
-                    (stage_firmness, stage.value.lower)
-                    for stage, stage_firmness in self.stage_firmness.items()
-                ),
-                (self.overripe_firmness, Ripeness.scale.upper),
-            ],
-            reverse=True,
-        )
+        boundaries = self.boundary_firmness
+        positions = sorted(boundaries)
         position = np.interp(
             -math.log(firmness),
-            [-math.log(point_firmness) for point_firmness, _ in points],
-            [point_position for _, point_position in points],
+            [-math.log(boundaries[boundary]) for boundary in positions],
+            positions,
         )
         return Ripeness(value=singleton(float(position)).simple_sets[0])
+
+    def firmness(self, *, ripeness: float) -> float:
+        """
+        :param ripeness: How far a fruit has ripened, on :attr:`Ripeness.scale`.
+        :return: How firm it is, in newtons, as :meth:`ripeness` relates the two.
+        """
+        boundaries = self.boundary_firmness
+        positions = sorted(boundaries)
+        return math.exp(
+            np.interp(
+                ripeness,
+                positions,
+                [math.log(boundaries[boundary]) for boundary in positions],
+            )
+        )
 
 
 # %% the texture of one fruit

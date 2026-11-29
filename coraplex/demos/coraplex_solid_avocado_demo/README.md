@@ -349,6 +349,23 @@ Only the pieces go into the file: the knife, the poles and the spoon do not, so 
 the poles held fall onto the floor once the simulation plays, and the segments of a
 peeled strip are no longer joined by hinges.
 
+### Every stage of ripeness side by side
+
+To look at the avocado itself at every ripeness, `export_ripeness_to_usd.py` writes a
+whole avocado for each stage of ripeness in a row on one floor, from unripe to overripe,
+each as firm as the middle of its stage (about 89, 20 and 8 N):
+
+```bash
+python export_ripeness_to_usd.py            # writes avocado_ripeness.usda
+python export_ripeness_to_usd.py --seed 3   # another pit and look, the same for all three
+```
+
+Open `avocado_ripeness.usda` in Isaac Sim. The avocados lie under `/World/unripe`,
+`/World/ripe` and `/World/overripe`. Each is a stage of its own in the folder
+`avocado_ripeness/` next to it, which can also be opened alone. All three grow from one
+seed, so only their ripeness tells them apart: the colour of the skin, their labels and
+how softly they collide.
+
 ## How it works
 
 MuJoCo cannot split a body while it simulates. So `cutting.py` (`CuttableFruit`) keeps
@@ -385,6 +402,7 @@ of the other pieces.
 | `fruit_world.py`                 | The pieces as a `semantic_digital_twin` world.           |
 | `fruit_stage.py`                 | The pieces of that world as a USD stage for Isaac Sim.   |
 | `export_to_usd.py`               | Run a demonstration and write its pieces to USD.         |
+| `export_ripeness_to_usd.py`      | Write a whole avocado at each stage of ripeness to USD.  |
 | `fruit_world_publisher.py`       | The pieces' world published on ROS 2.                    |
 | `publish_on_ros.py`              | Run a demonstration and publish its pieces on ROS 2.     |
 | `demonstrations.py`              | The four demonstrations, chosen by name.                 |
@@ -407,8 +425,9 @@ BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there.
 `test/coraplex_test/test_avocado_cutting.py` covers cutting, holding, separating,
 scooping, hinges, gripping, the random pit, the texture over ripening, adhesion,
 bruising, the knife's and spoon's resistance, how the avocado looks, the world, its
-annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob and
-the USD stage, which the semantic digital twin's USD parser reads back; the USD
+annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob,
+the USD stage, which the semantic digital twin's USD parser reads back, and the avocado
+at every stage of ripeness side by side on one; the USD
 and KnowRob tests are skipped where `usd-core` or KnowRob is not installed. All four demos also run headless in the CI matrix of
 `.github/workflows/examples_and_demos.yml`.
 
