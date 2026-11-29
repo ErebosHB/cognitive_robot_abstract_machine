@@ -51,6 +51,12 @@ class DrawnQuantity(IntEnum):
     How the fruit's properties differ from those of other fruits as firm.
     """
 
+    APPEARANCE = 2
+    """
+    The pattern of the fruit's skin, flesh and pit, and how far its colour strays from
+    what its ripeness gives.
+    """
+
     def generator(self, *, seed: int) -> np.random.Generator:
         """
         :param seed: The seed of a fruit.

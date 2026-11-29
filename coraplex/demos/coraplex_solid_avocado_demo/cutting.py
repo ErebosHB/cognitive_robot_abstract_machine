@@ -15,9 +15,10 @@ import numpy as np
 import trimesh
 
 from adhesion import Adhesion
+from appearance import AvocadoAppearance, FruitLook, PartSurface
 from exceptions import FruitPartNotFound, FruitPartNotSolid, PiecesNotHinged
 from fruit_material import FruitMaterial
-from texture import FruitTexture
+from texture import DrawnQuantity, FruitTexture
 
 # %% planes and knives
 
@@ -893,6 +894,11 @@ class CuttableFruit:
     sticks to nothing and whose flesh bruises nowhere.
     """
 
+    appearance: AvocadoAppearance | None = None
+    """
+    How the fruit looks; None for a fruit whose parts each have one plain colour.
+    """
+
     touching_distance: float = 0.001
     """
     How close in metres the parts of two pieces have to lie to touch, so that a piece
@@ -985,6 +991,12 @@ class CuttableFruit:
     How many pieces cuts have made so far, which numbers the next one.
     """
 
+    look: FruitLook | None = field(init=False, default=None)
+    """
+    How this fruit looks, painted for its seed and ripeness, if it has an
+    :attr:`appearance`.
+    """
+
     def __post_init__(self) -> None:
         """
         Read the whole fruit, the first of :attr:`pieces`, from :attr:`model`.
@@ -1033,12 +1045,76 @@ class CuttableFruit:
         self.core = np.mean(core_bounds, axis=(0, 1))
         self.reach = 2 * float(np.linalg.norm(highest - lowest))
         mujoco.mj_forward(self.model, self.data)
+        if self.appearance is not None:
+            self.paint(body=body, appearance=self.appearance)
         if self.reaches_holder(self.pieces[0], self.pose_of(self.pieces[0])):
             for joint in body.joints:
                 self.spec.delete(joint)
             self.model, self.data = self.spec.recompile(self.model, self.data)
             mujoco.mj_forward(self.model, self.data)
         self.soften_contacts()
+
+    def paint(self, *, body: mujoco.MjsBody, appearance: AvocadoAppearance) -> None:
+        """
+        Paint the whole fruit as it looks for its seed and ripeness: set :attr:`look`,
+        let the materials of its parts show their paintings, and give the parts' geoms
+        meshes that say where in them each corner lies.
+
+        :param body: The whole fruit's body in :attr:`spec`.
+        :param appearance: How avocados look.
+        """
+        whole = self.pieces[0]
+        if self.texture is None:
+            ripening, seed = appearance.unknown_ripening, appearance.seed
+        else:
+            ripening, seed = self.texture.ripeness.value.lower, self.texture.seed
+        self.look = FruitLook.from_solids(
+            appearance=appearance,
+            solids={part.material: part.solid for part in whole.parts},
+            ripening=ripening,
+            generator=DrawnQuantity.APPEARANCE.generator(seed=seed),
+        )
+        self.look.add_textures(
+            spec=self.spec,
+            material_names={
+                part.material: self.spec.find_default(part.geom_class).geom.material
+                for part in whole.parts
+            },
+        )
+        parts = {f"{self.body_name}_{part.material}": part for part in whole.parts}
+        for geom in body.geoms:
+            if geom.name not in parts:
+                continue
+            # The convex shapes the fruit collides through may share the part's mesh,
+            # which the painted one replaces under the same name, weighed the same way.
+            unpainted = self.spec.mesh(geom.meshname)
+            inertia = unpainted.inertia
+            self.spec.delete(unpainted)
+            painted = self.part_surface(part=parts[geom.name]).add_mesh(
+                spec=self.spec, name=geom.meshname
+            )
+            painted.inertia = inertia
+        self.model, self.data = self.spec.recompile(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+
+    @property
+    def sliding_friction(self) -> float:
+        """
+        How hard the convex shapes the pieces collide through resist sliding, as a
+        coefficient of friction.
+        """
+        return float(self.spec.find_default(self.collision_class).geom.friction[0])
+
+    def part_surface(self, *, part: FruitPart) -> PartSurface:
+        """
+        :param part: A part of a piece of this fruit.
+        :return: The part's surface, painted as :attr:`look` paints it if there is one.
+        """
+        if self.look is None:
+            return PartSurface.from_triangle_mesh(
+                mesh=FruitPart.triangle_mesh_of(part.solid)
+            )
+        return self.look.part_surface(material=part.material, solid=part.solid)
 
     def soften_contacts(self) -> None:
         """
@@ -1483,7 +1559,7 @@ class CuttableFruit:
         ]
         carved = self.new_piece(taken)
         self.replace(piece, rest, pose, self.is_held(piece))
-        self.add_body(carved, pose, held=False)
+        self.add_body(piece=carved, pose=pose, held=False)
         self.pieces.append(carved)
         self.recompile([(carved, pose), *((remaining, pose) for remaining in rest)])
         return carved
@@ -1992,14 +2068,16 @@ class CuttableFruit:
             self.spec.delete(self.spec.mesh(mesh_name))
         for successor in successors:
             self.add_body(
-                successor, pose, stuck or self.reaches_holder(successor, pose)
+                piece=successor,
+                pose=pose,
+                held=stuck or self.reaches_holder(successor, pose),
             )
         index = self.pieces.index(piece)
         self.pieces[index : index + 1] = successors
         for adhesion in carried:
             self.carry_over(adhesion=adhesion, replaced=piece, successors=successors)
 
-    def add_body(self, piece: FruitPiece, pose: BodyPose, held: bool) -> None:
+    def add_body(self, *, piece: FruitPiece, pose: BodyPose, held: bool) -> None:
         """
         Add a body for a piece to :attr:`spec`: a geom for each part and the convex
         shapes the piece collides through, which give under a press as the
@@ -2029,21 +2107,24 @@ class CuttableFruit:
         )
         if not held:
             body.add_freejoint(name=f"{piece.body_name}_free")
-        shapes = [
-            (f"{piece.body_name}_{part.material}", part.geom_class, mesh)
+        surfaces = [
+            (
+                f"{piece.body_name}_{part.material}",
+                part.geom_class,
+                self.part_surface(part=part),
+            )
             for part in piece.parts
-            for mesh in [FruitPart.triangle_mesh_of(part.solid)]
         ]
-        shapes.extend(
-            (f"{piece.body_name}_collision_{number}", self.collision_class, hull)
+        surfaces.extend(
+            (
+                f"{piece.body_name}_collision_{number}",
+                self.collision_class,
+                PartSurface.from_triangle_mesh(mesh=hull),
+            )
             for number, hull in enumerate(self.collision_shapes(piece))
         )
-        for name, geom_class, mesh in shapes:
-            self.spec.add_mesh(
-                name=name,
-                uservert=np.asarray(mesh.vertices, dtype=float).ravel(),
-                userface=np.asarray(mesh.faces, dtype=int).ravel(),
-            )
+        for name, geom_class, surface in surfaces:
+            surface.add_mesh(spec=self.spec, name=name)
             piece.mesh_names.append(name)
             body.add_geom(
                 self.spec.find_default(geom_class),

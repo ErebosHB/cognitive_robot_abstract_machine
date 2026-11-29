@@ -1,7 +1,8 @@
 """
 Runs a demonstration with the solid avocado headless and writes the pieces it ends with
 to a USD file that Isaac Sim can open and simulate, on a floor at the height of the
-cutting board.
+cutting board: painted, labelled, as soft as the avocado is ripe and stuck where it
+sticks.
 """
 
 from __future__ import annotations
@@ -26,8 +27,12 @@ def main(demonstration: Demonstration, output: Path, pit_seed: int | None) -> No
     """
     finished = demonstration.create(headless=True, pit_seed=pit_seed)
     finished.run()
-    stage = FruitStage(finished.fruit_world, floor_height=finished.board_size[2])
-    stage.write(output)
+    stage = FruitStage(
+        fruit_world=finished.fruit_world,
+        fruit=finished.fruit,
+        floor_height=finished.board_size[2],
+    )
+    stage.write(path=output)
     print(
         f"Wrote the {len(finished.fruit.pieces)} pieces the {demonstration} "
         f"demonstration ended with, its pit from seed {finished.pit_seed}, to {output}."

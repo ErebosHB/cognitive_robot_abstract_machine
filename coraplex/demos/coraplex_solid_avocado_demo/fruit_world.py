@@ -195,9 +195,7 @@ class FruitWorld:
             for part in piece.parts
         }
         ContactParameters.create_for_surface(
-            sliding_friction=float(
-                fruit.spec.find_default(fruit.collision_class).geom.friction[0]
-            )
+            sliding_friction=fruit.sliding_friction
         ).apply_to([body])
         annotation_type = (
             Avocado if piece.body_name == fruit.body_name else AvocadoPiece

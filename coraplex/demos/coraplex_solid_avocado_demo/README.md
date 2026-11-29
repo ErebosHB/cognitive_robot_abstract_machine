@@ -5,8 +5,10 @@ behaves like a real one: it has three solid parts, skin, flesh and pit, a knife 
 exactly where the blade goes through, a spoon scoops exactly what its bowl holds, and
 neither cuts the pit. Each piece cut off becomes a rigid body of its own that keeps
 moving physically, and every piece is also mirrored into a `semantic_digital_twin`
-`World`, so that planners and knowledge bases can reason about the pieces. The pieces a
-demonstration ends with can be written to USD and simulated further in Isaac Sim.
+`World`, so that planners and knowledge bases can reason about the pieces. The avocado is
+painted, skin, flesh and pit, and every piece looks like the part of the fruit it was cut
+from. The pieces a demonstration ends with can be written to USD and simulated further in
+Isaac Sim, painted, labelled and as soft as the avocado is ripe.
 
 | Demo                   | What happens                                                        |
 |------------------------|---------------------------------------------------------------------|
@@ -279,6 +281,22 @@ tests in `test_avocado_cutting.py` and in
 `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` are skipped where
 KnowRob is not installed.
 
+### How it looks
+
+Each demo paints its avocado (`appearance.py`): the skin pebbled, with pale dots while it
+is green, turning from green to purple-black as the avocado ripens; the flesh bright
+green just under the skin, turning yellow-green and then pale yellow deeper in, with
+fibres running from the stem to the base; the pit brown with lighter patches and darker
+veins. The paintings are drawn from noise, so every seed gives an avocado of its own,
+and its colour strays a little from what its ripeness gives, as real avocados do.
+
+Where a point of a piece lies in its material's painting follows from where it lies in
+the fruit: the skin and the pit by their turn round the long axis and their height, the
+flesh by its depth under the skin. So a cut face shows the green rim and the yellow
+middle wherever the knife went, and a piece keeps the look of the part of the fruit it
+was cut from; points are added inside cut faces, on rings in from their outline, so that
+the colour can change across them. `appearance=None` gives each part one plain colour.
+
 ## Opening the pieces in Isaac Sim
 
 `export_to_usd.py` runs a demonstration headless and writes the pieces it ends with to a
@@ -291,18 +309,41 @@ python export_to_usd.py peeling --output peel.usd         # binary USD instead o
 ```
 
 Open the file in Isaac Sim (*File → Open*) and press *Play*. The stage is in metres with
-z up and has a physics scene with gravity and a static floor at the height of the
-cutting board. Under `/World`, each piece is a rigid body with its mass, centre of mass
-and inertia; its parts are meshes that are only seen, and its collision shapes are
-convex-hull meshes with the purpose *guide*, so they collide but are not drawn. To write
-the pieces at any other moment, from your own code:
+z up, lit from all round and from one side, and has a physics scene with gravity and a
+static floor at the height of the cutting board. Under `/World`, each piece is a rigid
+body with its mass, centre of mass and inertia:
+
+- **Parts** are meshes that are only seen, with normals smooth over the fruit's own
+  surface and sharp along cut edges. Each is bound to a preview surface material
+  (`/World/looks`) showing its material's painting, and the skin's bumps as a normal map.
+  The paintings are written as PNG files into a folder named after the stage next to it,
+  such as `avocado_slicing_paintings/`.
+- **Labels:** every piece and part carries what it is as a semantic label of the
+  taxonomy `class` (`avocado_piece`, `peel`, `flesh`, `pit`), which Isaac Sim's synthetic
+  data uses to segment its images. It also carries its annotation's class and qualities as
+  `sdt:` attributes, such as `sdt:firmness`, `sdt:ripeness` and `sdt:ripenessStage`, which
+  cramera reads.
+- **Collisions:** the collision shapes are convex-hull meshes with the purpose *guide*,
+  so they collide but are not drawn. They are bound to a physics material as slippery as
+  the avocado, whose PhysX compliant contact sinks in as far per newton as the standard
+  press does into the avocado (firmness ÷ 10 mm), critically damped for the piece's mass.
+- **Sticking:** pieces stuck together, such as halves round the pit, are joined by a
+  fixed joint (`/World/adhesions`) that breaks under the force and the torque they stick
+  with.
+
+To write the pieces at any other moment, from your own code:
 
 ```python
 from pathlib import Path
 from fruit_stage import FruitStage
 
-FruitStage(demonstration.fruit_world, floor_height=0.02).write(Path("pieces.usda"))
+FruitStage(
+    fruit_world=demonstration.fruit_world, fruit=demonstration.fruit, floor_height=0.02
+).write(path=Path("pieces.usda"))
 ```
+
+Without `fruit`, the parts get one plain colour each and the stage has no physics
+materials and no joints.
 
 Only the pieces go into the file: the knife, the poles and the spoon do not, so pieces
 the poles held fall onto the floor once the simulation plays, and the segments of a
@@ -334,6 +375,7 @@ of the other pieces.
 | File                             | Contents                                                 |
 |----------------------------------|----------------------------------------------------------|
 | `cutting.py`                     | The cuttable fruit: pieces, parts, cuts, scoops, hinges, adhesions, bruises. |
+| `appearance.py`                  | How the avocado looks, and where each piece lies in its paintings. |
 | `fruit_material.py`              | What the parts are made of.                              |
 | `texture.py`                     | How the avocado's texture depends on its firmness.       |
 | `resistance.py`                  | The force the material puts up against knife and spoon.  |
@@ -364,8 +406,9 @@ BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there.
 
 `test/coraplex_test/test_avocado_cutting.py` covers cutting, holding, separating,
 scooping, hinges, gripping, the random pit, the texture over ripening, adhesion,
-bruising, the knife's and spoon's resistance, the world, its annotations, storing it in
-a database, publishing it on ROS 2, bridging it to KnowRob and the USD stage; the USD
+bruising, the knife's and spoon's resistance, how the avocado looks, the world, its
+annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob and
+the USD stage, which the semantic digital twin's USD parser reads back; the USD
 and KnowRob tests are skipped where `usd-core` or KnowRob is not installed. All four demos also run headless in the CI matrix of
 `.github/workflows/examples_and_demos.yml`.
 
@@ -392,3 +435,10 @@ python -m pytest test/coraplex_test/test_avocado_cutting.py
 - Only what presses the fruit from outside bruises it, never its own pieces pressing on
   each other: their convex shapes may overlap where they bridge a cavity, such as a
   half's pit pressing into the other half.
+- MuJoCo's own viewer shows the paintings' colours but not the skin's bumps, which only
+  the USD stage carries. The world's bodies keep one plain colour per part.
+- The compliant contacts and the joints of the USD stage follow the MuJoCo model; how
+  softly PhysX lets a piece sink in, when it presses through several contact points at
+  once, has not been checked in Isaac Sim itself.
+- The semantic digital twin's USD parser refuses joints between its components, so it
+  reads back only a stage whose pieces stick nowhere.

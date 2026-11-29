@@ -141,6 +141,7 @@ def cutting() -> Iterator[ModuleType]:
         "texture",
         "adhesion",
         "fruit_material",
+        "appearance",
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(DemoPaths().demo_directory()))
@@ -183,6 +184,7 @@ def floating_fruit(
     holders: list[manifold3d.Manifold],
     spoon: SpoonInScene | None = None,
     fruit_texture: Any = None,
+    fruit_appearance: Any = None,
 ) -> Any:
     """
     :param cutting: The ``cutting`` module.
@@ -190,6 +192,7 @@ def floating_fruit(
     :param holders: The solids that hold the fruit in place.
     :param spoon: The spoon to put next to the fruit too, if any.
     :param fruit_texture: The texture the fruit is built with, if any.
+    :param fruit_appearance: How the fruit looks, if it is painted.
     :return: The whole solid avocado floating without gravity, its frame at the world's
         origin with the long axis along z, next to the knife.
     """
@@ -202,7 +205,13 @@ def floating_fruit(
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     return cutting.CuttableFruit(
-        spec, model, data, "avocado", holders=holders, texture=fruit_texture
+        spec,
+        model,
+        data,
+        "avocado",
+        holders=holders,
+        texture=fruit_texture,
+        appearance=fruit_appearance,
     )
 
 
@@ -1643,6 +1652,329 @@ def test_knowrob_follows_the_pieces_over_ros(
     assert known == expected
 
 
+# %% how the fruit looks
+
+
+@pytest.fixture
+def appearance(cutting: ModuleType) -> ModuleType:
+    """
+    The ``appearance`` module of the avocado demos, imported while :func:`cutting` makes
+    their folder importable.
+    """
+    return importlib.import_module("appearance")
+
+
+@pytest.fixture
+def painted_fruit(
+    cutting: ModuleType,
+    knife: KnifeInScene,
+    texture: ModuleType,
+    appearance: ModuleType,
+) -> Any:
+    """
+    The whole solid avocado of :func:`floating_fruit`, free, ripe and painted.
+    """
+    return floating_fruit(
+        cutting,
+        knife,
+        [],
+        fruit_texture=texture.FruitTexture(
+            texture=texture.AvocadoTexture(), firmness=15.0, seed=5
+        ),
+        fruit_appearance=appearance.AvocadoAppearance(),
+    )
+
+
+def painting_colours(painting: np.ndarray, coordinates: np.ndarray) -> np.ndarray:
+    """
+    :param painting: A painting, its rows from the top down, in 8-bit colours.
+    :param coordinates: Texture coordinates in it, along the last axis, from 0 at its
+        left edge and bottom to 1 at its right edge and top, wrapping round across.
+    :return: The colour of the pixel at each, from 0 to 1.
+    """
+    height, width, _ = painting.shape
+    columns = np.minimum(
+        (np.mod(coordinates[..., 0], 1.0) * width).astype(int), width - 1
+    )
+    rows = np.clip(((1.0 - coordinates[..., 1]) * height).astype(int), 0, height - 1)
+    return painting[rows, columns] / 255.0
+
+
+def equator_inward(cutting: ModuleType, fruit: Any) -> tuple[np.ndarray, np.ndarray]:
+    """
+    :param cutting: The ``cutting`` module.
+    :param fruit: A whole painted fruit.
+    :return: The vertices of the outside of its skin within 2 mm of half its length,
+        and the unit directions straight into the fruit there.
+    """
+    skin = fruit.pieces[0].part_of(cutting.FruitMaterial.SKIN)
+    surface = cutting.FruitPart.triangle_mesh_of(skin.solid)
+    shape = fruit.look.shape
+    vertices, normals = surface.vertices, surface.vertex_normals
+    outward = np.einsum("ij,ij->i", normals, vertices - shape.centre) > 0.0
+    middle = np.abs(vertices[:, 2] - shape.length / 2.0) < 0.002
+    return vertices[outward & middle], -normals[outward & middle]
+
+
+def test_painted_fruit_shows_its_paintings_on_every_part(painted_fruit, slanted_plane):
+    """
+    The geom of every part of the whole fruit, and of every piece cut from it, shows its
+    material's painting through texture coordinates at every corner of its mesh.
+    """
+    for cut in (False, True):
+        if cut:
+            painted_fruit.cut(slanted_plane)
+        model = painted_fruit.model
+        for piece in painted_fruit.pieces:
+            for part in piece.parts:
+                geom_id = mujoco.mj_name2id(
+                    model,
+                    mujoco.mjtObj.mjOBJ_GEOM,
+                    f"{piece.body_name}_{part.material}",
+                )
+                mesh_id = model.geom_dataid[geom_id]
+                assert (
+                    model.mesh_texcoordnum[mesh_id] == 3 * model.mesh_facenum[mesh_id]
+                )
+                texture_id = model.mat_texid[
+                    model.geom_matid[geom_id], mujoco.mjtTextureRole.mjTEXROLE_RGB
+                ]
+                painting = painted_fruit.look.tissues[part.material].colour
+                address = model.tex_adr[texture_id]
+                assert np.array_equal(
+                    model.tex_data[address : address + painting.size],
+                    np.flipud(painting).ravel(),
+                )
+
+
+def test_painting_leaves_the_fruit_as_heavy_as_it_was(cutting, knife, painted_fruit):
+    """
+    The painted whole fruit weighs and turns what the same fruit does unpainted.
+    """
+    plain = floating_fruit(cutting, knife, [], fruit_texture=painted_fruit.texture)
+    painted_body = painted_fruit.body_id(painted_fruit.pieces[0])
+    plain_body = plain.body_id(plain.pieces[0])
+    assert painted_fruit.model.body_mass[painted_body] == pytest.approx(
+        plain.model.body_mass[plain_body], rel=1e-6
+    )
+    assert painted_fruit.model.body_inertia[painted_body] == pytest.approx(
+        plain.model.body_inertia[plain_body], rel=1e-5
+    )
+
+
+def test_depth_under_the_skin_is_how_far_in_from_the_outside(cutting, painted_fruit):
+    """
+    A point straight in from the outside of the skin, round the middle of the fruit,
+    lies as deep under the skin as it lies in from the outside.
+    """
+    shape = painted_fruit.look.shape
+    outside, inward = equator_inward(cutting, painted_fruit)
+    for depth in (0.0, 0.003, 0.008):
+        assert shape.depths_under_skin(
+            points=outside + depth * inward
+        ) == pytest.approx(np.full(len(outside), depth), abs=shape.grid_spacing)
+
+
+def test_flesh_is_painted_by_its_depth_under_the_skin(
+    cutting, appearance, painted_fruit
+):
+    """
+    The flesh shows, at each depth under the skin, the colour its painting gives that
+    depth, give or take the fibres: green just under the skin, yellow deep inside.
+    """
+    look = painted_fruit.look
+    flesh = look.appearance.flesh
+    outside, inward = equator_inward(cutting, painted_fruit)
+    for depth in (0.0025, 0.006, 0.014):
+        points = outside + depth * inward
+        corners = np.repeat(points[:, None, :], 3, axis=1)
+        coordinates = flesh.texture_coordinates(
+            corners=corners,
+            kinds=np.full(len(points), appearance.SurfaceKind.FLAT_CUT),
+            normals=np.zeros_like(points),
+            shape=look.shape,
+        )
+        shown = painting_colours(
+            look.tissues[cutting.FruitMaterial.FLESH].colour, coordinates
+        )
+        expected = flesh.depth_colours(
+            depths=look.shape.depths_under_skin(points=corners)
+        )
+        assert (
+            np.abs(shown - expected).max() <= 4.0 * flesh.fibre_contrast + 2.0 / 255.0
+        )
+
+
+def test_skin_shows_its_outside_inside_and_cut_faces_in_their_own_bands(
+    cutting, appearance, painted_fruit
+):
+    """
+    The outside of the skin, its inside against the flesh and the faces cut through it
+    each lie in their own band of the skin's painting.
+    """
+    look = painted_fruit.look
+    skin = look.appearance.skin
+    outside, inward = equator_inward(cutting, painted_fruit)
+    triangle = np.repeat(outside[:1, None, :], 3, axis=1) + np.array(
+        [[0.0, 0.0, 0.0], [0.0, 0.0, 0.001], [0.0, 0.001, 0.0]]
+    )
+    kinds = appearance.SurfaceKind
+    cases = [
+        (kinds.OWN, -inward[:1], skin.outside),
+        (kinds.OWN, inward[:1], skin.inside),
+        (kinds.FLAT_CUT, -inward[:1], skin.cut),
+    ]
+    for kind, normal, band in cases:
+        coordinates = skin.texture_coordinates(
+            corners=triangle, kinds=np.array([kind]), normals=normal, shape=look.shape
+        )
+        rows = band.rows(height=skin.height)
+        assert np.all(coordinates[..., 1] <= 1.0 - rows.start / skin.height)
+        assert np.all(coordinates[..., 1] >= 1.0 - rows.stop / skin.height)
+
+
+def test_cut_face_keeps_its_outline_and_gains_points_inside(appearance):
+    """
+    A square face with a square hole, refined, covers the same area facing the same way,
+    has the same outline and has points inside it that it had not.
+    """
+    outline = np.array([[0.0, 0.0], [0.04, 0.0], [0.04, 0.04], [0.0, 0.04]])
+    hole = np.array([[0.015, 0.015], [0.015, 0.025], [0.025, 0.025], [0.025, 0.015]])
+    flat = np.concatenate([outline, hole])
+    triangles = manifold3d.triangulate([outline, hole])
+    vertices = np.column_stack([flat, np.full(len(flat), 0.05)])
+    refined_vertices, refined = appearance.CutFaceRefinement().refine(
+        vertices=vertices, triangles=triangles
+    )
+
+    def outline_edges(face: np.ndarray) -> set[frozenset[int]]:
+        """
+        :param face: Triangles.
+        :return: The edges only one of them has.
+        """
+        edges = [
+            frozenset(edge)
+            for edge in np.concatenate(
+                [face[:, [0, 1]], face[:, [1, 2]], face[:, [2, 0]]]
+            ).tolist()
+        ]
+        return {edge for edge in edges if edges.count(edge) == 1}
+
+    corners = refined_vertices[refined]
+    normals = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+    assert len(refined_vertices) > len(vertices)
+    assert np.linalg.norm(normals, axis=1).sum() / 2.0 == pytest.approx(
+        0.04**2 - 0.01**2, rel=1e-9
+    )
+    assert np.all(normals[:, 2] > 0.0)
+    assert outline_edges(refined) == outline_edges(triangles)
+
+
+def test_painted_surfaces_of_cut_pieces_are_closed_round_their_parts(
+    cutting, painted_fruit, slanted_plane
+):
+    """
+    The painted surface of every part of the pieces of a cut fruit, its cut faces
+    refined, is still closed and encloses the part.
+    """
+    trimesh = pytest.importorskip("trimesh")
+    painted_fruit.cut(slanted_plane)
+    for piece in painted_fruit.pieces:
+        for part in piece.parts:
+            surface = painted_fruit.part_surface(part=part)
+            closed = trimesh.Trimesh(surface.vertices, surface.triangles)
+            assert closed.is_watertight
+            assert closed.volume == pytest.approx(part.solid.volume(), rel=1e-6)
+
+
+def test_piece_keeps_the_painting_of_where_it_lay_in_the_fruit(
+    cutting, painted_fruit, slanted_plane
+):
+    """
+    Each triangle of the skin of a piece that the whole fruit's skin had too lies where
+    it lay in the painting, though turns past the painting's edge wrap round.
+    """
+    skin = cutting.FruitMaterial.SKIN
+
+    def painted_triangles(part: Any) -> dict[frozenset, dict[tuple, np.ndarray]]:
+        """
+        :param part: A skin part.
+        :return: Where in the painting each corner of each of its triangles lies, by the
+            triangle's corners.
+        """
+        surface = painted_fruit.part_surface(part=part)
+        corners = np.round(surface.vertices[surface.triangles], 7)
+        return {
+            frozenset(map(tuple, triangle)): {
+                tuple(corner): coordinate
+                for corner, coordinate in zip(triangle, coordinates)
+            }
+            for triangle, coordinates in zip(corners, surface.texture_coordinates)
+        }
+
+    whole = painted_triangles(painted_fruit.pieces[0].part_of(skin))
+    painted_fruit.cut(slanted_plane)
+    compared = 0
+    for piece in painted_fruit.pieces:
+        for triangle, corners in painted_triangles(piece.part_of(skin)).items():
+            if triangle not in whole:
+                continue
+            for corner, coordinate in corners.items():
+                difference = coordinate - whole[triangle][corner]
+                difference[0] = np.mod(difference[0] + 0.5, 1.0) - 0.5
+                assert difference == pytest.approx(np.zeros(2), abs=1e-6)
+                compared += 1
+    assert compared > 0
+
+
+def test_same_seed_paints_the_same_fruit(cutting, texture, appearance, painted_fruit):
+    """
+    Painted from the same seed, a fruit looks the same; from another, it does not.
+    """
+    solids = {part.material: part.solid for part in painted_fruit.pieces[0].parts}
+
+    def painted(seed: int) -> Any:
+        """
+        :param seed: The seed of the fruit.
+        :return: How the fruit looks for that seed.
+        """
+        return appearance.FruitLook.from_solids(
+            appearance=painted_fruit.look.appearance,
+            solids=solids,
+            ripening=0.5,
+            generator=texture.DrawnQuantity.APPEARANCE.generator(seed=seed),
+        )
+
+    first, again, other = painted(5), painted(5), painted(6)
+    for material in solids:
+        assert np.array_equal(
+            first.tissues[material].colour, again.tissues[material].colour
+        )
+        assert not np.array_equal(
+            first.tissues[material].colour, other.tissues[material].colour
+        )
+
+
+def test_skin_turns_from_green_to_purple_black_as_the_fruit_ripens(
+    appearance, painted_fruit
+):
+    """
+    On average, the outside of the skin of an unripe fruit has the unripe colour and
+    that of an overripe fruit the ripe colour, when no fruit strays from its ripeness.
+    """
+    skin = appearance.SkinPainting(colour_spread=0.0)
+    for ripening, colour in ((0.0, skin.unripe_colour), (1.0, skin.ripe_colour)):
+        look = skin.paint(
+            shape=painted_fruit.look.shape,
+            ripening=ripening,
+            generator=np.random.default_rng(5),
+        )
+        outside = look.colour[skin.outside.rows(height=skin.height)] / 255.0
+        assert outside.reshape(-1, 3).mean(axis=0) == pytest.approx(
+            np.asarray(colour.to_rgb()), abs=0.02
+        )
+
+
 # %% the pieces as a USD stage
 
 
@@ -1689,7 +2021,9 @@ def stage_of_cut_fruit(
     mirror.update(fruit=fruit)
     path = tmp_path / "pieces.usda"
     floor_height = 0.02
-    fruit_stage.FruitStage(mirror, floor_height).write(path)
+    fruit_stage.FruitStage(fruit_world=mirror, floor_height=floor_height).write(
+        path=path
+    )
     return StageOfCutFruit(fruit, mirror, usd.Stage.Open(str(path)), floor_height)
 
 
@@ -1787,6 +2121,276 @@ def test_stage_is_simulated_on_a_floor_under_gravity(stage_of_cut_fruit):
         .ExtractTranslation()[2]
     )
     assert height == pytest.approx(stage_of_cut_fruit.floor_height)
+
+
+@dataclass
+class StageOfPaintedFruit:
+    """
+    A ripe painted fruit cut round its pit, its halves stuck together, and the USD stage
+    written of its world with the fruit.
+    """
+
+    fruit: Any
+    """
+    The fruit.
+    """
+
+    mirror: Any
+    """
+    The world of its pieces.
+    """
+
+    stage: Any
+    """
+    The stage, read back from its file.
+    """
+
+    path: Path
+    """
+    The stage's file.
+    """
+
+
+@pytest.fixture
+def stage_of_painted_fruit(
+    painted_fruit: Any, slanted_plane: Any, tmp_path: Path
+) -> StageOfPaintedFruit:
+    """
+    The stage of :class:`StageOfPaintedFruit`; skipped where USD is not installed.
+    """
+    usd = pytest.importorskip("pxr.Usd")
+    fruit_world = importlib.import_module("fruit_world")
+    fruit_stage = importlib.import_module("fruit_stage")
+    painted_fruit.cut(slanted_plane)
+    mirror = fruit_world.FruitWorld()
+    mirror.update(fruit=painted_fruit)
+    path = tmp_path / "pieces.usda"
+    fruit_stage.FruitStage(fruit_world=mirror, fruit=painted_fruit).write(path=path)
+    return StageOfPaintedFruit(painted_fruit, mirror, usd.Stage.Open(str(path)), path)
+
+
+def part_prims(
+    stage_of_painted_fruit: StageOfPaintedFruit,
+) -> Iterator[tuple[Any, Any, Any]]:
+    """
+    :param stage_of_painted_fruit: A stage of a painted fruit.
+    :return: Each piece of the fruit, one of its parts and the part's mesh on the stage.
+    """
+    for piece in stage_of_painted_fruit.fruit.pieces:
+        for part in piece.parts:
+            yield (
+                piece,
+                part,
+                stage_of_painted_fruit.stage.GetPrimAtPath(
+                    f"/World/{piece.body_name}/{piece.body_name}_{part.material}"
+                ),
+            )
+
+
+def test_painted_parts_show_their_paintings_on_the_stage(stage_of_painted_fruit):
+    """
+    Every part's mesh is bound to a preview surface whose diffuse colour reads its
+    material's painting, written next to the stage, at one texture coordinate and one
+    normal per point of the mesh.
+    """
+    pxr = pytest.importorskip("pxr")
+    image = pytest.importorskip("PIL.Image")
+    look = stage_of_painted_fruit.fruit.look
+    for piece, part, prim in part_prims(stage_of_painted_fruit):
+        mesh = pxr.UsdGeom.Mesh(prim)
+        points = len(mesh.GetPointsAttr().Get())
+        coordinates = pxr.UsdGeom.PrimvarsAPI(prim).GetPrimvar("st")
+        assert coordinates.GetInterpolation() == pxr.UsdGeom.Tokens.vertex
+        assert len(coordinates.Get()) == points
+        assert mesh.GetNormalsInterpolation() == pxr.UsdGeom.Tokens.vertex
+        assert len(mesh.GetNormalsAttr().Get()) == points
+        material, _ = pxr.UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial()
+        surface = pxr.UsdShade.Shader(
+            material.GetSurfaceOutput().GetConnectedSource()[0]
+        )
+        painting = pxr.UsdShade.Shader(
+            surface.GetInput("diffuseColor").GetConnectedSource()[0]
+        )
+        written = painting.GetInput("file").Get().resolvedPath
+        assert np.array_equal(
+            np.asarray(image.open(written).convert("RGB")),
+            look.tissues[part.material].colour,
+        )
+
+
+def test_stage_labels_each_piece_and_part_with_what_it_is(stage_of_painted_fruit):
+    """
+    Each piece and part carries its kind as a semantic label, and its annotation's
+    class, firmness and ripeness in the semantic digital twin's namespace.
+    """
+    pxr = pytest.importorskip("pxr")
+    stage = stage_of_painted_fruit.stage
+    texture_of_fruit = stage_of_painted_fruit.fruit.texture
+    labels = {AvocadoPiece: "avocado_piece", Peel: "peel", Flesh: "flesh", Pit: "pit"}
+    for piece, annotation in stage_of_painted_fruit.mirror.annotations.items():
+        prim = stage.GetPrimAtPath(f"/World/{piece.body_name}")
+        prims = [(prim, annotation)] + [
+            (
+                stage.GetPrimAtPath(f"/World/{piece.body_name}/{part.root.name.name}"),
+                part,
+            )
+            for part in annotation.parts
+        ]
+        for labelled, labelled_annotation in prims:
+            assert list(
+                pxr.UsdSemantics.LabelsAPI(labelled, "class").GetLabelsAttr().Get()
+            ) == [labels[type(labelled_annotation)]]
+            assert (
+                labelled.GetAttribute("sdt:class").Get()
+                == type(labelled_annotation).__name__
+            )
+        assert prim.GetAttribute("sdt:firmness").Get() == pytest.approx(
+            texture_of_fruit.firmness, rel=1e-6
+        )
+        assert prim.GetAttribute("sdt:ripenessStage").Get() == (
+            texture_of_fruit.ripeness.stage.name.lower()
+        )
+
+
+def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fruit):
+    """
+    The convex shapes of each piece are bound to a physics material as slippery as the
+    fruit, whose compliant contact sinks in as far per newton as the standard press and
+    is critically damped for the piece's mass.
+    """
+    pxr = pytest.importorskip("pxr")
+    fruit = stage_of_painted_fruit.fruit
+    texture_of_fruit = fruit.texture
+    stiffness = texture_of_fruit.firmness / texture_of_fruit.texture.press_depth
+    for piece in fruit.pieces:
+        body = stage_of_painted_fruit.mirror.body_of(piece)
+        colliders = [
+            prim
+            for prim in stage_of_painted_fruit.stage.GetPrimAtPath(
+                f"/World/{piece.body_name}"
+            ).GetAllChildren()
+            if prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+        ]
+        assert len(colliders) == len(body.collision.shapes)
+        for collider in colliders:
+            material, _ = pxr.UsdShade.MaterialBindingAPI(
+                collider
+            ).ComputeBoundMaterial("physics")
+            physics = pxr.UsdPhysics.MaterialAPI(material.GetPrim())
+            assert physics.GetDynamicFrictionAttr().Get() == pytest.approx(
+                fruit.sliding_friction
+            )
+            assert physics.GetStaticFrictionAttr().Get() == pytest.approx(
+                fruit.sliding_friction
+            )
+            prim = material.GetPrim()
+            # usd-core lists no API schema it does not know, such as Isaac Sim's,
+            # among the applied ones, but writes it into the prim's metadata.
+            assert "PhysxMaterialAPI" in (
+                prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
+            )
+            assert prim.GetAttribute(
+                "physxMaterial:compliantContactStiffness"
+            ).Get() == pytest.approx(stiffness, rel=1e-6)
+            assert prim.GetAttribute(
+                "physxMaterial:compliantContactDamping"
+            ).Get() == pytest.approx(
+                2.0 * np.sqrt(stiffness * body.inertial.mass), rel=1e-6
+            )
+
+
+def test_halves_stuck_together_are_joined_until_pulled_apart(stage_of_painted_fruit):
+    """
+    Each two pieces stuck together are joined by a fixed joint at the point they stick
+    at, which breaks under the force and torque their adhesion bears.
+    """
+    pxr = pytest.importorskip("pxr")
+    stage = stage_of_painted_fruit.stage
+    adhesions = stage_of_painted_fruit.fruit.adhesions
+    joints = [prim for prim in stage.Traverse() if prim.IsA(pxr.UsdPhysics.FixedJoint)]
+    assert sorted(joint.GetName() for joint in joints) == sorted(
+        adhesion.name for adhesion in adhesions
+    )
+    for adhesion in adhesions:
+        joint = pxr.UsdPhysics.FixedJoint(
+            stage.GetPrimAtPath(f"/World/adhesions/{adhesion.name}")
+        )
+        assert joint.GetBody0Rel().GetTargets() == [
+            pxr.Sdf.Path(f"/World/{adhesion.held}")
+        ]
+        assert joint.GetBody1Rel().GetTargets() == [
+            pxr.Sdf.Path(f"/World/{adhesion.holder}")
+        ]
+        assert np.array(joint.GetLocalPos0Attr().Get()) == pytest.approx(
+            adhesion.anchor, abs=1e-7
+        )
+        assert joint.GetBreakForceAttr().Get() == pytest.approx(
+            adhesion.break_force, rel=1e-6
+        )
+        assert joint.GetBreakTorqueAttr().Get() == pytest.approx(
+            adhesion.break_torque, rel=1e-6
+        )
+
+
+def test_stage_is_lit_from_all_round_and_from_one_side(stage_of_painted_fruit):
+    """
+    The stage has a light from all round and one from one side, as bright as the stage
+    was told.
+    """
+    pxr = pytest.importorskip("pxr")
+    fruit_stage = importlib.import_module("fruit_stage")
+    told = fruit_stage.FruitStage(fruit_world=stage_of_painted_fruit.mirror)
+    stage = stage_of_painted_fruit.stage
+    sky = pxr.UsdLux.DomeLight(stage.GetPrimAtPath(fruit_stage.StagePath.SKY))
+    sun = pxr.UsdLux.DistantLight(stage.GetPrimAtPath(fruit_stage.StagePath.SUN))
+    assert sky.GetIntensityAttr().Get() == pytest.approx(told.sky_intensity)
+    assert sun.GetIntensityAttr().Get() == pytest.approx(told.sun_intensity)
+
+
+def test_semantic_digital_twin_reads_the_painted_pieces_back(
+    cutting, knife, appearance, slanted_plane, tmp_path
+):
+    """
+    The semantic digital twin's USD parser reads a stage of painted pieces that stick
+    nowhere into one body per piece, labelled as an avocado piece and painted.
+    """
+    pytest.importorskip("pxr.UsdSemantics")
+    pxr = pytest.importorskip("pxr")
+    parser = importlib.import_module("semantic_digital_twin.adapters.usd.parser")
+    labels = importlib.import_module(
+        "semantic_digital_twin.semantic_annotations.usd_semantics"
+    )
+    trimesh = pytest.importorskip("trimesh")
+    fruit_world = importlib.import_module("fruit_world")
+    fruit_stage = importlib.import_module("fruit_stage")
+    fruit = floating_fruit(
+        cutting, knife, [], fruit_appearance=appearance.AvocadoAppearance()
+    )
+    fruit.cut(slanted_plane)
+    mirror = fruit_world.FruitWorld()
+    mirror.update(fruit=fruit)
+    path = tmp_path / "pieces.usda"
+    fruit_stage.FruitStage(fruit_world=mirror, fruit=fruit).write(path=path)
+    world = parser.USDComponentParser(
+        stage=pxr.Usd.Stage.Open(str(path)), prefix="read"
+    ).create_world()
+    for piece in fruit.pieces:
+        [body] = [
+            body for body in world.bodies if body.name.name == str(piece.body_name)
+        ]
+        [annotation] = [
+            annotation
+            for annotation in world.semantic_annotations
+            if isinstance(annotation, labels.USDSemanticLabels)
+            and annotation.root is body
+        ]
+        assert annotation.labels == ["avocado_piece"]
+        painted = [
+            shape
+            for shape in body.visual.shapes
+            if isinstance(shape.mesh.visual, trimesh.visual.TextureVisuals)
+        ]
+        assert len(painted) == len(piece.parts)
 
 
 # %% the texture over ripening

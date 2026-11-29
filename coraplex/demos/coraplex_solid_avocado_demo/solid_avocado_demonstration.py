@@ -19,6 +19,7 @@ import numpy as np
 from krrood.patterns.path_enumeration import PathEnumeration
 from typing_extensions import Iterator
 
+from appearance import AvocadoAppearance
 from cutting import (
     BodyPose,
     CuttableFruit,
@@ -231,6 +232,11 @@ class SolidAvocadoDemonstration(ABC):
     How firm the avocado is, in newtons; None draws a firmness from :attr:`pit_seed`.
     """
 
+    appearance: AvocadoAppearance | None = field(default_factory=AvocadoAppearance)
+    """
+    How the avocado looks; None for an avocado whose parts each have one plain colour.
+    """
+
     tools_push_pieces: bool = True
     """
     Whether the tools push the free pieces they go through back with the force the
@@ -367,6 +373,7 @@ class SolidAvocadoDemonstration(ABC):
             SceneName.AVOCADO,
             holders=self.holders(),
             texture=self.fruit_texture(),
+            appearance=self.appearance,
         )
         self.blade = KnifeBlade(SceneName.BLADE_EDGE, self.blade_size[0])
         self.resistances = self.material_resistances()
