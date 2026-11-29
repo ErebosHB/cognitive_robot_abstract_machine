@@ -1,27 +1,145 @@
-# Solid avocado demos
+# The solid avocado
 
-Four MuJoCo demonstrations of cutting, peeling, slicing and scooping an avocado that
-behaves like a real one: it has three solid parts, skin, flesh and pit, a knife cuts it
-exactly where the blade goes through, a spoon scoops exactly what its bowl holds, and
-neither cuts the pit. Each piece cut off becomes a rigid body of its own that keeps
-moving physically, and every piece is also mirrored into a `semantic_digital_twin`
-`World`, so that planners and knowledge bases can reason about the pieces. The avocado is
-painted, skin, flesh and pit, and every piece looks like the part of the fruit it was cut
-from. The pieces a demonstration ends with can be written to USD and simulated further in
-Isaac Sim, painted, labelled and as soft as the avocado is ripe.
+An avocado that robots can cut, peel, slice, scoop and reason about in simulation. Like
+a real one it has three parts, skin, flesh and pit, held as exact solids in one MuJoCo
+body. A knife cuts it exactly where its blade goes through, a spoon scoops exactly what
+its bowl holds, and neither cuts the pit. How hard each tool has to push, how firmly the
+pit and the skin stick, how far the fruit gives under a press and how easily it bruises
+all follow from how ripe it is. Every piece is mirrored into a `semantic_digital_twin`
+world, which can be published on ROS 2, stored in a database and told to KnowRob, and
+the pieces can be written to USD for Isaac Sim, painted and labelled.
 
-| Demo                   | What happens                                                        |
-|------------------------|---------------------------------------------------------------------|
-| `cutting_demo.py`      | Halve the avocado round the pit, take the pit out, cut the halves.  |
-| `skin_peeling_demo.py` | Score the skin into strips and peel them off as bendable strips.    |
-| `slicing_demo.py`      | Halve the avocado and cut both halves into slices.                  |
-| `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of one half.   |
+This folder holds four demonstrations and everything they are built from. This README
+also covers what the branch adds elsewhere in the repository.
+
+## Contents
+
+1. [What this adds to cram2](#what-this-adds-to-cram2)
+2. [The avocado](#the-avocado)
+3. [What it can be used for](#what-it-can-be-used-for)
+4. [Quick start](#quick-start)
+5. [The demonstrations](#the-demonstrations)
+6. [The physics](#the-physics)
+7. [The world of the pieces](#the-world-of-the-pieces)
+8. [Publishing the pieces on ROS 2](#publishing-the-pieces-on-ros-2)
+9. [What KnowRob knows and can answer](#what-knowrob-knows-and-can-answer)
+10. [Opening the pieces in Isaac Sim](#opening-the-pieces-in-isaac-sim)
+11. [How it works](#how-it-works)
+12. [Tests](#tests)
+13. [Limits](#limits)
+
+## What this adds to cram2
+
+| Where | What it adds |
+|---|---|
+| `coraplex/resources/objects/solid_avocado` | The avocado model: `model.xml` (MJCF) and three watertight meshes, `skin.obj`, `flesh.obj` and `pit.obj`. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, four demonstrations, the world of the pieces, publishing it on ROS 2, asking KnowRob about it and writing it to USD. The [file table](#files) lists every module. |
+| `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
+| `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` now builds on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
+| `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
+| `test/coraplex_test/test_avocado_cutting.py` | 118 tests of the avocado. |
+| `test/semantic_digital_twin_test` | `test_semantic_annotations/test_food_qualities.py` for the new qualities and mixins, and `test_adapters/test_knowrob_bridge.py` for the bridge. |
+| `.github/workflows/examples_and_demos.yml` | The four demonstrations run headless in CI. |
+| `.gitignore` | The USD stages and paintings the export scripts write into this folder. |
+
+No dependency is added. MuJoCo, manifold3d, trimesh, SciPy, scikit-image and Pillow are
+already dependencies of the workspace. `usd-core` (an optional dependency of
+`semantic_digital_twin`), ROS 2 Jazzy and KnowRob, built from source, are needed only for
+writing USD, publishing and asking KnowRob.
+
+## The avocado
+
+### The real fruit
+
+An avocado, here the Hass variety, has three parts:
+
+- **Skin** (exocarp): a thin, waxy, pebbled rind over a layer of lignified stone cells,
+  so it barely softens while the fruit ripens.
+- **Flesh** (mesocarp): the part that is eaten. While the fruit ripens, enzymes break
+  down the pectin and hemicellulose of its cell walls, and the flesh turns from firm to
+  buttery; its firmness falls by one to two orders of magnitude.
+- **Pit** (seed): two large cotyledons in a thin seed coat, too hard for a kitchen
+  knife. In a ripe fruit it comes free when the halves are twisted.
+
+By mass, a Hass avocado is 61–78 % flesh, 11–30 % pit and 7–15 % skin. Its skin turns
+from green to purple-black as it ripens, but its colour does not tell its ripeness
+reliably. Firmness does, which is why firmness sets everything here.
+
+### The model
+
+The model in `coraplex/resources/objects/solid_avocado` is one MuJoCo body of three
+watertight meshes, about 11 cm long and 6.8 cm across:
+
+| Part  | Mass            | Density    |
+|-------|-----------------|------------|
+| Skin  | 34.6 g (13.4 %) | 1050 kg/m³ |
+| Flesh | 190.6 g (74.0 %) | 960 kg/m³ |
+| Pit   | 32.3 g (12.5 %) | 1150 kg/m³ |
+| Whole | 257.6 g         |            |
+
+The skin is about 1.5 mm thick and the pit about 4 cm long. The frame has its origin at
+the base and its z axis along the long axis to the stem. The parts are only seen and
+weighed: the fruit collides through convex shapes, and the pit, which is nearly convex,
+as it is. The scene steps every 2 ms with MuJoCo's implicit-fast integrator and
+elliptic friction cones.
+
+Every run varies the avocado in three ways, all from one seed:
+
+- **A different pit.** The pit gets a random size (85–110 % of the model's), position
+  (up to 4 mm along the fruit and 2 mm across) and tilt (up to about 20°), and the cavity
+  in the flesh is reshaped to fit it. A pit that would come closer than 1 mm to the skin
+  is drawn again. Each run prints its seed, and `--seed` repeats that pit; in code,
+  `random_pit=None` keeps the model's own pit.
+- **A ripeness.** Its firmness is drawn between 200 N and 7 N, unless `--firmness` sets
+  it; see [The physics](#the-physics).
+- **A look.** It is painted from noise, so no two seeds look alike; see below.
+
+### How it looks
+
+Each demonstration paints its avocado (`appearance.py`). The skin is pebbled, with pale
+dots while it is green, and turns from green to purple-black as the avocado ripens. The
+flesh is bright green just under the skin and turns yellow-green and then pale yellow
+deeper in, with fibres running from the stem to the base. The pit is brown, with lighter
+patches and darker veins. The colour of each avocado strays a little from what its
+ripeness gives, as real avocados do.
+
+Where a point of a piece lies in its material's painting follows from where it lies in
+the fruit: on the skin and the pit by its turn round the long axis and its height, in
+the flesh by its depth under the skin. So a cut face shows the green rim and the yellow
+middle wherever the knife went, and a piece keeps the look of the part of the fruit it
+was cut from. Points are added inside cut faces, on rings in from their outline, so
+that the colour can change across them. `appearance=None` gives each part one plain
+colour.
+
+## What it can be used for
+
+- **Learning to cut, scoop, peel and pit.** The knife and the spoon meet forces that
+  depend on ripeness. A tool that moves under forces stalls in the fruit when it pushes
+  less hard than the material holds, so a policy has to learn from what it feels how hard
+  to push. Every episode can draw another pit, ripeness and look from its seed. Every
+  demonstration checks its own outcome and raises a named exception when it fails, a
+  ready signal of failure. The demonstrations lead their tools by hand (mocap), which
+  only reports the forces; for learning, put the tool under forces.
+- **Planning with knowledge about food.** The world of the pieces says what each piece
+  is, which piece holds the pit, how ripe and firm the fruit is and how hard its parts
+  are to cut, scoop or peel. KnowRob answers the same as queries, so a plan can ask, for
+  example, which part a knife can cut or whether the pit still sticks in a half before
+  it decides how to go on.
+- **Perception and synthetic images.** In Isaac Sim every piece and part carries a
+  segmentation label (`avocado_piece`, `peel`, `flesh`, `pit`). The paintings differ
+  with every seed and ripeness, so images of many different avocados, whole or cut, come
+  with their labels.
+- **Testing robot programs.** The world can be shared over ROS 2 with any process that
+  has `semantic_digital_twin`, and stored in a database through its ORM.
+- **Matching a real robot.** Every property is one field of `AvocadoTexture`, which
+  round-trips through JSON, so values measured on the robot replace the estimates without
+  a change to the code; see [Where the numbers come from](#where-the-numbers-come-from).
 
 ## Quick start
 
 The demos need the CRAM workspace's Python environment, with `coraplex` and
-`semantic_digital_twin` installed; that brings `mujoco`, `manifold3d` and `trimesh`.
-The demo modules import each other by plain name, so run them from this folder:
+`semantic_digital_twin` installed. The demo modules import each other by plain name, so
+run them from this folder:
 
 ```bash
 cd coraplex/demos/coraplex_solid_avocado_demo
@@ -31,12 +149,12 @@ python cutting_demo.py
 A MuJoCo viewer opens, plays the demonstration in real time and closes on its own 3 s
 after the last step. Every demo takes the same options:
 
-| Option       | Effect                                                               |
-|--------------|----------------------------------------------------------------------|
-| `--headless` | Run without a viewer, as fast as the machine allows.                 |
-| `--speed X`  | Simulated seconds shown per second; `0.5` is half speed, `4` faster. |
-| `--seed N`   | Use the random pit of seed `N` again; see below.                     |
-| `--firmness F` | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe); see below. |
+| Option         | Effect                                                               |
+|----------------|----------------------------------------------------------------------|
+| `--headless`   | Run without a viewer, as fast as the machine allows.                 |
+| `--speed X`    | Simulated seconds shown per second; `0.5` is half speed, `4` faster. |
+| `--seed N`     | Use the random pit, ripeness and look of seed `N` again.             |
+| `--firmness F` | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe).        |
 
 At the end each demo prints what it achieved, for example:
 
@@ -50,9 +168,17 @@ blade's plane, and took the pit out as avocado_piece_5.
 Every demo checks its own result. If something goes wrong, for example a cut is never
 finished, pieces fly off or the simulation becomes unstable, it stops with one of the
 exceptions in `exceptions.py`, which says what happened and what to try.
-`test_<demo>.py` runs a demo headless, the way CI does.
+`test_<demo>.py` runs a demo headless, the way CI does. Headless, a demonstration takes
+about 10 to 40 s.
 
 ## The demonstrations
+
+| Demo                   | What happens                                                        |
+|------------------------|---------------------------------------------------------------------|
+| `cutting_demo.py`      | Halve the avocado round the pit, take the pit out, cut the halves.  |
+| `skin_peeling_demo.py` | Score the skin into strips and peel them off as bendable strips.    |
+| `slicing_demo.py`      | Halve the avocado and cut both halves into slices.                  |
+| `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of one half.   |
 
 ### Cutting the free avocado (`cutting_demo.py`)
 
@@ -82,53 +208,166 @@ of the poles falls freely.
   bowl slides along the skin and the pit instead of cutting into them, and where they
   would stop it, the spoon backs out the way it came.
 
-### A different pit every run
+## The physics
 
-Real avocados differ, so each run gives the avocado a pit of random size (85–110 % of
-the model's), position (up to 4 mm along the fruit and 2 mm across) and tilt (up to
-about 20°). The cavity in the flesh is reshaped to fit the new pit. A pit that would
-come closer than 1 mm to the skin is drawn again. Each run prints its seed, and `--seed`
-repeats that pit; in code, pass `random_pit=None` to use the model's own pit.
+The pieces stay rigid MuJoCo bodies. Ripeness acts through force laws on top of MuJoCo's
+contacts, not through a finite-element model of the tissue. That keeps the step at 2 ms
+and a whole demonstration under a minute, at the price of pieces that never visibly
+squash (see [Limits](#limits)).
 
-### Ripeness
+### One number sets everything: firmness
 
-Real avocados differ in ripeness too, and a hard one behaves quite differently from a
-ripe one. Each run gives the avocado a firmness, the force in newtons a flat 5 cm probe
-reaches when pressed 10 mm into the whole fruit. It is drawn from the seed between
-200 N (just picked) and 7 N (overripe), unless `--firmness` sets it. That one number
-sets everything else (`texture.py`); each property runs log-linearly from its value in
-a hard fruit to its value in an overripe one, varied a little from fruit to fruit:
+Firmness `F` is the force in newtons a flat probe 5 cm across reaches when pressed 10 mm
+into the whole fruit at its equator, as postharvest research measures it. Each run
+draws it log-uniformly from the seed between 200 N (just picked) and 7 N (overripe),
+unless `--firmness` sets it. That one number sets everything else (`texture.py`). How
+far the fruit has softened is
+
+```text
+softening = ln(200 N / F) / ln(200 N / 7 N), clipped to 0…1
+```
+
+and each property runs log-linearly from its value in a hard fruit to its value in an
+overripe one, varied a little from fruit to fruit:
+
+```text
+value = value_hard^(1 − softening) · value_overripe^softening · e^ε,   ε ~ Normal(0, spread)
+```
+
+The spread is 0.2 for the measured properties and 0.3 for the estimates.
 
 | Behaviour | Hard → overripe | Where |
 |---|---|---|
 | The knife meets the skin's and flesh's cutting resistance over the length of edge in each, less when it slices sideways | flesh 1000 → 90 N/m, skin 1500 → 1000 N/m | `resistance.py` (`CuttingResistance`) |
 | The spoon meets the flesh's scooping resistance on the face of its bowl | 400 → 10 kPa | `resistance.py` (`ScoopingResistance`) |
 | A press sinks into the fruit, and into every piece cut from it, as far per newton as the standard press does, and stiffens beyond it | from the firmness | `CuttableFruit.soften_contacts`, `CuttableFruit.contact_time_constant` |
-| A press harder than the flesh's yield stress bruises it (Hertz contact pressure of the force over each contact patch) | 1.02 → 0.10 MPa | `CuttableFruit.record_bruises` |
+| A press harder than the flesh's yield stress bruises it | 1.02 → 0.10 MPa | `CuttableFruit.record_bruises` |
 | The halves cut round the pit stick together, and the pit sticks in them, until twisted or pulled apart | 1 → 0.02 N·m | `adhesion.py`, `CuttableFruit.stuck_to_pit` |
 | Scored skin sticks to the flesh until peeled off | 400 → 20 N/m | `CuttableFruit.stick_peel` |
 
 The firmness also places the avocado on the ripeness scale of `semantic_digital_twin`,
-from 0 when hard to 1 when overripe, so that its stage, unripe, ripe or overripe, is
-right: it is ripe below 40 N, firm enough to slice (an estimate), and overripe below
-10 N (Jeong and Huber 2004). The annotations state all of it with the qualities of
-`semantic_digital_twin.semantic_annotations.qualities`: the avocado and every piece
-its `Ripeness` and `Firmness`, every part its `MassDensity` from the model, and the
-peel, flesh and pit how their material gives way (`CuttingResistance`,
-`ScoopingResistance`, `PeelStrength`, `BruisingPressure`, `MaterialElasticity`,
-`ReleaseTorque`), the flesh its `WorstBruisePressure` once bruised. The qualities hold
-their values in single precision.
+from 0 to 1, log-linearly between 200 N (0), 40 N (1/3), 10 N (2/3) and 7 N (1). So its
+stage is right: unripe above 40 N, ripe below it (firm enough to slice, an estimate),
+overripe below 10 N (Jeong and Huber 2004). `AvocadoTexture.ripeness` gives the ripeness
+of a firmness, and `AvocadoTexture.firmness` the firmness of a ripeness. In code, pass
+`firmness=` to a demonstration, or `texture=None` for an avocado of no particular
+ripeness, whose contacts keep the model's own stiff settings and which puts up no
+forces.
 
-The forces act on a tool that moves under forces, so a knife pushed less hard than the
-flesh holds stops in it, and their reactions push the free pieces; a hand-led
-(mocap) tool, as in the demos, only reports them. Only the elastic modulus, the yield
-stress and the firmness come from measurements (Fariñas et al. 2021, Baryeh 2000,
-Ngubane et al. 2024); the cutting, scooping, peeling and twisting values are estimates
-that measurements on the robot are to replace. In code, pass `firmness=` to a
-demonstration, or `texture=None` for an avocado of no particular ripeness that behaves
-as before.
+### Giving under a press
 
-## Using the pieces from your own code
+Each convex shape a piece collides through gets a soft MuJoCo contact. Its time
+constant is chosen so that a steady press sinks in as far per newton as the standard
+press sinks into the whole fruit:
+
+```text
+compliance   c = 10 mm / F
+time constant τ = √(c · m · d / (1 − d)),  no faster than 2 steps (4 ms)
+```
+
+Here `m` is the piece's mass and `d = 0.9` the share of a light press the contact
+resists at once (`solimp`). Beyond the depth of the standard press the share rises to
+0.99, so the fruit stiffens. A light piece gets a faster contact, so every piece cut
+from the fruit gives as far per newton as the whole fruit did.
+
+### The knife
+
+The knife's edge is sampled every millimetre. The material at each sample, in the
+blade's plane, says how much edge is in skin and how much in flesh. The force against
+the blade is
+
+```text
+force = fading(pushing speed) · (1 − 0.4 · drawing speed / (drawing speed + pushing speed))
+        · (skin resistance · edge in skin + flesh resistance · edge in flesh)
+```
+
+- **Fading** is `tanh(speed / 1 mm/s)`. Like dry friction, the material resists with its
+  full strength while the blade moves, and with less as the blade comes to rest, so a
+  blade pushed less hard than the material holds stops in it.
+- **Slicing**, drawing the blade along its edge while it pushes, saves up to 40 % of the
+  force, as DiSECt found.
+- The force is capped at what brings the tool and the piece to the same speed within one
+  step, so it never throws the blade back.
+- It acts on the tool, where the tool moves under forces, at the middle of the edge in
+  the fruit, and its reaction acts on the piece, where the piece is free.
+- A blade lying along a face it cut before, within 1 mm, has nothing left to cut and
+  meets no force.
+
+The pit is never cut: it stops the blade, and the strokes go round it. In
+`cutting_demo.py --seed 9 --firmness 15`, the skin and flesh put up at most 60.5 N
+against the knife.
+
+### The spoon
+
+The flesh resists the bowl of a spoon pushing through it:
+
+```text
+force = fading(speed) · scooping resistance · bowl face · share of flesh ahead
+```
+
+The bowl face is the area of the bowl (an ellipsoid) seen along its way. The share of
+flesh ahead is how much of the room the bowl pushes into within the next millimetre is
+flesh. The skin and the pit do not resist the spoon; they block it. The bowl slides along
+them, and where they would stop it, the spoon backs out. A scoop lying in the bowl puts
+up nothing.
+
+### Sticking: the pit and the peel
+
+Pieces that stick together are joined by a MuJoCo weld (`adhesion.py`) that breaks once
+it carries more than its break force or break torque. It also tears once the two pieces
+drift 2 mm or turn 0.05 rad apart, as when a hand that no force stops moves one away.
+
+- **The pit.** When the knife halves the fruit round the pit, the halves stick together
+  through the pit, which sticks in the flesh round it. The break torque is the fruit's
+  release torque, and the break force that torque over the pit's radius. A piece cut
+  from a stuck piece goes on sticking where the pit still touches it.
+- **The peel.** A strip of scored skin sticks to the flesh with the peel strength times
+  the strip's width, and a torque of that force times half the width.
+
+A broken weld is removed, and the pieces it held collide with each other again.
+
+### Bruising
+
+After each step, every contact patch of a piece with something outside the fruit, such
+as the board or a gripper, is checked. The fruit's surface, taken with a radius of
+curvature `R` of 3 cm, flattens against what presses it as Hertz describes:
+
+```text
+contact radius a = (3 · force · R / (4 · E*))^(1/3),   E* = E / (1 − ν²)
+mean pressure  p = force / (π a²)
+```
+
+`E` is the flesh's elastic modulus and `ν = 0.35` its Poisson ratio. Where `p` exceeds
+the flesh's bruising pressure, its yield stress, a bruise is recorded at the patch, in
+the fruit's frame. A press within 4 mm of a bruise deepens it to the higher pressure. The
+worst bruise pressure reaches the flesh's annotation, and so KnowRob.
+
+### Where the numbers come from
+
+| Property | Hard → overripe | Source |
+|---|---|---|
+| Firmness | 200 → 7 N | Ngubane et al. 2024 |
+| Stages | ripe below 40 N, overripe below 10 N | estimate; Jeong and Huber 2004 |
+| Elastic modulus of the flesh | 2.29 → 0.16 MPa | Fariñas et al. 2021, picking to eating ripe |
+| Bruising pressure (yield stress) | 1.02 → 0.103 MPa | Baryeh 2000, 0 and 20 days after harvest |
+| Poisson ratio of the flesh | 0.35 | within the 0.27–0.41 measured on avocados |
+| Cutting resistance of the flesh | 1000 → 90 N/m | estimate, falling like Baryeh's rupture stress |
+| Cutting resistance of the skin | 1500 → 1000 N/m | estimate; the lignified skin barely softens |
+| Scooping resistance | 400 → 10 kPa | estimate |
+| Peel strength | 400 → 20 N/m | estimate |
+| Release torque of the pit | 1 → 0.02 N·m | estimate |
+| Slicing relief | up to 40 % | DiSECt |
+
+Nobody has published the cutting toughness of avocado skin and flesh, knife friction,
+pit and peel adhesion or the resistance to a spoon, so those are estimates. They are to
+be replaced by measurements on the robot with its force-torque sensor: the standard
+press, the knife pushed and drawn, the halves twisted off the pit, a spoon at a fixed
+depth, strips of skin pulled off, and presses with a small probe to find the pressure
+that bruises. A texture with measured values can be written to JSON and read back with
+`krrood.adapters.json_serializer` (`to_json`, `from_json`) and passed to a
+demonstration as `texture=`.
+
+## The world of the pieces
 
 The demonstrations are dataclasses. Build one, run it, and read the pieces from its
 `semantic_digital_twin` world afterwards, or while it runs:
@@ -151,7 +390,7 @@ The world, built by `fruit_world.py`, holds:
 - one body per piece, named like its MuJoCo body (`avocado` before the first cut,
   `avocado_piece_<n>` after it). It hangs from the root by a free 6-DoF connection,
   has the piece's mass, centre of mass and inertia, and collides through the same
-  convex shapes as the piece in MuJoCo;
+  convex shapes, with the same friction, as the piece in MuJoCo;
 - below each piece, one body per part it contains, `<piece>_skin`, `<piece>_flesh` and
   `<piece>_pit`, shaped and coloured like the part and weightless, as the piece carries
   the mass.
@@ -160,9 +399,16 @@ Each piece's body is annotated with what it is, using the annotations of
 `semantic_digital_twin.semantic_annotations`: the whole avocado before the first cut as
 an `Avocado` (a `Fruit`), every piece cut or taken out of it as an `AvocadoPiece`. Its
 `peel`, `flesh` and `pit` fields hold the `Peel`, `Flesh` and `Pit` annotations of the
-part bodies it has, and are `None` for a part it lacks. The world,
-annotations included, can be stored in a database through the `semantic_digital_twin`
-ORM, for KnowRob or anything else to query:
+part bodies it has, and are `None` for a part it lacks. Peel and flesh are `IsCuttable`,
+the pit is not, and a piece lists in `adheres_to` the pieces it sticks to.
+
+The annotations also state the texture, with the qualities of
+`semantic_digital_twin.semantic_annotations.qualities`. The avocado and every piece have
+their `Ripeness` and `Firmness`, and every part its `MassDensity`. The peel, flesh and
+pit state how their material gives way: `CuttingResistance`, `ScoopingResistance`,
+`PeelStrength`, `BruisingPressure`, `MaterialElasticity` and `ReleaseTorque`. The flesh
+gets its `WorstBruisePressure` once bruised. The qualities hold their values in single
+precision.
 
 ```python
 from semantic_digital_twin.semantic_annotations.semantic_annotations import AvocadoPiece
@@ -173,10 +419,12 @@ for piece in world.get_semantic_annotations_by_type(AvocadoPiece):
 ```
 
 When a cut is finished, the cut piece's bodies and annotations leave the world and the
-new pieces' bodies and annotations join it. The poses follow the simulation every 0.05 s of simulated time
-(`world_update_interval`) and once more at the end of a run. Pass `fruit_world=None` to
-a demonstration to keep no world. The world's own collision detector is paused, as MuJoCo
-checks the collisions; see the docstring of `FruitWorld.world` to resume it.
+new pieces' bodies and annotations join it. The poses follow the simulation every 0.05 s
+of simulated time (`world_update_interval`) and once more at the end of a run. The
+world, annotations included, can be stored in a database through the
+`semantic_digital_twin` ORM. Pass `fruit_world=None` to a demonstration to keep no
+world. The world's own collision detector is paused, as MuJoCo checks the collisions;
+see the docstring of `FruitWorld.world` to resume it.
 
 > **Note:** A piece's frame is the frame of the whole avocado it was cut from, carried
 > along with the piece: its origin is where the avocado's base was, not the piece's
@@ -217,12 +465,47 @@ for piece in world.get_semantic_annotations_by_type(AvocadoPiece):
 The meshes travel with the world, so the listener needs neither these demos nor their
 files.
 
-## Asking KnowRob about the pieces
+## What KnowRob knows and can answer
 
-`ask_knowrob.py` joins the world `publish_on_ros.py` publishes, keeps a
-[KnowRob](https://github.com/knowrob/knowrob) knowledge base knowing what the pieces are
-while they are cut, and answers the KnowRob queries typed in, one per line. Start the
-publisher first, then, in a second terminal:
+[KnowRob](https://github.com/knowrob/knowrob) is a knowledge base for robots. It holds
+what it knows as statements over ontologies, such as SOMA's and DUL's, and answers
+queries in a Prolog-like language, reasoning along their class hierarchies.
+`KnowRobBridge` (`semantic_digital_twin.adapters.knowrob.bridge`) keeps a KnowRob
+knowledge base knowing what the semantic annotations of a world are. It tells KnowRob
+about every annotation when the bridge starts and whenever the world changes, and makes
+it forget an annotation that leaves the world. So while the avocado is cut, KnowRob
+always knows the pieces there are now.
+
+### What you can ask
+
+| Question | Query |
+|---|---|
+| Which pieces are there? | `rdf:type(?piece, sdt:'AvocadoPiece')` |
+| Which piece holds the pit? | `dul:hasPart(?piece, ?pit), rdf:type(?pit, sdt:'Pit')` |
+| Where is a piece? | `rdf:type(?food, sdt:'Food'), knowrob:frameName(?food, ?frame)`, the tf frame that carries its pose |
+| How heavy is each piece? | `dul:hasRegion(?piece, ?mass), rdf:type(?mass, soma:'MassAttribute'), soma:hasMassValue(?mass, ?kilograms)` |
+| Is it ripe? | `dul:hasRegion(?piece, ?stage), rdf:type(?stage, sdt:'Ripe')` |
+| How firm is it? | `dul:hasRegion(?piece, ?firmness), rdf:type(?firmness, sdt:'Firmness'), dul:hasRegionDataValue(?firmness, ?newtons)` |
+| What can a knife cut? | `soma:hasDisposition(?part, ?disposition), rdf:type(?disposition, soma:'Cuttability')` |
+| How hard is the flesh to cut? | `rdf:type(?flesh, sdt:'Flesh'), dul:hasRegion(?flesh, ?resistance), rdf:type(?resistance, sdt:'CuttingResistance'), dul:hasRegionDataValue(?resistance, ?newtons_per_metre)` |
+| How hard is the pit to twist free? | `rdf:type(?pit, sdt:'Pit'), dul:hasRegion(?pit, ?torque), rdf:type(?torque, sdt:'ReleaseTorque'), dul:hasRegionDataValue(?torque, ?newton_metres)` |
+| How slippery is a piece? | `dul:hasRegion(?piece, ?surface), rdf:type(?surface, soma:'FrictionAttribute'), soma:hasFrictionValue(?surface, ?coefficient)` |
+| What sticks to what? | `soma:isLinkedTo(?piece, ?other)` |
+| How badly is the flesh bruised? | `dul:hasRegion(?flesh, ?bruise), rdf:type(?bruise, sdt:'WorstBruisePressure'), dul:hasRegionDataValue(?bruise, ?pascals)` |
+
+For example, after `cutting_demo.py --seed 9 --firmness 15` KnowRob answers four pieces.
+The pit lies in `avocado_piece_5`, which weighs 39 g. Every piece is 15 N firm and ripe,
+with a friction of 0.6. The peel and the flesh of
+every piece can be cut, and the pit cannot. The flesh resists the knife with 267 N/m, and
+the pit comes free at 0.04 N·m. What sticks to what is answered while pieces stick, for
+example after halving and before the pit is out. Once nothing sticks, KnowRob warns
+that it knows no such statement and answers nothing.
+
+### Asking from the terminal
+
+`ask_knowrob.py` joins the world `publish_on_ros.py` publishes, keeps KnowRob knowing
+what the pieces are while they are cut, and answers the queries typed in, one per line.
+Start the publisher first, then, in a second terminal:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
@@ -235,15 +518,27 @@ dul:hasPart(?piece, ?pit), rdf:type(?pit, sdt:'Pit')
 1 answers.
 ```
 
-The bridge, `KnowRobBridge` in `semantic_digital_twin.adapters.knowrob.bridge`, works
-for any `semantic_digital_twin` world. It tells KnowRob about every semantic annotation
-of the world, and forgets an annotation when it leaves the world:
+### Asking from code, about any world
 
-| Statement                                  | Meaning                                                  |
-|--------------------------------------------|----------------------------------------------------------|
+```python
+from semantic_digital_twin.adapters.knowrob.bridge import KnowRobBridge, KnowRobSession
+
+bridge = KnowRobBridge(_world=world, session=KnowRobSession.start())
+for answer in bridge.session.ask(query="rdf:type(?piece, sdt:'AvocadoPiece')"):
+    print(answer["?piece"])
+bridge.stop()
+```
+
+KnowRob runs inside the bridge's process with its in-memory storage, so it knows the
+world only while the bridge runs, and `stop` makes it forget everything told.
+
+### What the bridge tells
+
+| Statement | Meaning |
+|---|---|
 | `rdf:type(world:avocado_piece_3, sdt:'AvocadoPiece')` | The annotation is of its class, and of each class above it (`sdt:'Food'`). |
-| `rdfs:subClassOf(sdt:'AvocadoPiece', sdt:'Food')` | The classes of the annotations and the class above each.  |
-| `dul:hasPart(world:avocado_piece_3, world:avocado_piece_3_pit)` | A piece has each part it has.                 |
+| `rdfs:subClassOf(sdt:'AvocadoPiece', sdt:'Food')` | The classes of the annotations and the class above each. |
+| `dul:hasPart(world:avocado_piece_3, world:avocado_piece_3_pit)` | A piece has each part it has. |
 | `knowrob:frameName(world:avocado_piece_3, 'avocado_piece_3')` | The tf frame the body is published under, which carries the pose. |
 | `dul:hasRegion(world:avocado_piece_3, ?r), rdf:type(?r, soma:'MassAttribute'), soma:hasMassValue(?r, ?kg)` | The mass of a piece, in kilograms; its parts have none of their own, as the piece's holds theirs. |
 | `dul:hasRegion(?e, ?r), rdf:type(?r, soma:'FrictionAttribute'), soma:hasFrictionValue(?r, ?mu)` | The sliding friction of a body's surface, where its collision shapes declare one. |
@@ -255,9 +550,8 @@ of the world, and forgets an annotation when it leaves the world:
 `sdt` and `world` are the prefixes of the annotations' classes and of the annotations
 themselves (`Namespace` in the bridge's module). The bridge states physics with SOMA's
 terms where SOMA has them, and with classes of its own below `dul:'PhysicalAttribute'`
-where it has none; KnowRob answers only properties its ontologies declare, so no new
-property is made up. KnowRob runs inside the bridge's
-process with its in-memory storage, so it knows the pieces only while the bridge runs.
+where it has none. KnowRob answers only properties its ontologies declare, so no new
+property is made up.
 
 ### Installing KnowRob
 
@@ -275,27 +569,11 @@ echo "$HOME/.local/knowrob/lib/python/dist-packages" \
     > "$(python -c 'import site; print(site.getsitepackages()[0])')/knowrob_local.pth"
 ```
 
-The last line makes `import knowrob` work in the active Python environment; keep
+The last line makes `import knowrob` work in the active Python environment. Keep
 `~/knowrob`, as KnowRob reads its ontologies and Prolog files from there. The KnowRob
 tests in `test_avocado_cutting.py` and in
 `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` are skipped where
 KnowRob is not installed.
-
-### How it looks
-
-Each demo paints its avocado (`appearance.py`): the skin pebbled, with pale dots while it
-is green, turning from green to purple-black as the avocado ripens; the flesh bright
-green just under the skin, turning yellow-green and then pale yellow deeper in, with
-fibres running from the stem to the base; the pit brown with lighter patches and darker
-veins. The paintings are drawn from noise, so every seed gives an avocado of its own,
-and its colour strays a little from what its ripeness gives, as real avocados do.
-
-Where a point of a piece lies in its material's painting follows from where it lies in
-the fruit: the skin and the pit by their turn round the long axis and their height, the
-flesh by its depth under the skin. So a cut face shows the green rim and the yellow
-middle wherever the knife went, and a piece keeps the look of the part of the fruit it
-was cut from; points are added inside cut faces, on rings in from their outline, so that
-the colour can change across them. `appearance=None` gives each part one plain colour.
 
 ## Opening the pieces in Isaac Sim
 
@@ -308,10 +586,11 @@ python export_to_usd.py slicing --seed 9                 # writes avocado_slicin
 python export_to_usd.py peeling --output peel.usd         # binary USD instead of text
 ```
 
-Open the file in Isaac Sim (*File → Open*) and press *Play*. The stage is in metres with
-z up, lit from all round and from one side, and has a physics scene with gravity and a
-static floor at the height of the cutting board. Under `/World`, each piece is a rigid
-body with its mass, centre of mass and inertia:
+Start Isaac Sim (installed with pip, it is the `isaacsim` command of its Python
+environment), open the file with *File → Open* and press *Play*. The stage is in metres
+with z up, lit from all round and from one side, and has a physics scene with gravity
+and a static floor at the height of the cutting board. Under `/World`, each piece is a
+rigid body with its mass, centre of mass and inertia:
 
 - **Parts** are meshes that are only seen, with normals smooth over the fruit's own
   surface and sharp along cut edges. Each is bound to a preview surface material
@@ -326,7 +605,8 @@ body with its mass, centre of mass and inertia:
 - **Collisions:** the collision shapes are convex-hull meshes with the purpose *guide*,
   so they collide but are not drawn. They are bound to a physics material as slippery as
   the avocado, whose PhysX compliant contact sinks in as far per newton as the standard
-  press does into the avocado (firmness ÷ 10 mm), critically damped for the piece's mass.
+  press does into the avocado (stiffness = firmness ÷ 10 mm), critically damped for the
+  piece's mass.
 - **Sticking:** pieces stuck together, such as halves round the pit, are joined by a
   fixed joint (`/World/adhesions`) that breaks under the force and the torque they stick
   with.
@@ -361,7 +641,8 @@ python export_ripeness_to_usd.py --seed 3   # another pit and look, the same for
 ```
 
 Open `avocado_ripeness.usda` in Isaac Sim. The avocados lie under `/World/unripe`,
-`/World/ripe` and `/World/overripe`. Each is a stage of its own in the folder
+`/World/ripe` and `/World/overripe`; select one in the *Stage* panel and press *F* over
+the viewport to bring it into view. Each is a stage of its own in the folder
 `avocado_ripeness/` next to it, which can also be opened alone. All three grow from one
 seed, so only their ripeness tells them apart: the colour of the skin, their labels and
 how softly they collide.
@@ -388,6 +669,17 @@ of the other pieces.
   itself flat.
 - **Holding:** a piece reaching into a pole has no joint and stays fixed; a gripped
   piece follows a mocap body.
+- **Forces:** before each step, the resistances of `resistance.py` apply their forces
+  to the tools and the pieces through `xfrc_applied`. After it, the welds that carry
+  too much are broken and the bruises recorded.
+- **Painting:** each part's texture coordinates are worked out from where its points lie
+  in the fruit, so a cut needs to carry nothing over. The flesh's depth under the skin
+  comes from a distance transform of the whole fruit.
+- **Mirroring:** `fruit_world.py` brings the `semantic_digital_twin` world up to date
+  with the pieces. The KnowRob bridge, the ROS 2 publisher and the USD stage all read
+  that world.
+
+### Files
 
 | File                             | Contents                                                 |
 |----------------------------------|----------------------------------------------------------|
@@ -410,25 +702,19 @@ of the other pieces.
 | `solid_avocado_demonstration.py` | What every demo shares: scene, viewer, laying aside.     |
 | `held_avocado_demonstration.py`  | The avocado on poles, and halving it.                    |
 | `*_demo.py`                      | The four demonstrations.                                 |
+| `test_*_demo.py`                 | Each demonstration run headless, as CI runs it.          |
 | `exceptions.py`                  | The errors the demos raise.                              |
-
-## The avocado model
-
-The model lives in `coraplex/resources/objects/solid_avocado`: `model.xml` (MJCF) with
-three watertight meshes in `assets/`, `skin.obj`, `flesh.obj` and `pit.obj`, about
-11 cm long. The frame has its origin at the base and its z axis along the long axis to
-the stem. Densities are 1050 (skin), 960 (flesh) and 1150 kg/m³ (pit). The model is
-BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there.
 
 ## Tests
 
-`test/coraplex_test/test_avocado_cutting.py` covers cutting, holding, separating,
-scooping, hinges, gripping, the random pit, the texture over ripening, adhesion,
-bruising, the knife's and spoon's resistance, how the avocado looks, the world, its
-annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob,
-the USD stage, which the semantic digital twin's USD parser reads back, and the avocado
-at every stage of ripeness side by side on one; the USD
-and KnowRob tests are skipped where `usd-core` or KnowRob is not installed. All four demos also run headless in the CI matrix of
+| Test file | What it covers |
+|---|---|
+| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, and the avocado at every stage of ripeness side by side. |
+| `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
+| `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |
+
+The USD and KnowRob tests are skipped where `usd-core` or KnowRob is not installed. All
+four demos also run headless in the CI matrix of
 `.github/workflows/examples_and_demos.yml`.
 
 ```bash
@@ -445,6 +731,8 @@ python -m pytest test/coraplex_test/test_avocado_cutting.py
   world; only the avocado's pieces are.
 - The pieces stay rigid: an overripe avocado does not visibly squash or smear, and its
   give under a press is the contacts' softness.
+- The fruit softens evenly, though a real one stays firmer at the apex than near the
+  pit, and its firmness stays the same throughout a run.
 - The demos lead the knife and spoon by hand (mocap), so they never stall; and in
   `cutting_demo.py` the knife does not push the free avocado, as nothing holds it.
 - Scored skin of the held avocado stays held until gripped, so only a hand-led
@@ -461,3 +749,5 @@ python -m pytest test/coraplex_test/test_avocado_cutting.py
   once, has not been checked in Isaac Sim itself.
 - The semantic digital twin's USD parser refuses joints between its components, so it
   reads back only a stage whose pieces stick nowhere.
+- KnowRob keeps what it is told in memory, so it knows the pieces only while the bridge
+  runs.
