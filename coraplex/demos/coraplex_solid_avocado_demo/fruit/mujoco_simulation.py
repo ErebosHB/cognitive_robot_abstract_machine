@@ -16,6 +16,7 @@ import numpy as np
 import trimesh
 from typing_extensions import TYPE_CHECKING
 
+from fruit import avocado_physics
 from fruit.cutting import BodyPose, ContactPatch, FruitPart
 from fruit.exceptions import FruitPartNotFound, UnstableSimulation
 from fruit.fruit_material import FruitMaterial
@@ -202,9 +203,14 @@ class MuJoCoFruitSimulation(FruitSimulation):
             standard press does into the whole fruit, however light the body; no faster
             than :attr:`fastest_contact_steps` allow.
         """
-        return max(
-            texture.contact_time_constant(mass=mass, impedance=self.contact_impedance),
-            self.fastest_contact_steps * self.time_step,
+        return float(
+            avocado_physics.contact_time_constant(
+                mass=mass,
+                firmness=texture.firmness,
+                press_depth=texture.texture.press_depth,
+                impedance=self.contact_impedance,
+                shortest=self.fastest_contact_steps * self.time_step,
+            )
         )
 
     @property

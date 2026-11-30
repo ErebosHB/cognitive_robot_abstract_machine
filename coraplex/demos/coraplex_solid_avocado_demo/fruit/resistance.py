@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from fruit import avocado_physics
 from fruit.cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
 from fruit.fruit_material import FruitMaterial
 
@@ -128,7 +129,9 @@ class MaterialResistance(ABC):
         :return: The share of its full strength the material resists with at that
             speed.
         """
-        return math.tanh(max(speed, 0.0) / self.resting_speed)
+        return float(
+            avocado_physics.fading(speed=speed, resting_speed=self.resting_speed)
+        )
 
     def apply(self) -> np.ndarray:
         """
@@ -212,10 +215,6 @@ class CuttingResistance(MaterialResistance):
             -self.blade.edge_length / 2, self.blade.edge_length / 2, self.edge_spacing
         )
         edge = frame.position + offsets[:, None] * along_edge
-        resistance = {
-            FruitMaterial.SKIN: texture.skin_cutting_resistance,
-            FruitMaterial.FLESH: texture.flesh_cutting_resistance,
-        }
         plane = self.blade.plane(simulation=simulation)
         pushes = []
         for piece in self.fruit.pieces:
@@ -223,26 +222,29 @@ class CuttingResistance(MaterialResistance):
             pushing = float(through @ cutting_direction)
             if pushing <= 0.0:
                 continue
-            drawing = abs(float(through @ along_edge))
-            strength = self.fading(speed=pushing) * (
-                1.0 - texture.texture.slicing_relief * drawing / (drawing + pushing)
-            )
             local = plane.seen_from(pose=self.fruit.pose_of(piece=piece))
             heights = (piece.outline.vertices - local.point) @ local.normal
             if min(heights.max(), -heights.min()) < self.face_margin:
                 continue
             inside = self.fruit.materials_along(piece=piece, plane=plane, points=edge)
-            held_back = sum(
-                resistance[material] * np.count_nonzero(points) * self.edge_spacing
-                for material, points in inside.items()
-                if material in resistance
+            force = float(
+                avocado_physics.cutting_force(
+                    edge_in_skin=np.count_nonzero(inside.get(FruitMaterial.SKIN, []))
+                    * self.edge_spacing,
+                    edge_in_flesh=np.count_nonzero(inside.get(FruitMaterial.FLESH, []))
+                    * self.edge_spacing,
+                    push_speed=pushing,
+                    draw_speed=float(through @ along_edge),
+                    skin_cutting_resistance=texture.skin_cutting_resistance,
+                    flesh_cutting_resistance=texture.flesh_cutting_resistance,
+                    slicing_relief=texture.texture.slicing_relief,
+                    resting_speed=self.resting_speed,
+                )
             )
-            if held_back <= 0.0:
+            if force <= 0.0:
                 continue
             within = np.any(list(inside.values()), axis=0)
-            magnitude = min(
-                strength * held_back, self.stable_force(piece=piece, speed=pushing)
-            )
+            magnitude = min(force, self.stable_force(piece=piece, speed=pushing))
             pushes.append(
                 PushBack(
                     piece=piece,
@@ -304,15 +306,16 @@ class ScoopingResistance(MaterialResistance):
             )
             if pushed_into <= 0.0:
                 continue
-            face = (
-                math.pi
-                * float(np.prod(semi_axes))
-                * float(np.linalg.norm(across / semi_axes))
+            force = avocado_physics.scooping_force(
+                bowl_face=avocado_physics.bowl_face_area(
+                    semi_axes=semi_axes, direction=across
+                ),
+                flesh_share=pushed_into,
+                speed=speed,
+                scooping_resistance=texture.scooping_resistance,
+                resting_speed=self.resting_speed,
             )
-            magnitude = min(
-                strength * texture.scooping_resistance * face * pushed_into,
-                self.stable_force(piece=piece, speed=speed),
-            )
+            magnitude = min(float(force), self.stable_force(piece=piece, speed=speed))
             pushes.append(
                 PushBack(
                     piece=piece,

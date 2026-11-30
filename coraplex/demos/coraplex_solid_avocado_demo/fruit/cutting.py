@@ -20,6 +20,7 @@ import trimesh
 from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING
 
+from fruit import avocado_physics
 from fruit.adhesion import Adhesion
 from fruit.appearance import AvocadoAppearance, FruitLook, PartSurface
 from fruit.exceptions import FruitPartNotFound, FruitPartNotSolid, PiecesNotHinged
@@ -2352,16 +2353,18 @@ class CuttableFruit:
             if holder is None:
                 continue
             lowest, highest = held.outline.bounds
-            width = float(np.sort(highest - lowest)[1])
-            force = self.texture.peel_strength * width
+            break_force, break_torque = avocado_physics.peel_adhesion_limits(
+                peel_strength=self.texture.peel_strength,
+                strip_width=float(np.sort(highest - lowest)[1]),
+            )
             self.stick(
                 adhesion=Adhesion(
                     held=held.body_name,
                     holder=holder.body_name,
                     through=materials,
                     anchor=held.mass_distribution().centre,
-                    break_force=force,
-                    break_torque=force * width / 2,
+                    break_force=float(break_force),
+                    break_torque=float(break_torque),
                     time_constant=self.hinge_time_constant,
                 )
             )
@@ -2404,15 +2407,17 @@ class CuttableFruit:
         if self.texture is None:
             return None
         lowest, highest = FruitPart.triangle_mesh_of(solid=pit.solid).bounds
-        radius = float(np.min(highest - lowest)) / 2
-        torque = self.texture.release_torque
+        break_force, break_torque = avocado_physics.pit_adhesion_limits(
+            release_torque=self.texture.release_torque,
+            pit_radius=float(np.min(highest - lowest)) / 2,
+        )
         return Adhesion(
             held=held.body_name,
             holder=holder.body_name,
             through=self.uncuttable,
             anchor=(lowest + highest) / 2,
-            break_force=torque / radius,
-            break_torque=torque,
+            break_force=float(break_force),
+            break_torque=float(break_torque),
             time_constant=self.hinge_time_constant,
         )
 
