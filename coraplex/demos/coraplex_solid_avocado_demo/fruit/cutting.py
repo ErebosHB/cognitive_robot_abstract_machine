@@ -2353,7 +2353,7 @@ class CuttableFruit:
             if holder is None:
                 continue
             lowest, highest = held.outline.bounds
-            break_force, break_torque = avocado_physics.peel_adhesion_limits(
+            limits = avocado_physics.peel_adhesion_limits(
                 peel_strength=self.texture.peel_strength,
                 strip_width=float(np.sort(highest - lowest)[1]),
             )
@@ -2363,8 +2363,8 @@ class CuttableFruit:
                     holder=holder.body_name,
                     through=materials,
                     anchor=held.mass_distribution().centre,
-                    break_force=float(break_force),
-                    break_torque=float(break_torque),
+                    break_force=float(limits.force),
+                    break_torque=float(limits.torque),
                     time_constant=self.hinge_time_constant,
                 )
             )
@@ -2407,7 +2407,7 @@ class CuttableFruit:
         if self.texture is None:
             return None
         lowest, highest = FruitPart.triangle_mesh_of(solid=pit.solid).bounds
-        break_force, break_torque = avocado_physics.pit_adhesion_limits(
+        limits = avocado_physics.pit_adhesion_limits(
             release_torque=self.texture.release_torque,
             pit_radius=float(np.min(highest - lowest)) / 2,
         )
@@ -2416,8 +2416,8 @@ class CuttableFruit:
             holder=holder.body_name,
             through=self.uncuttable,
             anchor=(lowest + highest) / 2,
-            break_force=float(break_force),
-            break_torque=float(break_torque),
+            break_force=float(limits.force),
+            break_torque=float(limits.torque),
             time_constant=self.hinge_time_constant,
         )
 
