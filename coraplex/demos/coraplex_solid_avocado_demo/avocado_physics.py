@@ -1,11 +1,13 @@
 """
-The solid avocado's physics that a MuJoCo model cannot express, as pure numpy functions:
+The solid avocado's physics that a MuJoCo model cannot express, in numpy alone.
 
-how firmness sets ripeness and every property, how soft the contacts are, when a press
+How firmness sets ripeness and every property, how soft the contacts are, when a press
 bruises the flesh, how hard a knife and a spoon push back, and when stuck pieces part.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -202,14 +204,16 @@ def bruise_pressure(
     :param elastic_modulus: The flesh's elastic modulus, in pascals.
     :param poisson_ratio: The flesh's Poisson ratio.
     :return: The mean pressure in pascals over the area the fruit flattens to against
-        a flat surface, after Hertz.
+        a flat surface, after Hertz; none without force.
     """
-    force = np.asarray(force, dtype=float)
     effective_modulus = np.asarray(elastic_modulus, dtype=float) / (
         1.0 - poisson_ratio**2
     )
-    contact_radius = (3.0 * force * radius / (4.0 * effective_modulus)) ** (1 / 3)
-    return force / (np.pi * contact_radius**2)
+    return (
+        np.cbrt(np.asarray(force, dtype=float))
+        * (4.0 * effective_modulus / (3.0 * np.asarray(radius, dtype=float))) ** (2 / 3)
+        / np.pi
+    )
 
 
 def is_bruise(*, pressure: ArrayLike, bruising_pressure: ArrayLike) -> NDArray:
@@ -323,29 +327,46 @@ def scooping_force(
 # %% pieces that stick together
 
 
+@dataclass(kw_only=True)
+class AdhesionLimits:
+    """
+    The load above which two stuck pieces part.
+    """
+
+    force: NDArray
+    """
+    The force, in newtons.
+    """
+
+    torque: NDArray
+    """
+    The torque, in newton metres.
+    """
+
+
 def pit_adhesion_limits(
     *, release_torque: ArrayLike, pit_radius: ArrayLike
-) -> tuple[NDArray, NDArray]:
+) -> AdhesionLimits:
     """
     :param release_torque: Torque that twists the pit free, in newton metres.
     :param pit_radius: Half the pit's smallest extent, in metres.
-    :return: The force in newtons and the torque in newton metres above which the
-        flesh lets go of the pit.
+    :return: The load above which the flesh lets go of the pit.
     """
     torque = np.asarray(release_torque, dtype=float)
-    return torque / np.asarray(pit_radius, dtype=float), torque
+    return AdhesionLimits(
+        force=torque / np.asarray(pit_radius, dtype=float), torque=torque
+    )
 
 
 def peel_adhesion_limits(
     *, peel_strength: ArrayLike, strip_width: ArrayLike
-) -> tuple[NDArray, NDArray]:
+) -> AdhesionLimits:
     """
     :param peel_strength: Force per width of strip that pulls skin off the flesh, in
         newtons per metre.
     :param strip_width: Width of a strip of skin, in metres.
-    :return: The force in newtons and the torque in newton metres above which the strip
-        comes off.
+    :return: The load above which the strip comes off.
     """
     width = np.asarray(strip_width, dtype=float)
     force = np.asarray(peel_strength, dtype=float) * width
-    return force, force * width / 2
+    return AdhesionLimits(force=force, torque=force * width / 2)

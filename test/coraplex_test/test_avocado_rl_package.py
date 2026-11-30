@@ -168,6 +168,16 @@ def test_bruise_pressure_is_the_fruits_contact_pressure(texture, avocado_physics
         ) == (pressure > fruit.bruising_pressure)
 
 
+def test_bruise_pressure_is_zero_without_force(avocado_physics):
+    """
+    A contact that presses with no force has no pressure, not an undefined one.
+    """
+    assert (
+        avocado_physics.bruise_pressure(force=0.0, radius=0.03, elastic_modulus=1e6)
+        == 0.0
+    )
+
+
 def test_cutting_force_is_what_the_knife_meets(
     cutting, resistance, texture, knife, pole, avocado_physics
 ):
@@ -285,12 +295,12 @@ def test_pit_sticks_as_strongly_as_pit_adhesion_limits(
         material=cutting.FruitMaterial.PIT
     )
     lowest, highest = cutting.FruitPart.triangle_mesh_of(solid=pit.solid).bounds
-    force, torque = avocado_physics.pit_adhesion_limits(
+    limits = avocado_physics.pit_adhesion_limits(
         release_torque=ripe_fruit.texture.release_torque,
         pit_radius=float(np.min(highest - lowest)) / 2,
     )
     assert (adhesion.break_force, adhesion.break_torque) == pytest.approx(
-        (force, torque)
+        (limits.force, limits.torque)
     )
 
 
@@ -309,10 +319,10 @@ def test_scored_skin_sticks_as_strongly_as_peel_adhesion_limits(
     strip = next(piece for piece in made if piece.materials() == {skin})
     [adhesion] = ripe_held_fruit.adhesions
     lowest, highest = strip.outline.bounds
-    force, torque = avocado_physics.peel_adhesion_limits(
+    limits = avocado_physics.peel_adhesion_limits(
         peel_strength=ripe_held_fruit.texture.peel_strength,
         strip_width=float(np.sort(highest - lowest)[1]),
     )
     assert (adhesion.break_force, adhesion.break_torque) == pytest.approx(
-        (force, torque)
+        (limits.force, limits.torque)
     )
