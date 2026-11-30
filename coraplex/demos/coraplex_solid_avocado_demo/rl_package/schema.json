@@ -1,0 +1,220 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Ripeness table of the solid avocado",
+  "description": "How every property of the avocado follows its firmness, the force a flat probe 5 cm across reaches when pressed 10 mm into the whole fruit.",
+  "type": "object",
+  "required": [
+    "firmness",
+    "ripeness",
+    "properties",
+    "constants",
+    "friction",
+    "formulas"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "law": {
+      "type": "object",
+      "required": [
+        "hard",
+        "overripe",
+        "unit",
+        "relative_spread",
+        "description",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "hard": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Value in a fruit as firm as firmness.hard."
+        },
+        "overripe": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "Value in a fruit as firm as firmness.overripe."
+        },
+        "unit": {
+          "type": "string"
+        },
+        "relative_spread": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Standard deviation of the value's logarithm between fruits as firm."
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "constant": {
+      "type": "object",
+      "required": [
+        "value",
+        "unit",
+        "description",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "interval": {
+      "type": "array",
+      "items": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1
+      },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  },
+  "properties": {
+    "firmness": {
+      "type": "object",
+      "required": [
+        "unit",
+        "hard",
+        "overripe",
+        "definition",
+        "source"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "unit": {
+          "const": "N"
+        },
+        "hard": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "overripe": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "definition": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        }
+      }
+    },
+    "ripeness": {
+      "type": "object",
+      "required": [
+        "stages",
+        "boundary_firmness",
+        "stage_middle_firmness"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "stages": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/interval"
+          }
+        },
+        "boundary_firmness": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": [
+              "ripeness",
+              "firmness"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "ripeness": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "firmness": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              }
+            }
+          }
+        },
+        "stage_middle_firmness": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "number",
+            "exclusiveMinimum": 0
+          }
+        }
+      }
+    },
+    "formulas": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "properties": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/law"
+      }
+    },
+    "constants": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/constant"
+      },
+      "propertyNames": {
+        "enum": [
+          "press_depth",
+          "poisson_ratio",
+          "slicing_relief",
+          "contact_impedance",
+          "crushed_impedance",
+          "fastest_contact_steps",
+          "contact_radius",
+          "resting_speed"
+        ]
+      }
+    },
+    "friction": {
+      "type": "object",
+      "required": [
+        "coefficients",
+        "description"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "coefficients": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "minimum": 0
+          },
+          "minItems": 3,
+          "maxItems": 3
+        },
+        "description": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

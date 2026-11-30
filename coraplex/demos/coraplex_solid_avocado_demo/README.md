@@ -24,20 +24,22 @@ also covers what the branch adds elsewhere in the repository.
 8. [Publishing the pieces on ROS 2](#publishing-the-pieces-on-ros-2)
 9. [What KnowRob knows and can answer](#what-knowrob-knows-and-can-answer)
 10. [Opening the pieces in Isaac Sim](#opening-the-pieces-in-isaac-sim)
-11. [How it works](#how-it-works)
-12. [Tests](#tests)
-13. [Limits](#limits)
+11. [Handing it over to reinforcement learning](#handing-it-over-to-reinforcement-learning)
+12. [How it works](#how-it-works)
+13. [Tests](#tests)
+14. [Limits](#limits)
 
 ## What this adds to cram2
 
 | Where | What it adds |
 |---|---|
 | `coraplex/resources/objects/solid_avocado` | The avocado model: `model.xml` (MJCF) and three watertight meshes, `skin.obj`, `flesh.obj` and `pit.obj`. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
-| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, four demonstrations, the world of the pieces, publishing it on ROS 2, asking KnowRob about it and writing it to USD. The [file table](#files) lists every module. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, four demonstrations, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
 | `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` now builds on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
 | `test/coraplex_test/test_avocado_cutting.py` | 118 tests of the avocado. |
+| `test/coraplex_test/test_avocado_rl_package.py` | 12 tests of the force laws as numpy functions and of the package for reinforcement learning. |
 | `test/semantic_digital_twin_test` | `test_semantic_annotations/test_food_qualities.py` for the new qualities and mixins, and `test_adapters/test_knowrob_bridge.py` for the bridge. |
 | `.github/workflows/examples_and_demos.yml` | The four demonstrations run headless in CI. |
 | `.gitignore` | The USD stages and paintings the export scripts write into this folder. |
@@ -648,6 +650,23 @@ the viewport to bring it into view. Each is a stage of its own in the folder
 seed, so only their ripeness tells them apart: the colour of the skin, their labels and
 how softly they collide.
 
+## Handing it over to reinforcement learning
+
+`export_rl_package.py` writes the avocado as a folder that needs only `mujoco` and
+`numpy`, to build learning environments on:
+
+```bash
+python export_rl_package.py --out avocado_rl --variants 16 --seed 0
+```
+
+It holds the whole avocado with 16 pit variants and a model per stage of ripeness, the
+avocado pre-split round the pit and across into pieces held by welds an environment
+releases, the parameters over ripening, the force laws of `avocado_physics.py`, and its
+own tests and README, which describes it all. Its `randomize.py` sets the ripeness and
+the pit variant of a loaded model without compiling it again, for one simulation or a
+batch. `--usd` also writes the whole avocado at each stage of ripeness to USD. The
+package holds no environment, rewards or training.
+
 ## How it works
 
 MuJoCo cannot split a body while it simulates. So `cutting.py` (`CuttableFruit`) keeps
@@ -696,6 +715,9 @@ of the other pieces.
 | `fruit_stage.py`                 | The pieces of that world as a USD stage for Isaac Sim.   |
 | `export_to_usd.py`               | Run a demonstration and write its pieces to USD.         |
 | `export_ripeness_to_usd.py`      | Write a whole avocado at each stage of ripeness to USD.  |
+| `avocado_physics.py`             | The force laws as numpy functions, which the demos and the package for reinforcement learning share. |
+| `export_rl_package.py`           | Write the avocado as a package for reinforcement learning. |
+| `rl_package/`                    | The package's own files: its module, tests, schema, parameter descriptions and README. |
 | `fruit_world_publisher.py`       | The pieces' world published on ROS 2.                    |
 | `publish_on_ros.py`              | Run a demonstration and publish its pieces on ROS 2.     |
 | `demonstrations.py`              | The four demonstrations, chosen by name.                 |
@@ -712,6 +734,7 @@ of the other pieces.
 | Test file | What it covers |
 |---|---|
 | `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, and the avocado at every stage of ripeness side by side. |
+| `test/coraplex_test/test_avocado_rl_package.py` | The force laws as numpy functions against the demos' own results, and the package for reinforcement learning: its own tests, and its contacts and fruits against the demos'. |
 | `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
 | `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |
 

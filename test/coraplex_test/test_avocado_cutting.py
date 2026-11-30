@@ -147,6 +147,8 @@ def cutting() -> Iterator[ModuleType]:
         "export_ripeness_to_usd",
         "avocado_physics",
         "export_rl_package",
+        "rl_package",
+        "rl_package.randomize",
     )
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(DemoPaths().demo_directory()))

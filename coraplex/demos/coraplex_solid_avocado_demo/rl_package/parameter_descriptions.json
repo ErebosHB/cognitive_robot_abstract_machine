@@ -1,0 +1,107 @@
+{
+  "firmness": {
+    "unit": "N",
+    "definition": "The force a flat probe 5 cm across reaches when pressed 10 mm into the whole fruit at its equator.",
+    "source": "Range after Ngubane and others, 2024; ripe below 40 N is an estimate, overripe below 10 N after Jeong and Huber, 2004."
+  },
+  "properties": {
+    "elastic_modulus": {
+      "unit": "Pa",
+      "description": "Elastic modulus of the flesh.",
+      "source": "Fariñas and others, 2021, from picking to eating ripe."
+    },
+    "bruising_pressure": {
+      "unit": "Pa",
+      "description": "Contact pressure above which a press bruises the flesh: its yield stress.",
+      "source": "Baryeh, 2000, 0 and 20 days after harvest."
+    },
+    "flesh_cutting_resistance": {
+      "unit": "N/m",
+      "description": "Force per length of cutting edge a blade needs to go through flesh.",
+      "source": "Estimate, falling like the rupture stress Baryeh, 2000, measured."
+    },
+    "skin_cutting_resistance": {
+      "unit": "N/m",
+      "description": "Force per length of cutting edge a blade needs to go through skin.",
+      "source": "Estimate; the lignified skin barely softens."
+    },
+    "scooping_resistance": {
+      "unit": "Pa",
+      "description": "Pressure on its leading face a spoon's bowl needs to push through flesh.",
+      "source": "Estimate."
+    },
+    "peel_strength": {
+      "unit": "N/m",
+      "description": "Force per width of strip that pulls skin off the flesh.",
+      "source": "Estimate."
+    },
+    "release_torque": {
+      "unit": "N m",
+      "description": "Torque that twists the pit free of the flesh round it.",
+      "source": "Estimate."
+    }
+  },
+  "constants": {
+    "press_depth": {
+      "unit": "m",
+      "description": "Depth the standard press goes into the fruit.",
+      "source": "Definition of firmness."
+    },
+    "poisson_ratio": {
+      "unit": "1",
+      "description": "Poisson ratio of the flesh.",
+      "source": "Within the 0.27 to 0.41 measured on avocados."
+    },
+    "slicing_relief": {
+      "unit": "1",
+      "description": "Largest share of the cutting resistance a blade saves by drawing along its edge.",
+      "source": "DiSECt, 40 % less force for slicing."
+    },
+    "contact_impedance": {
+      "unit": "1",
+      "description": "Share of a light press a contact resists at once; MuJoCo's solimp dmin.",
+      "source": "Model choice."
+    },
+    "crushed_impedance": {
+      "unit": "1",
+      "description": "Share of a press as deep as the standard press a contact resists at once; MuJoCo's solimp dmax.",
+      "source": "Model choice."
+    },
+    "fastest_contact_steps": {
+      "unit": "1",
+      "description": "Fewest simulation steps a contact takes to resolve, the least MuJoCo keeps stable.",
+      "source": "Model choice."
+    },
+    "contact_radius": {
+      "unit": "m",
+      "description": "Radius of curvature of the fruit's surface where it is pressed, for bruising.",
+      "source": "Model choice."
+    },
+    "resting_speed": {
+      "unit": "m/s",
+      "description": "Speed below which knife and spoon resistance fade out, as dry friction does.",
+      "source": "Model choice."
+    }
+  },
+  "friction": {
+    "description": "Sliding, torsional and rolling friction of the convex shapes skin and flesh collide through, at every ripeness."
+  },
+  "formulas": {
+    "softening": "s = ln(hard / F) / ln(hard / overripe), clipped to 0..1",
+    "property_value": "value = hard^(1 - s) * overripe^s",
+    "vary": "value * exp(e), e ~ Normal(0, relative_spread)",
+    "ripeness": "piecewise linear in -ln(F) between the boundary firmnesses, clipped to 0..1",
+    "firmness": "the inverse of ripeness",
+    "sample_firmness": "F = exp(Uniform(ln overripe, ln hard))",
+    "contact_solref": "[max(sqrt((press_depth / F) * m * k / (1 - k)), fastest_contact_steps * timestep), 1]; m the mass of the geom's body, k the contact impedance",
+    "contact_solimp": "[contact_impedance, crushed_impedance, press_depth, 0.5, 2]",
+    "bruise_pressure": "p = f / (pi a^2), a = (3 f R / (4 E / (1 - nu^2)))^(1/3); f the press force, R the contact radius",
+    "is_bruise": "p > bruising_pressure",
+    "fading": "tanh(max(v, 0) / resting_speed)",
+    "cutting_force": "fading(v_push) * (1 - slicing_relief * |v_draw| / (|v_draw| + v_push)) * (skin_cutting_resistance * edge_in_skin + flesh_cutting_resistance * edge_in_flesh); 0 while v_push <= 0",
+    "bowl_face_area": "pi * a * b * c * |d / (a, b, c)|; (a, b, c) the bowl's semi-axes, d the unit direction it moves in",
+    "scooping_force": "fading(v) * scooping_resistance * bowl_face * flesh_share",
+    "pit_adhesion_limits": "force = release_torque / pit_radius, torque = release_torque",
+    "peel_adhesion_limits": "force = peel_strength * strip_width, torque = force * strip_width / 2"
+  }
+}

@@ -7,11 +7,17 @@ behaves as described.
 from __future__ import annotations
 
 import importlib
+import importlib.util
+import os
+import subprocess
+import sys
+from pathlib import Path
 from types import ModuleType
 
 import mujoco
 import numpy as np
 import pytest
+from typing_extensions import Iterator
 
 from .test_avocado_cutting import (
     SpoonWay,
@@ -325,4 +331,105 @@ def test_scored_skin_sticks_as_strongly_as_peel_adhesion_limits(
     )
     assert (adhesion.break_force, adhesion.break_torque) == pytest.approx(
         (limits.force, limits.torque)
+    )
+
+
+# %% the package the generator writes
+
+
+@pytest.fixture(scope="module")
+def rl_package(cutting: ModuleType, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """
+    The folder of a package with two pit variants, written by the generator.
+    """
+    output = tmp_path_factory.mktemp("avocado_rl_package")
+    importlib.import_module("export_rl_package").RlPackage(
+        output=output, variant_count=2
+    ).write()
+    return output
+
+
+@pytest.fixture(scope="module")
+def package_randomize(rl_package: Path) -> Iterator[ModuleType]:
+    """
+    The package's own ``randomize`` module, which reads the package's files.
+    """
+    specification = importlib.util.spec_from_file_location(
+        "package_randomize", rl_package / "randomize.py"
+    )
+    module = importlib.util.module_from_spec(specification)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, specification.name, module)
+        specification.loader.exec_module(module)
+        yield module
+
+
+def test_package_passes_its_own_tests(rl_package):
+    """
+    The package's own tests pass in its folder, without this repository's path.
+    """
+    result = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider"],
+        cwd=rl_package,
+        capture_output=True,
+        text=True,
+        env={name: value for name, value in os.environ.items() if name != "PYTHONPATH"},
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_package_gives_as_a_cuttable_fruit_as_firm(
+    cutting, texture, rl_package, package_randomize
+):
+    """
+    At 15 N the package's whole avocado collides with the ``solref`` and ``solimp`` a
+    cuttable fruit as firm, grown from the same pit, sets.
+    """
+    demonstration = importlib.import_module("solid_avocado_demonstration")
+    spec = mujoco.MjSpec.from_file(str(demonstration.SceneFile.SOLID_AVOCADO))
+    importlib.import_module("random_pit").RandomPit().apply_to(
+        spec=spec, body_name=demonstration.SceneName.AVOCADO, seed=0
+    )
+    model = spec.compile()
+    fruit = cutting.CuttableFruit(
+        spec=spec,
+        model=model,
+        data=mujoco.MjData(model),
+        body_name=demonstration.SceneName.AVOCADO,
+        texture=texture.FruitTexture(
+            texture=texture.AvocadoTexture(), firmness=15.0, seed=0
+        ),
+    )
+    package_model = mujoco.MjModel.from_xml_path(
+        str(rl_package / package_randomize.PackagePath.WHOLE_MODEL)
+    )
+    package_randomize.apply_ripeness(package_model, firmness=15.0)
+    expected = fruit.model.geom(f"{fruit.body_name}_collision_0")
+    actual = package_model.geom(
+        f"{package_randomize.collision_geom_prefix(body_name=package_randomize.ModelName.BODY)}0"
+    )
+    assert actual.solref == pytest.approx(expected.solref)
+    assert actual.solimp == pytest.approx(expected.solimp)
+
+
+def test_package_draws_a_fruit_as_the_texture_does(
+    texture, rl_package, package_randomize
+):
+    """
+    The package draws a fruit's properties as the demos' texture draws them for the same
+    firmness and seed.
+    """
+    fruit = texture.FruitTexture(
+        texture=texture.AvocadoTexture(), firmness=30.0, seed=4
+    )
+    drawn = package_randomize.fruit_ripeness(
+        mujoco.MjModel.from_xml_path(
+            str(rl_package / package_randomize.PackagePath.WHOLE_MODEL)
+        ),
+        firmness=fruit.firmness,
+        rng=texture.DrawnQuantity.VARIATION.generator(seed=fruit.seed),
+    )
+    assert drawn.properties == pytest.approx(
+        {name: vars(fruit)[name] for name in drawn.properties}
     )
