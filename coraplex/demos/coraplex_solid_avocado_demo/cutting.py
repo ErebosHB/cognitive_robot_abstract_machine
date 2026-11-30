@@ -23,7 +23,7 @@ from texture import DrawnQuantity, FruitTexture
 # %% planes and knives
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CuttingPlane:
     """
     The plane a knife cuts along.
@@ -57,18 +57,19 @@ class CuttingPlane:
         shift = abs(float((other.point - self.point) @ self.normal))
         return tilt <= tolerance and shift <= tolerance
 
-    def seen_from(self, pose: BodyPose) -> CuttingPlane:
+    def seen_from(self, *, pose: BodyPose) -> CuttingPlane:
         """
         :param pose: The pose of a body in the frame this plane is given in.
         :return: This plane in the body's frame.
         """
         rotation = pose.rotation()
         return CuttingPlane(
-            rotation.T @ (self.point - pose.position), rotation.T @ self.normal
+            point=rotation.T @ (self.point - pose.position),
+            normal=rotation.T @ self.normal,
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class BodyPose:
     """
     Where a free body is and how it moves.
@@ -98,7 +99,7 @@ class BodyPose:
         mujoco.mju_quat2Mat(matrix, self.quaternion)
         return matrix.reshape(3, 3)
 
-    def to_world(self, points: np.ndarray) -> np.ndarray:
+    def to_world(self, *, points: np.ndarray) -> np.ndarray:
         """
         :param points: Points in the body's frame, one row each.
         :return: The points in the world.
@@ -135,7 +136,7 @@ class BodyPose:
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class KnifeBlade:
     """
     The blade of a knife in a MuJoCo scene, placed by a site in the middle of its
@@ -153,7 +154,7 @@ class KnifeBlade:
     The length of the cutting edge in metres.
     """
 
-    def site_id(self, model: mujoco.MjModel) -> int:
+    def site_id(self, *, model: mujoco.MjModel) -> int:
         """
         :param model: The model holding the knife.
         :return: The id of the blade's site.
@@ -161,21 +162,23 @@ class KnifeBlade:
         """
         site_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_SITE, self.site_name)
         if site_id < 0:
-            raise FruitPartNotFound(self.site_name)
+            raise FruitPartNotFound(part_name=self.site_name)
         return site_id
 
-    def plane(self, model: mujoco.MjModel, data: mujoco.MjData) -> CuttingPlane:
+    def plane(self, *, model: mujoco.MjModel, data: mujoco.MjData) -> CuttingPlane:
         """
         :param model: The model holding the knife.
         :param data: Its state.
         :return: The plane the blade lies in, in the world.
         """
-        site_id = self.site_id(model)
+        site_id = self.site_id(model=model)
         across_blade = data.site_xmat[site_id].reshape(3, 3)[:, 2]
-        return CuttingPlane(data.site_xpos[site_id].copy(), across_blade.copy())
+        return CuttingPlane(
+            point=data.site_xpos[site_id].copy(), normal=across_blade.copy()
+        )
 
     def offsets_of(
-        self, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
+        self, *, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
     ) -> np.ndarray:
         """
         :param model: The model holding the knife.
@@ -184,13 +187,13 @@ class KnifeBlade:
         :return: Each point's offset from the middle of the cutting edge, along the
             edge, into the blade and across it, in metres.
         """
-        site_id = self.site_id(model)
+        site_id = self.site_id(model=model)
         return (points - data.site_xpos[site_id]) @ data.site_xmat[site_id].reshape(
             3, 3
         )
 
     def passed(
-        self, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
+        self, *, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
     ) -> np.ndarray:
         """
         :param model: The model holding the knife.
@@ -199,11 +202,11 @@ class KnifeBlade:
         :return: For each point, whether the cutting edge has gone past it: it lies
             behind the edge, between the edge's ends.
         """
-        offsets = self.offsets_of(model, data, points)
+        offsets = self.offsets_of(model=model, data=data, points=points)
         return (offsets[:, 1] >= 0) & (np.abs(offsets[:, 0]) <= self.edge_length / 2)
 
     def room_ahead(
-        self, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
+        self, *, model: mujoco.MjModel, data: mujoco.MjData, points: np.ndarray
     ) -> float:
         """
         :param model: The model holding the knife.
@@ -212,7 +215,7 @@ class KnifeBlade:
         :return: How far in metres the cutting edge can still move forward before it
             reaches one of the points; infinity if none lies ahead of it.
         """
-        offsets = self.offsets_of(model, data, points)
+        offsets = self.offsets_of(model=model, data=data, points=points)
         ahead = (offsets[:, 1] < 0) & (np.abs(offsets[:, 0]) <= self.edge_length / 2)
         if not ahead.any():
             return float("inf")
@@ -222,7 +225,7 @@ class KnifeBlade:
 # %% sections and incisions
 
 
-@dataclass
+@dataclass(kw_only=True)
 class SpoonBowl:
     """
     The bowl of a spoon on a body of a MuJoCo model: an ellipsoid round the body's
@@ -236,17 +239,15 @@ class SpoonBowl:
 
     half_size: tuple[float, float, float]
     """
-    Half the length, width and thickness of the bowl, along the body's x, y and z
-    axes, in metres.
+    Half the bowl's length, width and thickness along the body's axes, in metres.
     """
 
     reach: float = 0.02
     """
-    How far beyond its back, on its hollow side, the bowl holds what it scoops, in
-    metres.
+    Distance beyond its back up to which the bowl holds what it scoops, in metres.
     """
 
-    def pose(self, model: mujoco.MjModel, data: mujoco.MjData) -> BodyPose:
+    def pose(self, *, model: mujoco.MjModel, data: mujoco.MjData) -> BodyPose:
         """
         :param model: The compiled scene.
         :param data: Its simulation state.
@@ -254,7 +255,9 @@ class SpoonBowl:
         """
         body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, self.body_name)
         return BodyPose(
-            data.xpos[body_id].copy(), data.xquat[body_id].copy(), np.zeros(6)
+            position=data.xpos[body_id].copy(),
+            quaternion=data.xquat[body_id].copy(),
+            velocity=np.zeros(6),
         )
 
     def solid(self) -> manifold3d.Manifold:
@@ -274,7 +277,7 @@ class SpoonBowl:
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Sweep:
     """
     The space a spoon's bowl has held on its way through a piece since it went in.
@@ -303,7 +306,7 @@ class Sweep:
     """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class PlaneSection:
     """
     The area a plane cuts out of solids, as the closed loops of its outline.
@@ -327,7 +330,7 @@ class PlaneSection:
 
     @classmethod
     def through(
-        cls, solids: list[manifold3d.Manifold], plane: CuttingPlane
+        cls, *, solids: list[manifold3d.Manifold], plane: CuttingPlane
     ) -> PlaneSection:
         """
         :param solids: Solids in one frame.
@@ -338,13 +341,16 @@ class PlaneSection:
         first_axis = np.cross(plane.normal, helper)
         first_axis /= np.linalg.norm(first_axis)
         axes = np.array([first_axis, np.cross(plane.normal, first_axis), plane.normal])
-        # Moves the plane onto z = 0, where manifold3d slices.
         onto_plane = np.column_stack([axes, -axes @ plane.point])
         joined = manifold3d.Manifold.batch_boolean(solids, manifold3d.OpType.Add)
         loops = joined.transform(onto_plane).slice(0.0).to_polygons()
-        return cls(plane, axes[:2], [np.asarray(loop, dtype=float) for loop in loops])
+        return cls(
+            plane=plane,
+            in_plane_axes=axes[:2],
+            loops=[np.asarray(loop, dtype=float) for loop in loops],
+        )
 
-    def to_solid_frame(self, coordinates: np.ndarray) -> np.ndarray:
+    def to_solid_frame(self, *, coordinates: np.ndarray) -> np.ndarray:
         """
         :param coordinates: Points of the plane in metres along :attr:`in_plane_axes`,
             one row each.
@@ -357,9 +363,11 @@ class PlaneSection:
         :return: The corners of the outline's loops in the frame of the solids, one row
             each.
         """
-        return self.to_solid_frame(np.vstack([np.empty((0, 2)), *self.loops]))
+        return self.to_solid_frame(
+            coordinates=np.vstack([np.empty((0, 2)), *self.loops])
+        )
 
-    def contains(self, coordinates: np.ndarray) -> np.ndarray:
+    def contains(self, *, coordinates: np.ndarray) -> np.ndarray:
         """
         :param coordinates: Points of the plane in metres along :attr:`in_plane_axes`,
             one row each.
@@ -374,12 +382,10 @@ class PlaneSection:
             crossing = start[:, 0] + (up - start[:, 1]) * (end[:, 0] - start[:, 0]) / (
                 np.where(rise == 0, 1.0, rise)
             )
-            # A point is inside when a ray from it crosses the outline an odd number
-            # of times.
             inside ^= np.count_nonzero(spans & (across < crossing), axis=1) % 2 == 1
         return inside
 
-    def samples(self, spacing: float) -> np.ndarray:
+    def samples(self, *, spacing: float) -> np.ndarray:
         """
         :param spacing: The distance in metres between neighbouring points of the grid.
         :return: The corners of the outline and the points of a square grid inside the
@@ -396,10 +402,12 @@ class PlaneSection:
             ),
             axis=-1,
         ).reshape(-1, 2)
-        return self.to_solid_frame(np.vstack([corners, grid[self.contains(grid)]]))
+        return self.to_solid_frame(
+            coordinates=np.vstack([corners, grid[self.contains(coordinates=grid)]])
+        )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class Incision:
     """
     A cut a blade has begun in one piece along one plane: which points of the piece's
@@ -433,7 +441,7 @@ class Incision:
         """
         self.passed = np.zeros(len(self.samples), dtype=bool)
 
-    def follows(self, plane: CuttingPlane, tolerance: float) -> bool:
+    def follows(self, *, plane: CuttingPlane, tolerance: float) -> bool:
         """
         :param plane: A plane in the frame of the piece's body.
         :param tolerance: How far, in metres and in radians, the plane may lie from the
@@ -446,7 +454,7 @@ class Incision:
 # %% parts and pieces
 
 
-@dataclass
+@dataclass(kw_only=True)
 class MassDistribution:
     """
     The mass of a rigid body and how it is spread.
@@ -521,8 +529,7 @@ class Bruise:
 
     reach: float = 0.004
     """
-    How far in metres from :attr:`point`, which lies on the surface pressed, the
-    bruise reaches into the fruit.
+    Depth into the fruit the bruise reaches from :attr:`point`, in metres.
     """
 
     def affects(self, *, part: FruitPart) -> bool:
@@ -536,7 +543,7 @@ class Bruise:
         return (part.solid ^ reached).volume() > 0.0
 
 
-@dataclass
+@dataclass(kw_only=True)
 class FruitPart:
     """
     The part of one piece of fruit that is of one material.
@@ -554,8 +561,7 @@ class FruitPart:
 
     geom_class: str
     """
-    The name of the MuJoCo default class that gives the part's geom its looks, its
-    density and its contact properties.
+    The MuJoCo default class giving the part's geom its looks, density and contacts.
     """
 
     density: float
@@ -565,12 +571,11 @@ class FruitPart:
 
     collides_as_is: bool
     """
-    Whether the part's geom collides itself, as the convex hull of its mesh, instead of
-    through the convex shapes of its piece.
+    Whether the part's geom collides itself, not through its piece's convex shapes.
     """
 
     @staticmethod
-    def solid_of(mesh: trimesh.Trimesh) -> manifold3d.Manifold:
+    def solid_of(*, mesh: trimesh.Trimesh) -> manifold3d.Manifold:
         """
         :param mesh: A closed triangle mesh.
         :return: The solid it encloses.
@@ -583,11 +588,13 @@ class FruitPart:
             )
         )
         if solid.status() != manifold3d.Error.NoError or solid.is_empty():
-            raise FruitPartNotSolid(len(mesh.vertices), len(mesh.faces))
+            raise FruitPartNotSolid(
+                vertex_count=len(mesh.vertices), face_count=len(mesh.faces)
+            )
         return solid
 
     @staticmethod
-    def triangle_mesh_of(solid: manifold3d.Manifold) -> trimesh.Trimesh:
+    def triangle_mesh_of(*, solid: manifold3d.Manifold) -> trimesh.Trimesh:
         """
         :param solid: A solid.
         :return: Its surface.
@@ -597,7 +604,7 @@ class FruitPart:
 
     @staticmethod
     def touching_regions(
-        parts: list[FruitPart], negligible_volume: float
+        *, parts: list[FruitPart], negligible_volume: float
     ) -> list[manifold3d.Manifold]:
         """
         :param parts: Parts in one frame.
@@ -614,35 +621,37 @@ class FruitPart:
             if region.volume() > negligible_volume
         ]
 
-    def within(self, region: manifold3d.Manifold) -> FruitPart:
+    def within(self, *, region: manifold3d.Manifold) -> FruitPart:
         """
         :param region: A solid in the frame of the part's piece.
         :return: What of this part lies in the region.
         """
         return FruitPart(
-            self.material,
-            self.solid ^ region,
-            self.geom_class,
-            self.density,
-            self.collides_as_is,
+            material=self.material,
+            solid=self.solid ^ region,
+            geom_class=self.geom_class,
+            density=self.density,
+            collides_as_is=self.collides_as_is,
         )
 
     def moved_whole(self) -> FruitPart:
         """
         :return: A copy of this part for another piece.
         """
-        return self.within(self.solid)
+        return self.within(region=self.solid)
 
     def mass_distribution(self) -> MassDistribution:
         """
         :return: The part's mass and how it is spread, in the frame of its piece.
         """
-        mesh = self.triangle_mesh_of(self.solid)
+        mesh = self.triangle_mesh_of(solid=self.solid)
         mesh.density = self.density
-        return MassDistribution(mesh.mass, mesh.center_mass, mesh.moment_inertia)
+        return MassDistribution(
+            mass=mesh.mass, centre=mesh.center_mass, inertia=mesh.moment_inertia
+        )
 
 
-@dataclass(eq=False)
+@dataclass(eq=False, kw_only=True)
 class FruitPiece:
     """
     One rigid piece of a fruit: a free body holding one part of each material it has.
@@ -672,8 +681,7 @@ class FruitPiece:
 
     surface_tolerance: float = 1e-5
     """
-    The distance in metres within which a plane along a surface of the piece counts as
-    touching the piece, not as crossing it.
+    Distance within which a plane touches the piece instead of crossing it, in metres.
     """
 
     outline: trimesh.Trimesh = field(init=False)
@@ -692,8 +700,10 @@ class FruitPiece:
         Set :attr:`outline` from :attr:`parts`.
         """
         self.outline = FruitPart.triangle_mesh_of(
-            manifold3d.Manifold.compose(
-                FruitPart.touching_regions(self.parts, self.negligible_volume)
+            solid=manifold3d.Manifold.compose(
+                FruitPart.touching_regions(
+                    parts=self.parts, negligible_volume=self.negligible_volume
+                )
             )
         )
 
@@ -703,7 +713,7 @@ class FruitPiece:
         """
         return {part.material for part in self.parts}
 
-    def part_of(self, material: FruitMaterial) -> FruitPart:
+    def part_of(self, *, material: FruitMaterial) -> FruitPart:
         """
         :param material: A material.
         :return: The piece's part of that material.
@@ -712,7 +722,7 @@ class FruitPiece:
         for part in self.parts:
             if part.material == material:
                 return part
-        raise FruitPartNotFound(f"{self.body_name}_{material}")
+        raise FruitPartNotFound(part_name=f"{self.body_name}_{material}")
 
     def parts_of(self, *, materials: frozenset[FruitMaterial]) -> list[FruitPart]:
         """
@@ -748,11 +758,11 @@ class FruitPiece:
             inertia += distribution.inertia + distribution.mass * (
                 offset @ offset * np.eye(3) - np.outer(offset, offset)
             )
-        self.distribution = MassDistribution(mass, centre, inertia)
+        self.distribution = MassDistribution(mass=mass, centre=centre, inertia=inertia)
         return self.distribution
 
     def section(
-        self, plane: CuttingPlane, materials: set[FruitMaterial]
+        self, *, plane: CuttingPlane, materials: set[FruitMaterial]
     ) -> PlaneSection | None:
         """
         :param plane: A plane in the frame of the piece's body.
@@ -769,13 +779,13 @@ class FruitPiece:
         heights = (vertices - plane.point) @ plane.normal
         if min(heights.max(), -heights.min()) < self.surface_tolerance:
             return None
-        return PlaneSection.through(solids, plane)
+        return PlaneSection.through(solids=solids, plane=plane)
 
 
 # %% the fruit in a simulation
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CuttableFruit:
     """
     A fruit of solid parts in a MuJoCo simulation that is whole until it is cut.
@@ -824,56 +834,47 @@ class CuttableFruit:
 
     uncuttable_margin: float = 0.0015
     """
-    How close in metres to a part no knife cuts a point of a piece's section may lie
-    and need not be passed by the blade for the piece to be cut.
+    Distance from an uncuttable part within which a blade need not pass, in metres.
     """
 
     smallest_piece_volume: float = 1e-7
     """
-    The volume in cubic metres below which nothing is cut off: a cut that would leave a
-    smaller piece of some body does not cut that body.
+    Volume below which a cut cuts nothing off, in cubic metres.
     """
 
     negligible_volume: float = 1e-9
     """
-    The volume in cubic metres below which a solid is a numerical leftover of a cut and
-    is dropped.
+    Volume below which a solid is a numerical leftover, in cubic metres.
     """
 
     refinements: int = 3
     """
-    How many times at most the region of a collision shape is divided again where the
-    shape would reach into material of the fruit that is not its piece's.
+    Most times the region of a collision shape is divided again.
     """
 
     sample_spacing: float = 0.002
     """
-    The distance in metres between the points of a piece's section that a blade has to
-    go past to cut the piece.
+    Distance between the section's points a blade has to pass, in metres.
     """
 
     incision_tolerance: float = 2e-3
     """
-    How far, in metres and in radians, a blade's plane may drift from the plane of the
-    cut it has begun in a piece and still carry on with it.
+    Drift of a blade's plane from a begun cut that still carries it on, in metres.
     """
 
     sweep_spacing: float = 0.002
     """
-    How far in metres a spoon's bowl moves between the places its way through a piece
-    is taken at.
+    Distance a spoon's bowl moves between the places its way is taken at, in metres.
     """
 
     full_bowl: float = 0.9
     """
-    The share of its volume the material it scoops fills a spoon's bowl to at least
-    once it is in the piece.
+    Share of the bowl scooped material fills at least once the bowl is in the piece.
     """
 
     emerging_bowl: float = 0.5
     """
-    The share of its volume the material it scoops fills a full spoon's bowl to at
-    most once the bowl comes out again, at which the scoop comes away.
+    Share of a full bowl the scoop fills at most when it comes away.
     """
 
     sweeps: dict[str, Sweep] = field(init=False, default_factory=dict)
@@ -884,8 +885,7 @@ class CuttableFruit:
 
     hinge_time_constant: float = 0.004
     """
-    How fast in seconds a hinge between pieces pulls them back together where they
-    drift apart; MuJoCo's time constant of the hinge's constraints.
+    Time constant of the constraints of hinges between pieces, in seconds.
     """
 
     texture: FruitTexture | None = None
@@ -901,32 +901,27 @@ class CuttableFruit:
 
     touching_distance: float = 0.001
     """
-    How close in metres the parts of two pieces have to lie to touch, so that a piece
-    sticking to one of them sticks to the other.
+    Distance within which the parts of two pieces touch, in metres.
     """
 
     contact_impedance: float = 0.9
     """
-    The share of a light press a contact of a fruit with a :attr:`texture` resists at
-    once; the rest it resists as it sinks in.
+    Share of a light press a contact resists at once; the rest as it sinks in.
     """
 
     crushed_impedance: float = 0.99
     """
-    The share of a press a contact of a fruit with a :attr:`texture` resists at once
-    once the press goes as deep as the standard press, where the fruit stiffens.
+    Share of a press a contact resists at once beyond the standard press's depth.
     """
 
     fastest_contact_steps: int = 2
     """
-    How many simulation steps a contact takes at least to resolve, the least MuJoCo
-    keeps stable.
+    Fewest simulation steps a contact takes, the least MuJoCo keeps stable.
     """
 
     contact_radius: float = 0.03
     """
-    The radius of curvature in metres the fruit's surface is taken to have where it is
-    pressed, which sets how large the area of a contact is for its force.
+    Radius of curvature of the fruit's surface where it is pressed, in metres.
     """
 
     sections: dict[tuple[str, FruitMaterial], PlaneSection | None] = field(
@@ -999,14 +994,17 @@ class CuttableFruit:
 
     def __post_init__(self) -> None:
         """
-        Read the whole fruit, the first of :attr:`pieces`, from :attr:`model`.
+        Read the whole fruit, the first of :attr:`pieces`, from :attr:`model`, paint it
+        if it has an :attr:`appearance`, and let the convex shapes the pieces collide
+        through give under a press as the whole fruit does, as soft as :attr:`texture`
+        makes it.
 
         :raises FruitPartNotFound: If the body, its parts or its collision shapes are
             missing.
         """
         body = self.spec.body(self.body_name)
         if body is None:
-            raise FruitPartNotFound(self.body_name)
+            raise FruitPartNotFound(part_name=self.body_name)
         part_names = {
             f"{self.body_name}_{material}": material for material in FruitMaterial
         }
@@ -1020,39 +1018,64 @@ class CuttableFruit:
             parts.append(
                 FruitPart(
                     material=part_names[geom.name],
-                    solid=FruitPart.solid_of(self.mesh_in_body_frame(geom_id)),
+                    solid=FruitPart.solid_of(
+                        mesh=self.mesh_in_body_frame(geom_id=geom_id)
+                    ),
                     geom_class=geom.classname.name,
                     density=geom.classname.geom.density,
                     collides_as_is=bool(self.model.geom_contype[geom_id]),
                 )
             )
         if not (parts and collision_classes):
-            raise FruitPartNotFound(f"{self.body_name}_{FruitMaterial.FLESH}")
+            raise FruitPartNotFound(part_name=f"{self.body_name}_{FruitMaterial.FLESH}")
         self.collision_class = collision_classes[0]
         self.pieces = [
             FruitPiece(
-                self.body_name, parts, sorted(mesh_names), self.negligible_volume
+                body_name=self.body_name,
+                parts=parts,
+                mesh_names=sorted(mesh_names),
+                negligible_volume=self.negligible_volume,
             )
         ]
         self.material = manifold3d.Manifold.compose(
-            FruitPart.touching_regions(parts, self.negligible_volume)
+            FruitPart.touching_regions(
+                parts=parts, negligible_volume=self.negligible_volume
+            )
         )
         lowest, highest = self.pieces[0].outline.bounds
         cores = [part for part in parts if part.material in self.uncuttable]
         core_bounds = [
-            FruitPart.triangle_mesh_of(core.solid).bounds for core in cores
+            FruitPart.triangle_mesh_of(solid=core.solid).bounds for core in cores
         ] or [np.array([lowest, highest])]
         self.core = np.mean(core_bounds, axis=(0, 1))
         self.reach = 2 * float(np.linalg.norm(highest - lowest))
         mujoco.mj_forward(self.model, self.data)
         if self.appearance is not None:
             self.paint(body=body, appearance=self.appearance)
-        if self.reaches_holder(self.pieces[0], self.pose_of(self.pieces[0])):
+        if self.reaches_holder(
+            piece=self.pieces[0], pose=self.pose_of(piece=self.pieces[0])
+        ):
             for joint in body.joints:
                 self.spec.delete(joint)
             self.model, self.data = self.spec.recompile(self.model, self.data)
             mujoco.mj_forward(self.model, self.data)
-        self.soften_contacts()
+        if self.texture is None:
+            return
+        time_constant = self.contact_time_constant(piece=self.pieces[0])
+        geoms = [self.spec.find_default(self.collision_class).geom] + [
+            geom
+            for geom in self.spec.body(self.body_name).geoms
+            if geom.classname.name == self.collision_class
+        ]
+        for geom in geoms:
+            geom.solref = [time_constant, 1.0]
+            geom.solimp[:3] = [
+                self.contact_impedance,
+                self.crushed_impedance,
+                self.texture.texture.press_depth,
+            ]
+        self.model, self.data = self.spec.recompile(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
 
     def paint(self, *, body: mujoco.MjsBody, appearance: AvocadoAppearance) -> None:
         """
@@ -1085,8 +1108,6 @@ class CuttableFruit:
         for geom in body.geoms:
             if geom.name not in parts:
                 continue
-            # The convex shapes the fruit collides through may share the part's mesh,
-            # which the painted one replaces under the same name, weighed the same way.
             unpainted = self.spec.mesh(geom.meshname)
             inertia = unpainted.inertia
             self.spec.delete(unpainted)
@@ -1112,33 +1133,9 @@ class CuttableFruit:
         """
         if self.look is None:
             return PartSurface.from_triangle_mesh(
-                mesh=FruitPart.triangle_mesh_of(part.solid)
+                mesh=FruitPart.triangle_mesh_of(solid=part.solid)
             )
         return self.look.part_surface(material=part.material, solid=part.solid)
-
-    def soften_contacts(self) -> None:
-        """
-        Let the convex shapes the pieces collide through give under a press as the
-        whole fruit does, as soft as :attr:`texture` makes it; nothing changes without
-        a texture.
-        """
-        if self.texture is None:
-            return
-        time_constant = self.contact_time_constant(piece=self.pieces[0])
-        geoms = [self.spec.find_default(self.collision_class).geom] + [
-            geom
-            for geom in self.spec.body(self.body_name).geoms
-            if geom.classname.name == self.collision_class
-        ]
-        for geom in geoms:
-            geom.solref = [time_constant, 1.0]
-            geom.solimp[:3] = [
-                self.contact_impedance,
-                self.crushed_impedance,
-                self.texture.texture.press_depth,
-            ]
-        self.model, self.data = self.spec.recompile(self.model, self.data)
-        mujoco.mj_forward(self.model, self.data)
 
     def contact_time_constant(self, *, piece: FruitPiece) -> float:
         """
@@ -1156,7 +1153,7 @@ class CuttableFruit:
             self.fastest_contact_steps * self.model.opt.timestep,
         )
 
-    def mesh_in_body_frame(self, geom_id: int) -> trimesh.Trimesh:
+    def mesh_in_body_frame(self, *, geom_id: int) -> trimesh.Trimesh:
         """
         :param geom_id: The id of a mesh geom of :attr:`model`.
         :return: The geom's mesh in the frame of its body.
@@ -1177,37 +1174,39 @@ class CuttableFruit:
 
     # %% state
 
-    def body_id(self, piece: FruitPiece) -> int:
+    def body_id(self, *, piece: FruitPiece) -> int:
         """
         :param piece: A piece of this fruit.
         :return: The id of its body in :attr:`model`.
         """
         return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, piece.body_name)
 
-    def pose_of(self, piece: FruitPiece) -> BodyPose:
+    def pose_of(self, *, piece: FruitPiece) -> BodyPose:
         """
         :param piece: A piece of this fruit.
         :return: Where its body is and how it moves.
         """
-        body_id = self.body_id(piece)
+        body_id = self.body_id(piece=piece)
         first_dof = self.model.body_dofadr[body_id]
         velocity = (
             np.zeros(6)
-            if self.is_held(piece)
+            if self.is_held(piece=piece)
             else self.data.qvel[first_dof : first_dof + 6].copy()
         )
         return BodyPose(
-            self.data.xpos[body_id].copy(), self.data.xquat[body_id].copy(), velocity
+            position=self.data.xpos[body_id].copy(),
+            quaternion=self.data.xquat[body_id].copy(),
+            velocity=velocity,
         )
 
-    def is_held(self, piece: FruitPiece) -> bool:
+    def is_held(self, *, piece: FruitPiece) -> bool:
         """
         :param piece: A piece of this fruit.
         :return: Whether it is fixed in place instead of free to move.
         """
-        return self.model.body_jntnum[self.body_id(piece)] == 0
+        return self.model.body_jntnum[self.body_id(piece=piece)] == 0
 
-    def reaches_holder(self, piece: FruitPiece, pose: BodyPose) -> bool:
+    def reaches_holder(self, *, piece: FruitPiece, pose: BodyPose) -> bool:
         """
         :param piece: A piece of this fruit.
         :param pose: Where its body is.
@@ -1220,7 +1219,7 @@ class CuttableFruit:
             for holder in self.holders
         )
 
-    def piece_with(self, material: FruitMaterial) -> FruitPiece:
+    def piece_with(self, *, material: FruitMaterial) -> FruitPiece:
         """
         :param material: A material of which the fruit has a single part.
         :return: The piece holding that part.
@@ -1229,12 +1228,12 @@ class CuttableFruit:
         for piece in self.pieces:
             if material in piece.materials():
                 return piece
-        raise FruitPartNotFound(f"{self.body_name}_{material}")
+        raise FruitPartNotFound(part_name=f"{self.body_name}_{material}")
 
     # %% cutting
 
     def materials_cut(
-        self, materials: frozenset[FruitMaterial] | None
+        self, *, materials: frozenset[FruitMaterial] | None
     ) -> frozenset[FruitMaterial]:
         """
         :param materials: The materials a blade is to cut; every material if None.
@@ -1246,40 +1245,56 @@ class CuttableFruit:
 
     def cut(
         self,
+        *,
         plane: CuttingPlane,
         pieces: list[FruitPiece] | None = None,
         materials: frozenset[FruitMaterial] | None = None,
     ) -> list[FruitPiece]:
         """
-        Cut pieces of the fruit in two along a plane. The pieces of a held piece stay
-        held when the cut leaves a material a knife could cut whole, as they stay stuck
-        to it; for a fruit with a :attr:`texture`, they also stick to the piece they
-        touch, as skin scored off the flesh does until it is peeled.
+        Cut pieces of the fruit in two along a plane. A held piece's pieces stay held
+        when the cut leaves a material a knife could cut whole. For a fruit with a
+        :attr:`texture`, those then stick to the piece they touch, as scored skin does,
+        and a piece touching the pit in another sticks to it, as halves round a pit do.
 
         :param plane: The plane to cut along, in the world.
         :param pieces: The pieces to cut; every piece if None.
         :param materials: The materials to cut; every one a knife can cut if None.
         :return: The pieces the cut made; none if the plane misses the fruit.
         """
-        materials = self.materials_cut(materials)
-        leaves_material_whole = materials != self.materials_cut(None)
+        materials = self.materials_cut(materials=materials)
+        leaves_material_whole = materials != self.materials_cut(materials=None)
         made: list[tuple[FruitPiece, BodyPose]] = []
         for piece in list(self.pieces if pieces is None else pieces):
-            pose = self.pose_of(piece)
-            successors = self.split(piece, plane.seen_from(pose), materials)
+            pose = self.pose_of(piece=piece)
+            successors = self.split(
+                piece=piece, plane=plane.seen_from(pose=pose), materials=materials
+            )
             if successors:
-                stuck = leaves_material_whole and self.is_held(piece)
-                self.replace(piece, successors, pose, stuck)
-                self.stick_round_pit(pieces=successors)
+                stuck = leaves_material_whole and self.is_held(piece=piece)
+                self.replace(piece=piece, successors=successors, pose=pose, stuck=stuck)
+                for holder in successors:
+                    pits = holder.parts_of(materials=self.uncuttable)
+                    for held in successors:
+                        if (
+                            pits
+                            and held is not holder
+                            and self.touches(first=held.parts, second=pits)
+                        ):
+                            self.stick(
+                                adhesion=self.stuck_to_pit(
+                                    held=held, holder=holder, pit=pits[0]
+                                )
+                            )
                 if stuck:
                     self.stick_peel(pieces=successors, materials=materials)
                 made.extend((successor, pose) for successor in successors)
         if made:
-            self.recompile(made)
+            self.recompile(placed=made)
         return [piece for piece, _ in made]
 
     def cut_with(
         self,
+        *,
         blade: KnifeBlade,
         pieces: list[FruitPiece] | None = None,
         materials: frozenset[FruitMaterial] | None = None,
@@ -1295,22 +1310,31 @@ class CuttableFruit:
             None.
         :return: The pieces the cut made.
         """
-        plane = blade.plane(self.model, self.data)
+        plane = blade.plane(model=self.model, data=self.data)
         cut_through = []
         for piece in self.pieces if pieces is None else pieces:
-            pose = self.pose_of(piece)
-            incision = self.incision_into(piece, plane.seen_from(pose), materials)
+            pose = self.pose_of(piece=piece)
+            incision = self.incision_into(
+                piece=piece, plane=plane.seen_from(pose=pose), materials=materials
+            )
             if incision is None:
                 continue
             incision.passed |= blade.passed(
-                self.model, self.data, pose.to_world(incision.samples)
+                model=self.model,
+                data=self.data,
+                points=pose.to_world(points=incision.samples),
             )
             if incision.passed.all():
                 cut_through.append(piece)
-        return self.cut(plane, cut_through, materials) if cut_through else []
+        return (
+            self.cut(plane=plane, pieces=cut_through, materials=materials)
+            if cut_through
+            else []
+        )
 
     def incision_into(
         self,
+        *,
         piece: FruitPiece,
         plane: CuttingPlane,
         materials: frozenset[FruitMaterial] | None = None,
@@ -1323,28 +1347,32 @@ class CuttableFruit:
         :return: The blade's cut into the piece: the one begun along that plane through
             those materials, else a new one; None if the plane misses them.
         """
-        materials = self.materials_cut(materials)
+        materials = self.materials_cut(materials=materials)
         incision = self.incisions.get(piece.body_name)
         if (
             incision is not None
             and incision.materials == materials
-            and incision.follows(plane, self.incision_tolerance)
+            and incision.follows(plane=plane, tolerance=self.incision_tolerance)
         ):
             return incision
-        section = piece.section(plane, set(materials))
+        section = piece.section(plane=plane, materials=set(materials))
         if section is None:
             self.incisions.pop(piece.body_name, None)
             return None
         incision = Incision(
-            plane,
-            materials,
-            self.reachable(piece, plane, section.samples(self.sample_spacing)),
+            plane=plane,
+            materials=materials,
+            samples=self.reachable(
+                piece=piece,
+                plane=plane,
+                samples=section.samples(spacing=self.sample_spacing),
+            ),
         )
         self.incisions[piece.body_name] = incision
         return incision
 
     def reachable(
-        self, piece: FruitPiece, plane: CuttingPlane, samples: np.ndarray
+        self, *, piece: FruitPiece, plane: CuttingPlane, samples: np.ndarray
     ) -> np.ndarray:
         """
         :param piece: A piece of this fruit.
@@ -1354,7 +1382,7 @@ class CuttableFruit:
             :attr:`uncuttable_margin` of a part no knife cuts, which the blade keeps
             clear of and the flesh round which comes away with the cut.
         """
-        section = piece.section(plane, set(self.uncuttable))
+        section = piece.section(plane=plane, materials=set(self.uncuttable))
         if section is None or not len(samples):
             return samples
         coordinates = (samples - plane.point) @ section.in_plane_axes.T
@@ -1363,11 +1391,14 @@ class CuttableFruit:
             coordinates[:, None, :] - corners[None, :, :], axis=-1
         ).min(axis=1)
         return samples[
-            ~(section.contains(coordinates) | (nearest < self.uncuttable_margin))
+            ~(
+                section.contains(coordinates=coordinates)
+                | (nearest < self.uncuttable_margin)
+            )
         ]
 
     def section_outline(
-        self, plane: CuttingPlane, materials: frozenset[FruitMaterial]
+        self, *, plane: CuttingPlane, materials: frozenset[FruitMaterial]
     ) -> np.ndarray:
         """
         :param plane: A plane in the world.
@@ -1377,13 +1408,15 @@ class CuttableFruit:
         """
         outlines = [np.empty((0, 3))]
         for piece in self.pieces:
-            pose = self.pose_of(piece)
-            section = piece.section(plane.seen_from(pose), set(materials))
+            pose = self.pose_of(piece=piece)
+            section = piece.section(
+                plane=plane.seen_from(pose=pose), materials=set(materials)
+            )
             if section is not None:
-                outlines.append(pose.to_world(section.outline_points()))
+                outlines.append(pose.to_world(points=section.outline_points()))
         return np.vstack(outlines)
 
-    def separate(self, piece: FruitPiece, material: FruitMaterial) -> FruitPiece:
+    def separate(self, *, piece: FruitPiece, material: FruitMaterial) -> FruitPiece:
         """
         Take the part of one material out of a piece, as a piece of its own that lies
         where it was; both stay held if the piece was.
@@ -1392,24 +1425,30 @@ class CuttableFruit:
         :param material: The material of the part to take out.
         :return: The piece holding only that part; *piece* itself if it has no other.
         """
-        part = piece.part_of(material)
+        part = piece.part_of(material=material)
         if len(piece.parts) == 1:
             return piece
-        pose = self.pose_of(piece)
-        separated = self.new_piece([part.moved_whole()])
+        pose = self.pose_of(piece=piece)
+        separated = self.new_piece(parts=[part.moved_whole()])
         remaining = self.new_piece(
-            [other.moved_whole() for other in piece.parts if other is not part]
+            parts=[other.moved_whole() for other in piece.parts if other is not part]
         )
-        self.replace(piece, [separated, remaining], pose, self.is_held(piece))
+        self.replace(
+            piece=piece,
+            successors=[separated, remaining],
+            pose=pose,
+            stuck=self.is_held(piece=piece),
+        )
         if material in self.uncuttable:
             self.stick(
                 adhesion=self.stuck_to_pit(held=separated, holder=remaining, pit=part)
             )
-        self.recompile([(separated, pose), (remaining, pose)])
+        self.recompile(placed=[(separated, pose), (remaining, pose)])
         return separated
 
     def scoop_with(
         self,
+        *,
         bowl: SpoonBowl,
         pieces: list[FruitPiece] | None = None,
         materials: frozenset[FruitMaterial] | None = None,
@@ -1424,11 +1463,11 @@ class CuttableFruit:
         :param materials: The materials it scoops; every one a knife can cut if None.
         :return: The scoops carved out.
         """
-        materials = self.materials_cut(materials)
-        bowl_pose = bowl.pose(self.model, self.data)
+        materials = self.materials_cut(materials=materials)
+        bowl_pose = bowl.pose(model=self.model, data=self.data)
         scooped = []
         for piece in list(self.pieces if pieces is None else pieces):
-            pose = self.pose_of(piece)
+            pose = self.pose_of(piece=piece)
             bowl_in_piece = bowl_pose.placement_in(frame=pose)
             centre = bowl_in_piece[:, 3]
             sweep = self.sweeps.get(piece.body_name)
@@ -1443,12 +1482,16 @@ class CuttableFruit:
             ):
                 continue
             filling = self.filling(
-                piece, bowl.solid().transform(bowl_in_piece), materials
+                piece=piece,
+                bowl=bowl.solid().transform(bowl_in_piece),
+                materials=materials,
             )
             space = bowl.holding_space().transform(bowl_in_piece)
             if sweep is None:
                 if filling > 0:
-                    self.sweeps[piece.body_name] = Sweep(space, space, centre)
+                    self.sweeps[piece.body_name] = Sweep(
+                        space=space, last_space=space, last_centre=centre
+                    )
                 continue
             sweep.space += manifold3d.Manifold.batch_hull([sweep.last_space, space])
             sweep.last_space, sweep.last_centre = space, centre
@@ -1459,7 +1502,9 @@ class CuttableFruit:
             if not sweep.filled:
                 continue
             carved = self.carve(
-                piece, sweep.space.transform(pose.placement()), materials
+                piece=piece,
+                region=sweep.space.transform(pose.placement()),
+                materials=materials,
             )
             if carved is not None:
                 scooped.append(carved)
@@ -1468,6 +1513,7 @@ class CuttableFruit:
 
     def bowl_blocked(
         self,
+        *,
         bowl: SpoonBowl,
         pose: BodyPose,
         materials: frozenset[FruitMaterial] | None = None,
@@ -1480,10 +1526,10 @@ class CuttableFruit:
         :return: Whether the bowl would reach there into a part of any other material,
             which stops it as the pit stops a knife's edge.
         """
-        materials = self.materials_cut(materials)
+        materials = self.materials_cut(materials=materials)
         solid = bowl.solid().transform(pose.placement())
         for piece in self.pieces:
-            local = solid.transform(self.pose_of(piece).removal())
+            local = solid.transform(self.pose_of(piece=piece).removal())
             lowest, highest = piece.outline.bounds
             bounds = np.array(local.bounding_box())
             if np.any(bounds[:3] > highest) or np.any(bounds[3:] < lowest):
@@ -1498,6 +1544,7 @@ class CuttableFruit:
 
     def filling(
         self,
+        *,
         piece: FruitPiece,
         bowl: manifold3d.Manifold,
         materials: frozenset[FruitMaterial],
@@ -1520,6 +1567,7 @@ class CuttableFruit:
 
     def carve(
         self,
+        *,
         piece: FruitPiece,
         region: manifold3d.Manifold,
         materials: frozenset[FruitMaterial] | None = None,
@@ -1534,37 +1582,51 @@ class CuttableFruit:
         :return: The piece taken out; None if it would be smaller than
             :attr:`smallest_piece_volume`.
         """
-        materials = self.materials_cut(materials)
-        pose = self.pose_of(piece)
+        materials = self.materials_cut(materials=materials)
+        pose = self.pose_of(piece=piece)
         local = region.transform(pose.removal())
         taken = [
             share
             for share in (
-                part.within(local) for part in piece.parts if part.material in materials
+                part.within(region=local)
+                for part in piece.parts
+                if part.material in materials
             )
             if share.solid.volume() > self.negligible_volume
         ]
         if sum(part.solid.volume() for part in taken) < self.smallest_piece_volume:
             return None
         left = [
-            part.within(part.solid - local) if part.material in materials else part
+            part.within(region=part.solid - local)
+            if part.material in materials
+            else part
             for part in piece.parts
         ]
         rest = [
-            self.new_piece(group)
+            self.new_piece(parts=group)
             for group in self.connected_groups(
-                [part for part in left if part.solid.volume() > self.negligible_volume],
-                materials,
+                parts=[
+                    part
+                    for part in left
+                    if part.solid.volume() > self.negligible_volume
+                ],
+                materials=materials,
             )
         ]
-        carved = self.new_piece(taken)
-        self.replace(piece, rest, pose, self.is_held(piece))
+        carved = self.new_piece(parts=taken)
+        self.replace(
+            piece=piece, successors=rest, pose=pose, stuck=self.is_held(piece=piece)
+        )
         self.add_body(piece=carved, pose=pose, held=False)
         self.pieces.append(carved)
-        self.recompile([(carved, pose), *((remaining, pose) for remaining in rest)])
+        self.recompile(
+            placed=[(carved, pose), *((remaining, pose) for remaining in rest)]
+        )
         return carved
 
-    def hinge(self, piece: FruitPiece, planes: list[CuttingPlane]) -> list[FruitPiece]:
+    def hinge(
+        self, *, piece: FruitPiece, planes: list[CuttingPlane]
+    ) -> list[FruitPiece]:
         """
         Cut a piece along planes into segments, each joined to the next by a hinge
         along their cut, so that it bends there as a peel does; the segments stay held
@@ -1574,12 +1636,12 @@ class CuttableFruit:
         :param planes: Planes in the world, in order along their common normal.
         :return: The segments, in that order.
         """
-        pose = self.pose_of(piece)
-        materials = self.materials_cut(None)
+        pose = self.pose_of(piece=piece)
+        materials = self.materials_cut(materials=None)
         segments, cuts, rest = [], [], piece
         for plane in planes:
-            local = plane.seen_from(pose)
-            successors = self.split(rest, local, materials)
+            local = plane.seen_from(pose=pose)
+            successors = self.split(piece=rest, plane=local, materials=materials)
             ahead = [
                 successor
                 for successor in successors
@@ -1596,42 +1658,31 @@ class CuttableFruit:
         if not segments:
             return [piece]
         segments.append(rest)
-        self.replace(piece, segments, pose, self.is_held(piece))
+        self.replace(
+            piece=piece, successors=segments, pose=pose, stuck=self.is_held(piece=piece)
+        )
         for behind, ahead, cut in zip(segments, segments[1:], cuts):
-            self.join_by_hinge(behind, ahead, cut)
-        self.recompile([(segment, pose) for segment in segments])
+            corners = PlaneSection.through(
+                solids=[part.solid for part in behind.parts + ahead.parts], plane=cut
+            ).outline_points()
+            middle = corners.mean(axis=0)
+            longest = np.linalg.svd(corners - middle)[2][0]
+            reach = (corners - middle) @ longest
+            for end in (reach.min(), reach.max()):
+                anchor = middle + end * longest
+                self.spec.add_equality(
+                    type=mujoco.mjtEq.mjEQ_CONNECT,
+                    objtype=mujoco.mjtObj.mjOBJ_BODY,
+                    name1=behind.body_name,
+                    name2=ahead.body_name,
+                    data=np.pad([*anchor, *anchor], (0, mujoco.mjNEQDATA - 6)),
+                    solref=[self.hinge_time_constant, 1.0],
+                )
+            self.spec.add_exclude(bodyname1=behind.body_name, bodyname2=ahead.body_name)
+        self.recompile(placed=[(segment, pose) for segment in segments])
         return segments
 
-    def join_by_hinge(
-        self, first: FruitPiece, second: FruitPiece, cut: CuttingPlane
-    ) -> None:
-        """
-        Join the bodies of two pieces cut apart, both in the same pose, by a hinge
-        along the longest line across their cut, and let them no longer touch.
-
-        :param first: One piece.
-        :param second: The other.
-        :param cut: The plane they were cut apart along, in the frame of their bodies.
-        """
-        corners = PlaneSection.through(
-            [part.solid for part in first.parts + second.parts], cut
-        ).outline_points()
-        middle = corners.mean(axis=0)
-        longest = np.linalg.svd(corners - middle)[2][0]
-        reach = (corners - middle) @ longest
-        for end in (reach.min(), reach.max()):
-            anchor = middle + end * longest
-            self.spec.add_equality(
-                type=mujoco.mjtEq.mjEQ_CONNECT,
-                objtype=mujoco.mjtObj.mjOBJ_BODY,
-                name1=first.body_name,
-                name2=second.body_name,
-                data=np.pad([*anchor, *anchor], (0, mujoco.mjNEQDATA - 6)),
-                solref=[self.hinge_time_constant, 1.0],
-            )
-        self.spec.add_exclude(bodyname1=first.body_name, bodyname2=second.body_name)
-
-    def hinge_ends(self, first: FruitPiece, second: FruitPiece) -> list[np.ndarray]:
+    def hinge_ends(self, *, first: FruitPiece, second: FruitPiece) -> list[np.ndarray]:
         """
         :param first: A piece.
         :param second: The piece joined to it by :meth:`hinge`.
@@ -1639,7 +1690,7 @@ class CuttableFruit:
             world, in metres, where *first* holds them.
         :raises PiecesNotHinged: If the pieces are not joined by a hinge.
         """
-        body_ids = (self.body_id(first), self.body_id(second))
+        body_ids = (self.body_id(piece=first), self.body_id(piece=second))
         model, data = self.model, self.data
         ends = [
             data.xpos[body_ids[0]]
@@ -1648,11 +1699,14 @@ class CuttableFruit:
             if (model.eq_obj1id[joint], model.eq_obj2id[joint]) == body_ids
         ]
         if len(ends) != 2:
-            raise PiecesNotHinged(first.body_name, second.body_name)
+            raise PiecesNotHinged(
+                first_piece=first.body_name, second_piece=second.body_name
+            )
         return ends
 
     def split(
         self,
+        *,
         piece: FruitPiece,
         plane: CuttingPlane,
         materials: frozenset[FruitMaterial],
@@ -1681,21 +1735,23 @@ class CuttableFruit:
             halves = part.solid.split_by_plane(plane.normal.tolist(), offset)
             for side, half in zip(sides, halves):
                 if half.volume() > self.negligible_volume:
-                    side.append(part.within(half))
+                    side.append(part.within(region=half))
         if not (sides[0] and sides[1]):
             return []
         groups = [
-            group for side in sides for group in self.connected_groups(side, materials)
+            group
+            for side in sides
+            for group in self.connected_groups(parts=side, materials=materials)
         ]
         if any(
             sum(part.solid.volume() for part in group) < self.smallest_piece_volume
             for group in groups
         ):
             return []
-        return [self.new_piece(group) for group in groups]
+        return [self.new_piece(parts=group) for group in groups]
 
     def connected_groups(
-        self, parts: list[FruitPart], materials: frozenset[FruitMaterial]
+        self, *, parts: list[FruitPart], materials: frozenset[FruitMaterial]
     ) -> list[list[FruitPart]]:
         """
         :param parts: Parts in one frame.
@@ -1706,13 +1762,15 @@ class CuttableFruit:
         """
         cut = [part for part in parts if part.material in materials]
         uncut = [part for part in parts if part.material not in materials]
-        regions = FruitPart.touching_regions(cut, self.negligible_volume)
+        regions = FruitPart.touching_regions(
+            parts=cut, negligible_volume=self.negligible_volume
+        )
         if len(regions) <= 1:
             return [parts]
         groups = [
             [
                 share
-                for share in (part.within(region) for part in cut)
+                for share in (part.within(region=region) for part in cut)
                 if share.solid.volume() > self.negligible_volume
             ]
             for region in regions
@@ -1724,15 +1782,15 @@ class CuttableFruit:
         groups[int(np.argmax(surrounded))].extend(part.moved_whole() for part in uncut)
         return groups
 
-    def new_piece(self, parts: list[FruitPart]) -> FruitPiece:
+    def new_piece(self, *, parts: list[FruitPart]) -> FruitPiece:
         """
         :param parts: The parts of a piece a cut makes.
         :return: The piece, named after the fruit and numbered.
         """
         self.pieces_made += 1
         return FruitPiece(
-            f"{self.body_name}_piece_{self.pieces_made}",
-            parts,
+            body_name=f"{self.body_name}_piece_{self.pieces_made}",
+            parts=parts,
             negligible_volume=self.negligible_volume,
         )
 
@@ -1744,10 +1802,12 @@ class CuttableFruit:
         :param plane: A plane in the world, such as a blade's.
         :param points: Points of the plane in the world, one row each, such as along a
             cutting edge.
-        :return: For each material of the piece, which of the points lie in its part.
+        :return: For each material of the piece, which of the points lie in its part;
+            the section through each part is worked out again only once the plane has
+            drifted from it by more than :attr:`incision_tolerance`.
         """
-        pose = self.pose_of(piece)
-        local_plane = plane.seen_from(pose)
+        pose = self.pose_of(piece=piece)
+        local_plane = plane.seen_from(pose=pose)
         local_points = (points - pose.position) @ pose.rotation()
         lowest, highest = piece.outline.bounds
         nearby = np.all((local_points >= lowest) & (local_points <= highest), axis=1)
@@ -1756,58 +1816,22 @@ class CuttableFruit:
             inside[material] = np.zeros(len(points), dtype=bool)
             if not nearby.any():
                 continue
-            section = self.section_in(piece=piece, material=material, plane=local_plane)
+            key = (piece.body_name, material)
+            section = self.sections.get(key)
+            if section is None or not section.plane.lies_near(
+                other=local_plane, tolerance=self.incision_tolerance
+            ):
+                section = piece.section(plane=local_plane, materials={material})
+                self.sections[key] = section
             if section is None:
                 continue
             coordinates = (local_points[nearby] - section.plane.point) @ (
                 section.in_plane_axes.T
             )
-            inside[material][nearby] = section.contains(coordinates)
+            inside[material][nearby] = section.contains(coordinates=coordinates)
         return inside
 
-    def section_in(
-        self, *, piece: FruitPiece, material: FruitMaterial, plane: CuttingPlane
-    ) -> PlaneSection | None:
-        """
-        :param piece: A piece of this fruit.
-        :param material: One of its materials.
-        :param plane: A plane in the frame of the piece's body.
-        :return: The section the plane cuts out of the piece's part of that material,
-            the one last worked out while the plane lies within
-            :attr:`incision_tolerance` of where it lay then; None if it misses it.
-        """
-        key = (piece.body_name, material)
-        if key in self.sections:
-            known = self.sections[key]
-            known_plane = known.plane if known is not None else None
-            if known_plane is not None and known_plane.lies_near(
-                other=plane, tolerance=self.incision_tolerance
-            ):
-                return known
-        section = piece.section(plane, {material})
-        self.sections[key] = section
-        return section
-
     # %% sticking and bruising
-
-    def stick_round_pit(self, *, pieces: list[FruitPiece]) -> None:
-        """
-        Let each of the pieces a cut made that touches the pit in another of them stick
-        to that other, as halves cut round a pit stick together until twisted apart.
-
-        :param pieces: The pieces one cut made of one piece.
-        """
-        for holder in pieces:
-            pits = holder.parts_of(materials=self.uncuttable)
-            if not pits:
-                continue
-            for held in pieces:
-                if held is not holder and self.touches(first=held.parts, second=pits):
-                    self.stick(
-                        adhesion=self.stuck_to_pit(
-                            held=held, holder=holder, pit=pits[0]
-                        )
-                    )
 
     def stick_peel(
         self, *, pieces: list[FruitPiece], materials: frozenset[FruitMaterial]
@@ -1861,7 +1885,7 @@ class CuttableFruit:
         for piece in self.pieces:
             if piece.body_name == body_name:
                 return piece
-        raise FruitPartNotFound(body_name)
+        raise FruitPartNotFound(part_name=body_name)
 
     def touches(self, *, first: list[FruitPart], second: list[FruitPart]) -> bool:
         """
@@ -1889,7 +1913,7 @@ class CuttableFruit:
         """
         if self.texture is None:
             return None
-        lowest, highest = FruitPart.triangle_mesh_of(pit.solid).bounds
+        lowest, highest = FruitPart.triangle_mesh_of(solid=pit.solid).bounds
         radius = float(np.min(highest - lowest)) / 2
         torque = self.texture.release_torque
         return Adhesion(
@@ -1913,36 +1937,6 @@ class CuttableFruit:
         adhesion.add_to(spec=self.spec)
         self.adhesions.append(adhesion)
 
-    def carry_over(
-        self, *, adhesion: Adhesion, replaced: FruitPiece, successors: list[FruitPiece]
-    ) -> None:
-        """
-        Let each piece cut from a piece that stuck to another stick to that other as
-        before, where a part of what held them together touches the other.
-
-        :param adhesion: How the cut piece stuck.
-        :param replaced: The cut piece.
-        :param successors: The pieces it was cut into.
-        """
-        held = adhesion.held == replaced.body_name
-        other = self.piece_named(body_name=adhesion.holder if held else adhesion.held)
-        for successor in successors:
-            if not (
-                self.touches(
-                    first=successor.parts_of(materials=adhesion.through),
-                    second=other.parts,
-                )
-                or self.touches(
-                    first=successor.parts,
-                    second=other.parts_of(materials=adhesion.through),
-                )
-            ):
-                continue
-            names = (successor.body_name, other.body_name)
-            self.stick(
-                adhesion=adhesion.joining(held=names[not held], holder=names[held])
-            )
-
     def break_adhesions(self) -> list[Adhesion]:
         """
         Let go of every adhesion that carries more than it can or has been stretched
@@ -1965,13 +1959,12 @@ class CuttableFruit:
             self.data.eq_active[weld_id] = False
             adhesion.remove_from(spec=self.spec)
             self.adhesions.remove(adhesion)
-        # Only pieces that move under forces have contacts to give back.
         if any(
-            not self.is_held(self.piece_named(body_name=name))
+            not self.is_held(piece=self.piece_named(body_name=name))
             for adhesion in broken
             for name in (adhesion.held, adhesion.holder)
         ):
-            self.recompile([])
+            self.recompile(placed=[])
         return broken
 
     def contact_patches(self) -> dict[tuple[int, int], ContactPatch]:
@@ -2002,7 +1995,7 @@ class CuttableFruit:
         """
         if self.texture is None:
             return []
-        pieces = {self.body_id(piece): piece for piece in self.pieces}
+        pieces = {self.body_id(piece=piece): piece for piece in self.pieces}
         recorded = []
         for geoms, patch in self.contact_patches().items():
             touched = [pieces.get(self.model.geom_bodyid[geom_id]) for geom_id in geoms]
@@ -2016,36 +2009,38 @@ class CuttableFruit:
             for piece in touched:
                 if piece is None or FruitMaterial.FLESH not in piece.materials():
                     continue
-                point = self.pose_of(piece).removal() @ np.append(patch.centre, 1.0)
-                recorded.append(self.deepen_bruise(point=point, pressure=pressure))
-        return recorded
-
-    def deepen_bruise(self, *, point: np.ndarray, pressure: float) -> Bruise:
-        """
-        :param point: Where a press bruises the fruit, in its frame.
-        :param pressure: How hard, in pascals.
-        :return: The bruise already recorded whose reach the point lies in, its
-            pressure raised to this one's if higher; else a new bruise.
-        """
-        for bruise in self.bruises:
-            if np.linalg.norm(bruise.point - point) <= bruise.reach:
+                point = self.pose_of(piece=piece).removal() @ np.append(
+                    patch.centre, 1.0
+                )
+                bruise = next(
+                    (
+                        known
+                        for known in self.bruises
+                        if np.linalg.norm(known.point - point) <= known.reach
+                    ),
+                    None,
+                )
+                if bruise is None:
+                    bruise = Bruise(point=point, pressure=pressure)
+                    self.bruises.append(bruise)
                 bruise.pressure = max(bruise.pressure, pressure)
-                return bruise
-        bruise = Bruise(point=point, pressure=pressure)
-        self.bruises.append(bruise)
-        return bruise
+                recorded.append(bruise)
+        return recorded
 
     # %% rebuilding the model
 
     def replace(
         self,
+        *,
         piece: FruitPiece,
         successors: list[FruitPiece],
         pose: BodyPose,
         stuck: bool,
     ) -> None:
         """
-        Put the bodies of new pieces into :attr:`spec` in place of a piece's body.
+        Put the bodies of new pieces into :attr:`spec` in place of a piece's body. Each
+        new piece goes on sticking to whatever the piece stuck to, where a part of what
+        held them together touches the other.
 
         :param piece: The piece to take out.
         :param successors: The pieces to put in.
@@ -2070,12 +2065,29 @@ class CuttableFruit:
             self.add_body(
                 piece=successor,
                 pose=pose,
-                held=stuck or self.reaches_holder(successor, pose),
+                held=stuck or self.reaches_holder(piece=successor, pose=pose),
             )
         index = self.pieces.index(piece)
         self.pieces[index : index + 1] = successors
         for adhesion in carried:
-            self.carry_over(adhesion=adhesion, replaced=piece, successors=successors)
+            held = adhesion.held == piece.body_name
+            other = self.piece_named(
+                body_name=adhesion.holder if held else adhesion.held
+            )
+            for successor in successors:
+                if self.touches(
+                    first=successor.parts_of(materials=adhesion.through),
+                    second=other.parts,
+                ) or self.touches(
+                    first=successor.parts,
+                    second=other.parts_of(materials=adhesion.through),
+                ):
+                    names = (successor.body_name, other.body_name)
+                    self.stick(
+                        adhesion=adhesion.joining(
+                            held=names[not held], holder=names[held]
+                        )
+                    )
 
     def add_body(self, *, piece: FruitPiece, pose: BodyPose, held: bool) -> None:
         """
@@ -2121,7 +2133,7 @@ class CuttableFruit:
                 self.collision_class,
                 PartSurface.from_triangle_mesh(mesh=hull),
             )
-            for number, hull in enumerate(self.collision_shapes(piece))
+            for number, hull in enumerate(self.collision_shapes(piece=piece))
         )
         for name, geom_class, surface in surfaces:
             surface.add_mesh(spec=self.spec, name=name)
@@ -2139,7 +2151,7 @@ class CuttableFruit:
             if geom.classname.name == self.collision_class:
                 geom.solref = [time_constant, 1.0]
 
-    def collision_shapes(self, piece: FruitPiece) -> list[trimesh.Trimesh]:
+    def collision_shapes(self, *, piece: FruitPiece) -> list[trimesh.Trimesh]:
         """
         :param piece: A piece of this fruit.
         :return: Convex shapes that together fill the parts of the piece that do not
@@ -2150,19 +2162,27 @@ class CuttableFruit:
         if not shaped:
             return []
         solid = manifold3d.Manifold.compose(
-            FruitPart.touching_regions(shaped, self.negligible_volume)
+            FruitPart.touching_regions(
+                parts=shaped, negligible_volume=self.negligible_volume
+            )
         )
         others = manifold3d.Manifold.compose(
             [part.solid for part in piece.parts if part.collides_as_is]
         )
         foreign = self.material - solid - others
         return [
-            FruitPart.triangle_mesh_of(shape)
-            for shape in self.convex_cover(solid, foreign, None, self.refinements)
+            FruitPart.triangle_mesh_of(solid=shape)
+            for shape in self.convex_cover(
+                solid=solid,
+                foreign=foreign,
+                directions=None,
+                refinements=self.refinements,
+            )
         ]
 
     def convex_cover(
         self,
+        *,
         solid: manifold3d.Manifold,
         foreign: manifold3d.Manifold,
         directions: np.ndarray | None,
@@ -2203,52 +2223,60 @@ class CuttableFruit:
             inside = solid ^ cone
             if inside.volume() > self.negligible_volume:
                 cover.extend(
-                    self.convex_cover(inside, foreign ^ cone, region, refinements - 1)
+                    self.convex_cover(
+                        solid=inside,
+                        foreign=foreign ^ cone,
+                        directions=region,
+                        refinements=refinements - 1,
+                    )
                 )
         return cover
 
-    def release(self, piece: FruitPiece) -> None:
+    def release(self, *, pieces: list[FruitPiece]) -> None:
         """
-        Let a held or gripped piece move freely from where it is.
+        Let held or gripped pieces move freely from where they are.
 
-        :param piece: A piece of this fruit.
+        :param pieces: Pieces of this fruit.
         """
-        if not self.is_held(piece):
-            return
-        pose = self.pose_of(piece)
-        body = self.spec.body(piece.body_name)
-        body.mocap = False
-        body.add_freejoint(name=f"{piece.body_name}_free")
-        self.recompile([(piece, pose)])
+        placed = []
+        for piece in pieces:
+            if not self.is_held(piece=piece):
+                continue
+            placed.append((piece, self.pose_of(piece=piece)))
+            body = self.spec.body(piece.body_name)
+            body.mocap = False
+            body.add_freejoint(name=f"{piece.body_name}_free")
+        self.recompile(placed=placed)
 
-    def hold(self, piece: FruitPiece) -> None:
+    def hold(self, *, pieces: list[FruitPiece]) -> None:
         """
-        Fix a free piece in place where it is, as when it is pushed onto a holder.
+        Fix free pieces in place where they are, as when pushed onto a holder.
 
-        :param piece: A piece of this fruit.
+        :param pieces: Pieces of this fruit.
         """
-        if self.is_held(piece):
-            return
-        pose = self.pose_of(piece)
-        body = self.spec.body(piece.body_name)
-        body.pos = pose.position
-        body.quat = pose.quaternion
-        for joint in body.joints:
-            self.spec.delete(joint)
-        self.recompile([])
+        for piece in pieces:
+            if self.is_held(piece=piece):
+                continue
+            pose = self.pose_of(piece=piece)
+            body = self.spec.body(piece.body_name)
+            body.pos = pose.position
+            body.quat = pose.quaternion
+            for joint in body.joints:
+                self.spec.delete(joint)
+        self.recompile(placed=[])
 
-    def grip(self, piece: FruitPiece) -> None:
+    def grip(self, *, pieces: list[FruitPiece]) -> None:
         """
-        Hold a piece where it is, as a hand does: from then on it moves only where its
-        mocap body, named after the piece, is put, until it is released.
+        Hold pieces where they are, as a hand does: from then on each moves only where
+        its mocap body, named after the piece, is put, until it is released.
 
-        :param piece: A piece of this fruit.
+        :param pieces: Pieces of this fruit.
         """
-        self.hold(piece)
-        self.spec.body(piece.body_name).mocap = True
-        self.recompile([])
+        for piece in pieces:
+            self.spec.body(piece.body_name).mocap = True
+        self.hold(pieces=pieces)
 
-    def recompile(self, placed: list[tuple[FruitPiece, BodyPose]]) -> None:
+    def recompile(self, *, placed: list[tuple[FruitPiece, BodyPose]]) -> None:
         """
         Compile :attr:`spec` into a new :attr:`model` and :attr:`data` that carry on
         from the old state.
@@ -2259,9 +2287,9 @@ class CuttableFruit:
         self.model, self.data = self.spec.recompile(self.model, self.data)
         self.data.eq_active[:] = self.model.eq_active0
         for piece, pose in placed:
-            if self.is_held(piece):
+            if self.is_held(piece=piece):
                 continue
-            body_id = self.body_id(piece)
+            body_id = self.body_id(piece=piece)
             joint_id = self.model.body_jntadr[body_id]
             first_position = self.model.jnt_qposadr[joint_id]
             first_dof = self.model.jnt_dofadr[joint_id]

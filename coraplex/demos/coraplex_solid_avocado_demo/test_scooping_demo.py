@@ -4,7 +4,9 @@ Runs the avocado scooping demo headless, as CI does; a failure exits non-zero wi
 traceback.
 """
 
-import scooping_demo
+from __future__ import annotations
+
+from scooping_demo import AvocadoScoopingDemonstration
 
 if __name__ == "__main__":
-    scooping_demo.main(headless=True)
+    AvocadoScoopingDemonstration(headless=True).run()

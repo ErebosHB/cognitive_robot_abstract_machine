@@ -4,7 +4,9 @@ Runs the avocado cutting demo headless, as CI does; a failure exits non-zero wit
 traceback.
 """
 
-import cutting_demo
+from __future__ import annotations
+
+from cutting_demo import AvocadoCuttingDemonstration
 
 if __name__ == "__main__":
-    cutting_demo.main(headless=True)
+    AvocadoCuttingDemonstration(headless=True).run()

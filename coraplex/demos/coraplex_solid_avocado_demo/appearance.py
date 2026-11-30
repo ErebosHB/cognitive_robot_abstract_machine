@@ -122,8 +122,6 @@ class FruitShape:
         ).astype(int) + 1
         inside = np.zeros(counts, dtype=bool)
         for layer in range(counts[2]):
-            # Every loop is filled, as a hole in a section of the whole fruit is only a
-            # seam between its parts, such as round the pit.
             for loop in whole.slice(origin[2] + layer * grid_spacing).to_polygons():
                 grid = (loop - origin[:2]) / grid_spacing
                 rows, columns = skimage.draw.polygon(
@@ -146,15 +144,6 @@ class FruitShape:
             pit_top=float(pit_points[:, 2].max()),
             centre=(points.min(axis=0) + points.max(axis=0)) / 2.0,
         )
-
-    @staticmethod
-    def turn_shares(*, points: np.ndarray) -> np.ndarray:
-        """
-        :param points: Points in the fruit's frame along the last axis, in metres.
-        :return: How far round the long axis each point lies, as a share of a full turn
-            from 0 up to 1.
-        """
-        return np.mod(np.arctan2(points[..., 1], points[..., 0]) / (2.0 * np.pi), 1.0)
 
     def height_shares(self, *, points: np.ndarray) -> np.ndarray:
         """
@@ -184,7 +173,6 @@ class FruitShape:
         between_grid_points = scipy.ndimage.map_coordinates(
             self.depths, grid, order=1, mode="nearest"
         ).reshape(points.shape[:-1])
-        # The grid's points just inside the outside lie half a spacing in from it.
         return np.maximum(between_grid_points - 0.5 * self.grid_spacing, 0.0)
 
 
@@ -383,7 +371,9 @@ class TissuePainting(ABC):
             turn; a triangle across the turn where the shares start again has the
             corners past it counted on beyond 1.
         """
-        turns = FruitShape.turn_shares(points=corners)
+        turns = np.mod(
+            np.arctan2(corners[..., 1], corners[..., 0]) / (2.0 * np.pi), 1.0
+        )
         across_start = (turns.max(axis=1) - turns.min(axis=1)) > 0.5
         return np.where(across_start[:, None] & (turns < 0.5), turns + 1.0, turns)
 
@@ -457,8 +447,7 @@ class SkinPainting(TissuePainting):
 
     colour_spread: float = 0.2
     """
-    How far one fruit's colour strays from what its ripeness gives, as the standard
-    deviation of a share of the way from :attr:`unripe_colour` to :attr:`ripe_colour`.
+    Spread of a fruit's colour round its ripeness, as a share of the way to ripe.
     """
 
     inside_colour: Color = field(
@@ -494,8 +483,7 @@ class SkinPainting(TissuePainting):
 
     swell_size: float = 0.0036
     """
-    How wide in metres the widest swell of the pebbled relief is; wider swells are left
-    out, so that the pebbles look even.
+    Width of the widest swell of the pebbled relief, in metres.
     """
 
     grain_size: float = 0.0004
@@ -525,8 +513,7 @@ class SkinPainting(TissuePainting):
 
     pebble_contrast: float = 0.18
     """
-    How much lighter a pebble's top is than its foot, as a share of the colour per
-    standard deviation of the relief.
+    How much lighter a pebble's top is than its foot, per deviation of the relief.
     """
 
     pebble_height: float = 0.00015
@@ -548,7 +535,6 @@ class SkinPainting(TissuePainting):
         self, *, shape: FruitShape, ripening: float, generator: np.random.Generator
     ) -> TissueLook:
         colour = np.empty((self.height, self.width, 3))
-        # A normal map's colour for facing straight out.
         bumps = np.full((self.height, self.width, 3), (0.5, 0.5, 1.0))
         across = 2.0 * np.pi * shape.widest_radius / self.width
         outside = self.outside.rows(height=self.height)
@@ -665,8 +651,6 @@ class SkinPainting(TissuePainting):
         """
         slope_up = np.gradient(relief, axis=0) * self.pebble_height / pixel.up
         slope_across = np.gradient(relief, axis=1) * self.pebble_height / pixel.across
-        # Rows run down the painting and texture coordinates up it, so the slope up is
-        # the slope along the rows turned round.
         normals = np.stack([-slope_across, slope_up, np.ones_like(relief)], axis=-1)
         return (normals / np.linalg.norm(normals, axis=-1, keepdims=True) + 1.0) / 2.0
 
@@ -741,9 +725,7 @@ class FleshPainting(TissuePainting):
 
     deepest: float = 0.02
     """
-    The depth under the skin, in metres, of the painting's right edge; the painting runs
-    from no depth at its left edge, and from the base at its bottom to the stem at its
-    top.
+    Depth under the skin at the painting's right edge, in metres.
     """
 
     colours: list[DepthColour] = field(
@@ -896,8 +878,7 @@ class PitPainting(TissuePainting):
 
     patch_sharpness: float = 2.0
     """
-    How sharply a patch's edge turns from the coat's colour to the patch's, per
-    standard deviation of the noise the patches are drawn from.
+    How sharply a patch's edge turns from the coat's colour, per deviation of noise.
     """
 
     whole: TextureBand = field(default_factory=lambda: TextureBand(top=0.0, bottom=1.0))
@@ -910,7 +891,6 @@ class PitPainting(TissuePainting):
     ) -> TissueLook:
         size = (self.height, self.width)
         pit_height = shape.pit_top - shape.pit_bottom
-        # The pit is about as wide as it is high.
         pixel = PixelSize(
             up=pit_height / self.height, across=np.pi * pit_height / self.width
         )
@@ -972,8 +952,7 @@ class CutFaceRefinement:
 
     simplification: float = 0.0003
     """
-    How far in metres a ring may stray from the exact offset of the outline, so that it
-    needs fewer points.
+    How far a ring may stray from the outline's exact offset, in metres.
     """
 
     def refine(
@@ -995,7 +974,10 @@ class CutFaceRefinement:
         ).sum(axis=0)
         if not np.linalg.norm(normal) > 0.0:
             return vertices, triangles
-        axes = self.plane_axes(normal=normal / np.linalg.norm(normal))
+        normal /= np.linalg.norm(normal)
+        across = np.cross(normal, np.eye(3)[np.argmin(np.abs(normal))])
+        across /= np.linalg.norm(across)
+        axes = np.stack([across, np.cross(normal, across)])
         origin = vertices[loops[0][0]]
         outer_loops = [(vertices[loop] - origin) @ axes.T for loop in loops]
         section = manifold3d.CrossSection(outer_loops, manifold3d.FillRule.Positive)
@@ -1059,18 +1041,6 @@ class CutFaceRefinement:
             loops.append(loop)
         return loops
 
-    @staticmethod
-    def plane_axes(*, normal: np.ndarray) -> np.ndarray:
-        """
-        :param normal: The unit normal of a plane.
-        :return: Two unit axes in the plane, one per row, which make a right-handed
-            frame with the normal.
-        """
-        least_aligned = np.eye(3)[np.argmin(np.abs(normal))]
-        across = np.cross(normal, least_aligned)
-        across /= np.linalg.norm(across)
-        return np.stack([across, np.cross(normal, across)])
-
 
 # %% a part's surface
 
@@ -1109,8 +1079,7 @@ class PartSurface:
 
     agreement_decimals: int = 6
     """
-    To how many decimals the values at the corners that share a vertex have to agree
-    for the vertex to stay one where it is split.
+    Decimals to which the values at a vertex's corners agree for it to stay whole.
     """
 
     @classmethod
@@ -1211,8 +1180,7 @@ class AvocadoAppearance:
 
     unknown_ripening: float = 0.5
     """
-    How far a fruit of no particular ripeness looks ripened, from 0 when unripe to 1
-    when overripe.
+    How ripe a fruit of no particular ripeness looks, from 0 to 1.
     """
 
     seed: int = 0
@@ -1222,8 +1190,7 @@ class AvocadoAppearance:
 
     flatness: float = 1e-6
     """
-    How far in metres the corners of a cut's triangles may lie from one plane for the
-    cut to be a flat face.
+    Distance from one plane within which a cut is a flat face, in metres.
     """
 
     def tissue_painting(self, *, material: FruitMaterial) -> TissuePainting:
@@ -1308,8 +1275,9 @@ class FruitLook:
         :param material: What a part of a piece of this fruit is made of.
         :param solid: The part's shape, in the fruit's frame, which its piece's body
             keeps.
-        :return: The part's surface, painted where it lay in the fruit, its cut faces
-            refined if :attr:`AvocadoAppearance.refinement` refines them.
+        :return: The part's surface, painted where it lay in the fruit, its flat cut
+            faces, whose corners lie within :attr:`AvocadoAppearance.flatness` of one
+            plane, refined if :attr:`AvocadoAppearance.refinement` refines them.
         """
         mesh = solid.to_mesh()
         vertices = np.asarray(mesh.vert_properties, dtype=float)[:, :3]
@@ -1322,9 +1290,20 @@ class FruitLook:
         for surface in np.unique(surfaces):
             on_surface = surfaces == surface
             surface_triangles = all_triangles[on_surface]
-            kind = self.surface_kind(
-                surface=int(surface), corners=vertices[surface_triangles]
-            )
+            corners = vertices[surface_triangles]
+            normal = np.cross(
+                corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
+            ).sum(axis=0)
+            points = corners.reshape(-1, 3)
+            flat = np.abs(
+                (points - points.mean(axis=0)) @ normal
+            ).max() <= self.appearance.flatness * np.linalg.norm(normal)
+            if int(surface) in self.own_surfaces:
+                kind = SurfaceKind.OWN
+            elif flat:
+                kind = SurfaceKind.FLAT_CUT
+            else:
+                kind = SurfaceKind.CURVED_CUT
             if kind == SurfaceKind.FLAT_CUT and material in refinement.materials:
                 vertices, surface_triangles = refinement.refine(
                     vertices=vertices, triangles=surface_triangles
@@ -1347,24 +1326,6 @@ class FruitLook:
                 vertices=vertices, triangles=triangles, kinds=kinds, normals=normals
             ),
         )
-
-    def surface_kind(self, *, surface: int, corners: np.ndarray) -> SurfaceKind:
-        """
-        :param surface: The id the solid geometry gave the surface some triangles come
-            from.
-        :param corners: The corners of those triangles, three per triangle.
-        :return: Where the triangles come from.
-        """
-        if surface in self.own_surfaces:
-            return SurfaceKind.OWN
-        normal = np.cross(
-            corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]
-        ).sum(axis=0)
-        points = corners.reshape(-1, 3)
-        distances = np.abs((points - points.mean(axis=0)) @ normal)
-        if distances.max() <= self.appearance.flatness * np.linalg.norm(normal):
-            return SurfaceKind.FLAT_CUT
-        return SurfaceKind.CURVED_CUT
 
     @staticmethod
     def corner_normals(
@@ -1418,8 +1379,6 @@ class FruitLook:
                 height=height,
                 nchannel=channels,
             )
-            # MuJoCo puts a texture's first row at the bottom, where texture
-            # coordinates start.
             texture.data = np.flipud(tissue.colour).tobytes()
             scene_material = spec.material(material_names[material])
             scene_material.rgba = [1.0, 1.0, 1.0, 1.0]

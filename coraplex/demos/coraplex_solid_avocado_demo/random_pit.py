@@ -20,7 +20,7 @@ from exceptions import PitDoesNotFit
 # %% the random pit
 
 
-@dataclass
+@dataclass(kw_only=True)
 class RandomPit:
     """
     How far a random pit may differ from the solid avocado's own.
@@ -41,8 +41,7 @@ class RandomPit:
 
     radial_shift: float = 0.002
     """
-    How far in metres the pit may move across the long axis either way, along each of
-    the two axes across it.
+    Farthest the pit moves along each axis across the long axis, in metres.
     """
 
     tilt: float = 0.35
@@ -52,20 +51,17 @@ class RandomPit:
 
     clearance: float = 0.0006
     """
-    How much room in metres the flesh leaves round the pit, as in the avocado's own
-    model, so that the convex shapes the flesh collides through stay clear of the pit.
+    Room the flesh leaves round the pit, in metres.
     """
 
     flesh_margin: float = 0.001
     """
-    How thick in metres the flesh between the pit's cavity and the skin has to stay at
-    least.
+    Least thickness of flesh between the pit's cavity and the skin, in metres.
     """
 
     negligible_volume: float = 1e-10
     """
-    The volume in cubic metres of a pit's room outside the flesh below which it is a
-    numerical leftover and the pit fits.
+    Volume of the pit outside the flesh below which it fits, in cubic metres.
     """
 
     attempts: int = 20
@@ -73,7 +69,7 @@ class RandomPit:
     How many random pits are tried before giving up on finding one that fits.
     """
 
-    def apply_to(self, spec: mujoco.MjSpec, body_name: str, seed: int) -> None:
+    def apply_to(self, *, spec: mujoco.MjSpec, body_name: str, seed: int) -> None:
         """
         Replace the meshes of the pit and the flesh of the fruit's body in a scene by a
         random pit and flesh with a cavity that fits it.
@@ -84,68 +80,65 @@ class RandomPit:
         :param seed: The seed of the random choice; the same seed gives the same pit.
         :raises PitDoesNotFit: If no pit tried fits into the flesh with its margin.
         """
-        pit_mesh = self.mesh_of(spec, body_name, FruitMaterial.PIT)
-        flesh_mesh = self.mesh_of(spec, body_name, FruitMaterial.FLESH)
-        own_pit = self.triangle_mesh_from_file(spec, pit_mesh)
-        pit = FruitPart.solid_of(own_pit)
+        pit_mesh = self.part_mesh(
+            spec=spec, body_name=body_name, material=FruitMaterial.PIT
+        )
+        flesh_mesh = self.part_mesh(
+            spec=spec, body_name=body_name, material=FruitMaterial.FLESH
+        )
+        own_pit = self.triangle_mesh_from_file(spec=spec, mesh=pit_mesh)
+        pit = FruitPart.solid_of(mesh=own_pit)
         radius = float(np.min(own_pit.extents)) / 2
         centre = np.array(own_pit.center_mass)
-        # The flesh with its cavity filled in, generously, so no sliver of it is left.
         whole_flesh = FruitPart.solid_of(
-            self.triangle_mesh_from_file(spec, flesh_mesh)
-        ) + self.grown(pit, centre, radius, 2 * self.clearance)
+            mesh=self.triangle_mesh_from_file(spec=spec, mesh=flesh_mesh)
+        ) + self.grown(
+            solid=pit, centre=centre, radius=radius, distance=2 * self.clearance
+        )
         generator = np.random.default_rng(seed)
         for _ in range(self.attempts):
-            placed, placed_centre = self.random_placement(pit, centre, generator)
-            placed_radius = radius * float(np.linalg.norm(placed[:, 0]))
-            pit_placed = pit.transform(placed)
+            scale = generator.uniform(*self.size_range)
+            axis = generator.normal(size=3)
+            angle = generator.uniform(0.0, self.tilt)
+            linear = (
+                scale * trimesh.transformations.rotation_matrix(angle, axis)[:3, :3]
+            )
+            placed_centre = centre + np.array(
+                [
+                    generator.uniform(-self.radial_shift, self.radial_shift),
+                    generator.uniform(-self.radial_shift, self.radial_shift),
+                    generator.uniform(-self.axial_shift, self.axial_shift),
+                ]
+            )
+            pit_placed = pit.transform(
+                np.column_stack([linear, placed_centre - linear @ centre])
+            )
             room = self.grown(
-                pit_placed,
-                placed_centre,
-                placed_radius,
-                self.clearance + self.flesh_margin,
+                solid=pit_placed,
+                centre=placed_centre,
+                radius=radius * scale,
+                distance=self.clearance + self.flesh_margin,
             )
             if (room - whole_flesh).volume() > self.negligible_volume:
                 continue
             cavity = self.grown(
-                pit_placed, placed_centre, placed_radius, self.clearance
+                solid=pit_placed,
+                centre=placed_centre,
+                radius=radius * scale,
+                distance=self.clearance,
             )
-            self.replace_mesh(spec, pit_mesh, pit_placed)
-            self.replace_mesh(spec, flesh_mesh, whole_flesh - cavity)
+            self.replace_mesh(spec=spec, mesh=pit_mesh, solid=pit_placed)
+            self.replace_mesh(spec=spec, mesh=flesh_mesh, solid=whole_flesh - cavity)
             return
-        raise PitDoesNotFit(seed, self.attempts)
-
-    def random_placement(
-        self,
-        pit: manifold3d.Manifold,
-        centre: np.ndarray,
-        generator: np.random.Generator,
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """
-        :param pit: The avocado's own pit, in the fruit's frame.
-        :param centre: Its centre of mass, in the fruit's frame, in metres.
-        :param generator: The source of randomness.
-        :return: The 3x4 matrix that scales, turns and moves the pit about its centre
-            into a random pose, and where its centre then is.
-        """
-        scale = generator.uniform(*self.size_range)
-        axis = generator.normal(size=3)
-        angle = generator.uniform(0.0, self.tilt)
-        turning = trimesh.transformations.rotation_matrix(angle, axis)[:3, :3]
-        shift = np.array(
-            [
-                generator.uniform(-self.radial_shift, self.radial_shift),
-                generator.uniform(-self.radial_shift, self.radial_shift),
-                generator.uniform(-self.axial_shift, self.axial_shift),
-            ]
-        )
-        linear = scale * turning
-        moved_centre = centre + shift
-        return np.column_stack([linear, moved_centre - linear @ centre]), moved_centre
+        raise PitDoesNotFit(seed=seed, attempts=self.attempts)
 
     @staticmethod
     def grown(
-        solid: manifold3d.Manifold, centre: np.ndarray, radius: float, distance: float
+        *,
+        solid: manifold3d.Manifold,
+        centre: np.ndarray,
+        radius: float,
+        distance: float,
     ) -> manifold3d.Manifold:
         """
         :param solid: A solid, about as round as a pit.
@@ -161,8 +154,8 @@ class RandomPit:
         )
 
     @staticmethod
-    def mesh_of(
-        spec: mujoco.MjSpec, body_name: str, material: FruitMaterial
+    def part_mesh(
+        *, spec: mujoco.MjSpec, body_name: str, material: FruitMaterial
     ) -> mujoco.MjsMesh:
         """
         :param spec: The scene.
@@ -174,7 +167,7 @@ class RandomPit:
 
     @staticmethod
     def triangle_mesh_from_file(
-        spec: mujoco.MjSpec, mesh: mujoco.MjsMesh
+        *, spec: mujoco.MjSpec, mesh: mujoco.MjsMesh
     ) -> trimesh.Trimesh:
         """
         :param spec: The scene, read from a file.
@@ -187,14 +180,14 @@ class RandomPit:
 
     @staticmethod
     def replace_mesh(
-        spec: mujoco.MjSpec, mesh: mujoco.MjsMesh, solid: manifold3d.Manifold
+        *, spec: mujoco.MjSpec, mesh: mujoco.MjsMesh, solid: manifold3d.Manifold
     ) -> None:
         """
         :param spec: The scene.
         :param mesh: A mesh of the scene.
         :param solid: The solid whose surface the mesh is to have instead.
         """
-        surface = FruitPart.triangle_mesh_of(solid)
+        surface = FruitPart.triangle_mesh_of(solid=solid)
         mesh.file = ""
         mesh.uservert = np.asarray(surface.vertices, dtype=float).ravel()
         mesh.userface = np.asarray(surface.faces, dtype=int).ravel()

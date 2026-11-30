@@ -1,0 +1,19 @@
+<mujoco model="studio">
+  <asset>
+    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.82 0.89 0.96" rgb2="0.34 0.42 0.52" width="512" height="3072" />
+    <texture name="floor" type="2d" builtin="checker" rgb1="0.86 0.86 0.84" rgb2="0.78 0.78 0.76" width="512" height="512" />
+    <material name="floor" texture="floor" texrepeat="12 12" reflectance="0.05" />
+    <material name="wood" rgba="0.78 0.6 0.4 1" specular="0.15" shininess="0.25" />
+    <material name="steel" rgba="0.82 0.84 0.87 1" specular="0.9" shininess="0.95" reflectance="0.25" />
+    <material name="handle" rgba="0.13 0.1 0.08 1" specular="0.25" shininess="0.4" />
+  </asset>
+  <worldbody>
+    <body name="scenery">
+      <geom name="floor" type="plane" size="3 3 0.1" material="floor" />
+      <light name="key" pos="0.5 -0.7 1.5" dir="-0.3 0.45 -1" type="directional" castshadow="true"
+             diffuse="0.7 0.7 0.68" specular="0.3 0.3 0.3" />
+      <light name="fill" pos="-0.7 0.6 1.2" dir="0.5 -0.4 -0.8" type="directional" castshadow="false"
+             diffuse="0.3 0.32 0.36" specular="0 0 0" />
+    </body>
+  </worldbody>
+</mujoco>

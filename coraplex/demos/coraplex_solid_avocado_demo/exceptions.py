@@ -12,7 +12,7 @@ from krrood.exceptions import DataclassException
 # %% the fruit model
 
 
-@dataclass
+@dataclass(kw_only=True)
 class FruitPartNotFound(DataclassException):
     """
     Raised when a part of the fruit is missing from the MuJoCo model.
@@ -33,7 +33,7 @@ class FruitPartNotFound(DataclassException):
 # %% the simulation
 
 
-@dataclass
+@dataclass(kw_only=True)
 class UnstableSimulation(DataclassException):
     """
     Raised when MuJoCo reports diverging accelerations.
@@ -54,7 +54,7 @@ class UnstableSimulation(DataclassException):
 # %% cutting
 
 
-@dataclass
+@dataclass(kw_only=True)
 class FruitPartNotSolid(DataclassException):
     """
     Raised when the mesh of a part of a cuttable fruit does not enclose a volume.
@@ -80,7 +80,7 @@ class FruitPartNotSolid(DataclassException):
         return "Give every part of the fruit a closed mesh without holes or self-intersections."
 
 
-@dataclass
+@dataclass(kw_only=True)
 class FruitNotCut(DataclassException):
     """
     Raised when a stroke of the knife leaves the fruit in another number of pieces than
@@ -110,59 +110,7 @@ class FruitNotCut(DataclassException):
         )
 
 
-@dataclass
-class CutOffKnifePlane(DataclassException):
-    """
-    Raised when a cut surface does not lie in the plane of the blade that made it.
-    """
-
-    piece_name: str
-    """
-    The name of the body of the piece with that surface.
-    """
-
-    deviation: float
-    """
-    How far the surface lies from the plane, in metres.
-    """
-
-    def error_message(self) -> str:
-        return (
-            f"The cut surface of {self.piece_name} lies {self.deviation * 1000:.3f} mm "
-            f"from the plane of the blade."
-        )
-
-    def suggest_correction(self) -> str:
-        return "Cut the fruit along the plane the blade has when it has gone through."
-
-
-@dataclass
-class PiecesScattered(DataclassException):
-    """
-    Raised when a piece of the fruit is thrown away instead of coming to rest.
-    """
-
-    piece_name: str
-    """
-    The name of the body of the piece that moved farthest.
-    """
-
-    distance: float
-    """
-    How far it moved, in metres.
-    """
-
-    def error_message(self) -> str:
-        return f"{self.piece_name} moved {self.distance * 1000:.0f} mm while coming to rest."
-
-    def suggest_correction(self) -> str:
-        return (
-            "Check that the convex collision shapes of touching pieces do not overlap; "
-            "raise the fruit's refinements if they do."
-        )
-
-
-@dataclass
+@dataclass(kw_only=True)
 class PiecesNotHinged(DataclassException):
     """
     Raised when two pieces of a fruit taken to be joined by a hinge are not.
@@ -188,7 +136,7 @@ class PiecesNotHinged(DataclassException):
         return "Pass neighbouring segments made by one hinge cut, in their order."
 
 
-@dataclass
+@dataclass(kw_only=True)
 class PitDoesNotFit(DataclassException):
     """
     Raised when no random pit tried fits into the avocado's flesh.

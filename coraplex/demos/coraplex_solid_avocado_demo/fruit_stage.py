@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
-import mujoco
 import numpy as np
 from PIL import Image
+from scipy.spatial.transform import Rotation
 from pxr import (
     Gf,
     Kind,
@@ -31,7 +31,6 @@ from pxr import (
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MaterialElasticity,
     PhysicalQuantity,
-    Quality,
     Ripeness,
 )
 from semantic_digital_twin.semantic_annotations.qualities.relationship import (
@@ -238,8 +237,7 @@ class FruitStage:
 
     restitution: float = 0.0
     """
-    The share of its speed a piece keeps when it bounces off something: a fruit hardly
-    bounces.
+    Share of its speed a piece keeps when it bounces.
     """
 
     sky_intensity: float = 250.0
@@ -254,14 +252,15 @@ class FruitStage:
 
     sun_rotation: tuple[float, float, float] = (40.0, 0.0, 30.0)
     """
-    How far the light from one direction is turned from shining straight down, about
-    the x, then the y and then the z axis, in degrees.
+    Rotation of the light from one direction about x, then y, then z, in degrees.
     """
 
     def write(self, *, path: Path) -> None:
         """
         Write the stage, of the pieces as they are now, to a file, and the paintings of
-        the fruit's materials into a folder named after it next to it.
+        the fruit's materials into a folder named after it next to it. The stage is lit
+        from all round and, casting shadows, from one direction, and has a static floor
+        at :attr:`floor_height` if one is given.
 
         :param path: The file; its extension, such as ``.usda`` or ``.usd``, chooses
             the format.
@@ -273,55 +272,38 @@ class FruitStage:
         scene = UsdPhysics.Scene.Define(stage, StagePath.PHYSICS)
         scene.CreateGravityDirectionAttr(Gf.Vec3f(0.0, 0.0, -1.0))
         scene.CreateGravityMagnitudeAttr(self.gravity)
-        self.add_lights(stage=stage)
-        if self.floor_height is not None:
-            self.add_floor(stage=stage)
-        looks = self.add_looks(stage=stage, path=path)
-        for piece, connection in self.fruit_world.connections.items():
-            self.add_piece(stage=stage, piece=piece, body=connection.child, looks=looks)
-        self.add_adhesions(stage=stage)
-        stage.Export(str(path))
-
-    def add_lights(self, *, stage: Usd.Stage) -> None:
-        """
-        Light the stage from all round and, casting shadows, from one direction.
-
-        :param stage: The stage.
-        """
         UsdLux.DomeLight.Define(stage, StagePath.SKY).CreateIntensityAttr(
             self.sky_intensity
         )
         sun = UsdLux.DistantLight.Define(stage, StagePath.SUN)
         sun.CreateIntensityAttr(self.sun_intensity)
         sun.AddRotateXYZOp().Set(Gf.Vec3f(*self.sun_rotation))
-
-    def add_floor(self, *, stage: Usd.Stage) -> None:
-        """
-        Add a static floor at :attr:`floor_height` to a stage.
-
-        :param stage: The stage.
-        """
-        # A square of two triangles, which Isaac Sim draws, unlike a plane.
-        half = self.floor_size / 2.0
-        floor = self.add_mesh(
-            stage=stage,
-            path=StagePath.FLOOR,
-            vertices=np.array(
-                [
-                    [-half, -half, 0.0],
-                    [half, -half, 0.0],
-                    [half, half, 0.0],
-                    [-half, half, 0.0],
-                ]
-            ),
-            triangles=np.array([[0, 1, 2], [0, 2, 3]]),
-        )
-        floor.CreateDisplayColorAttr([Gf.Vec3f(*self.floor_colour.to_rgb())])
-        floor.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, self.floor_height))
-        UsdPhysics.CollisionAPI.Apply(floor.GetPrim())
-        UsdPhysics.MeshCollisionAPI.Apply(floor.GetPrim()).CreateApproximationAttr(
-            UsdPhysics.Tokens.none
-        )
+        if self.floor_height is not None:
+            half = self.floor_size / 2.0
+            floor = self.add_mesh(
+                stage=stage,
+                path=StagePath.FLOOR,
+                vertices=np.array(
+                    [
+                        [-half, -half, 0.0],
+                        [half, -half, 0.0],
+                        [half, half, 0.0],
+                        [-half, half, 0.0],
+                    ]
+                ),
+                triangles=np.array([[0, 1, 2], [0, 2, 3]]),
+            )
+            floor.CreateDisplayColorAttr([Gf.Vec3f(*self.floor_colour.to_rgb())])
+            floor.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, self.floor_height))
+            UsdPhysics.CollisionAPI.Apply(floor.GetPrim())
+            UsdPhysics.MeshCollisionAPI.Apply(floor.GetPrim()).CreateApproximationAttr(
+                UsdPhysics.Tokens.none
+            )
+        looks = self.add_looks(stage=stage, path=path)
+        for piece, connection in self.fruit_world.connections.items():
+            self.add_piece(stage=stage, piece=piece, body=connection.child, looks=looks)
+        self.add_adhesions(stage=stage)
+        stage.Export(str(path))
 
     # %% looks
 
@@ -404,7 +386,6 @@ class FruitStage:
                 coordinates=coordinates,
                 colour_space=PreviewSurfaceName.RAW,
             )
-            # A normal map holds directions from -1 to 1 as colours from 0 to 1.
             texture = UsdShade.Shader(bumps.GetPrim())
             texture.CreateInput(
                 PreviewSurfaceName.SCALE, Sdf.ValueTypeNames.Float4
@@ -493,7 +474,9 @@ class FruitStage:
             Gf.Vec3d(*transform[:3, 3])
         )
         prim.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(
-            Gf.Quatd(*self.rotation_quaternion(rotation=transform[:3, :3]))
+            Gf.Quatd(
+                *Rotation.from_matrix(transform[:3, :3]).as_quat(scalar_first=True)
+            )
         )
         Usd.ModelAPI(prim.GetPrim()).SetKind(Kind.Tokens.component)
         UsdPhysics.RigidBodyAPI.Apply(prim.GetPrim())
@@ -504,7 +487,7 @@ class FruitStage:
         mass.CreateCenterOfMassAttr(Gf.Vec3f(*inertial.center_of_mass.to_np()[:3]))
         mass.CreateDiagonalInertiaAttr(Gf.Vec3f(*moments.to_values()))
         mass.CreatePrincipalAxesAttr(
-            Gf.Quatf(*self.rotation_quaternion(rotation=axes.data))
+            Gf.Quatf(*Rotation.from_matrix(axes.data).as_quat(scalar_first=True))
         )
         annotation = self.fruit_world.annotations[piece]
         self.label(prim=prim.GetPrim(), annotation=annotation)
@@ -588,16 +571,35 @@ class FruitStage:
 
     def add_colliders(self, *, stage: Usd.Stage, path: str, body: Body) -> None:
         """
-        Add the convex shapes a piece collides through, unseen, as slippery and as soft
-        as the fruit is.
+        Add the convex shapes a piece collides through, unseen, bound to a physics
+        material as slippery as :attr:`fruit`, if there is one. Where the fruit has a
+        texture, the material's compliant contacts sink in as far per newton as its
+        standard press, critically damped for the piece's mass.
 
         :param stage: The stage.
         :param path: Where the piece's rigid body lies on the stage.
         :param body: The piece's body in :attr:`fruit_world`.
         """
-        physics_material = self.add_physics_material(
-            stage=stage, path=f"{path}/physics_material", body=body
-        )
+        physics_material = None
+        if self.fruit is not None:
+            physics_material = UsdShade.Material.Define(
+                stage, f"{path}/physics_material"
+            )
+            physics = UsdPhysics.MaterialAPI.Apply(physics_material.GetPrim())
+            physics.CreateStaticFrictionAttr(self.fruit.sliding_friction)
+            physics.CreateDynamicFrictionAttr(self.fruit.sliding_friction)
+            physics.CreateRestitutionAttr(self.restitution)
+        texture = None if self.fruit is None else self.fruit.texture
+        if texture is not None:
+            stiffness = texture.firmness / texture.texture.press_depth
+            prim = physics_material.GetPrim()
+            prim.AddAppliedSchema(PhysxMaterialName.API)
+            prim.CreateAttribute(
+                PhysxMaterialName.STIFFNESS, Sdf.ValueTypeNames.Float
+            ).Set(stiffness)
+            prim.CreateAttribute(
+                PhysxMaterialName.DAMPING, Sdf.ValueTypeNames.Float
+            ).Set(2.0 * math.sqrt(stiffness * body.inertial.mass))
         for number, shape in enumerate(body.collision.shapes):
             surface = shape.mesh_in_frame(body)
             mesh = self.add_mesh(
@@ -619,39 +621,6 @@ class FruitStage:
                 MaterialPurpose.PHYSICS,
             )
 
-    def add_physics_material(
-        self, *, stage: Usd.Stage, path: str, body: Body
-    ) -> UsdShade.Material | None:
-        """
-        :param stage: The stage.
-        :param path: Where the material goes.
-        :param body: The body of the piece it is for.
-        :return: A physics material as slippery as :attr:`fruit`, whose compliant
-            contacts, if the fruit has a texture, sink in as far per newton as its
-            standard press, critically damped for the piece's mass; None without a
-            fruit.
-        """
-        if self.fruit is None:
-            return None
-        material = UsdShade.Material.Define(stage, path)
-        physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
-        physics.CreateStaticFrictionAttr(self.fruit.sliding_friction)
-        physics.CreateDynamicFrictionAttr(self.fruit.sliding_friction)
-        physics.CreateRestitutionAttr(self.restitution)
-        texture = self.fruit.texture
-        if texture is None:
-            return material
-        stiffness = texture.firmness / texture.texture.press_depth
-        prim = material.GetPrim()
-        prim.AddAppliedSchema(PhysxMaterialName.API)
-        prim.CreateAttribute(PhysxMaterialName.STIFFNESS, Sdf.ValueTypeNames.Float).Set(
-            stiffness
-        )
-        prim.CreateAttribute(PhysxMaterialName.DAMPING, Sdf.ValueTypeNames.Float).Set(
-            2.0 * math.sqrt(stiffness * body.inertial.mass)
-        )
-        return material
-
     def add_adhesions(self, *, stage: Usd.Stage) -> None:
         """
         Join each two pieces of :attr:`fruit` that stick together by a fixed joint at
@@ -672,7 +641,6 @@ class FruitStage:
             joint.CreateBody1Rel().SetTargets(
                 [Sdf.Path(f"{StagePath.WORLD}/{adhesion.holder}")]
             )
-            # Both bodies have the frame of the fruit they were cut from.
             anchor = Gf.Vec3f(*adhesion.anchor)
             joint.CreateLocalPos0Attr(anchor)
             joint.CreateLocalPos1Attr(anchor)
@@ -686,9 +654,9 @@ class FruitStage:
     def label(self, *, prim: Usd.Prim, annotation: SemanticAnnotation) -> None:
         """
         Label a prim with what its annotation says it is, as Isaac Sim's synthetic data
-        and the semantic digital twin's USD parser read it, and give it the annotation's
-        class and qualities in the semantic digital twin's namespace, as cramera reads
-        them.
+        reads it, and give it, in the semantic digital twin's namespace as cramera reads
+        it, the annotation's class, each quantity of its qualities known as one number,
+        named after the quality in lower camel case, and the stage of its ripeness.
 
         :param prim: The prim.
         :param annotation: Its annotation in :attr:`fruit_world`.
@@ -698,9 +666,32 @@ class FruitStage:
             [re.sub(r"(?<!^)(?=[A-Z])", "_", class_name).lower()]
         )
         values: dict[str, str | float] = {SemanticAttributeName.CLASS: class_name}
-        if isinstance(annotation, HasQualities):
-            for quality in annotation.qualities:
-                values.update(self.quality_values(quality=quality))
+        qualities = annotation.qualities if isinstance(annotation, HasQualities) else []
+        for quality in qualities:
+            match quality:
+                case MaterialElasticity():
+                    intervals = {
+                        SemanticAttributeName.YOUNGS_MODULUS: quality.youngs_modulus,
+                        SemanticAttributeName.POISSONS_RATIO: quality.poissons_ratio,
+                    }
+                case PhysicalQuantity() | Ripeness():
+                    quality_name = type(quality).__name__
+                    intervals = {
+                        quality_name[0].lower() + quality_name[1:]: quality.value
+                    }
+                case _:
+                    intervals = {}
+            values.update(
+                {
+                    name: interval.lower
+                    for name, interval in intervals.items()
+                    if interval.is_singleton()
+                }
+            )
+            if isinstance(quality, Ripeness):
+                values[SemanticAttributeName.RIPENESS_STAGE] = (
+                    quality.stage.name.lower()
+                )
         for name, value in values.items():
             prim.CreateAttribute(
                 Sdf.Path.JoinIdentifier(SemanticNamespace.SEMANTIC_DIGITAL_TWIN, name),
@@ -712,35 +703,7 @@ class FruitStage:
                 custom=True,
             ).Set(value)
 
-    @staticmethod
-    def quality_values(*, quality: Quality) -> dict[str, str | float]:
-        """
-        :param quality: A quality of an annotation.
-        :return: The value of each of its quantities known as a single number, by the
-            name of its attribute, named after the quality in lower camel case, and the
-            stage of a ripeness.
-        """
-        match quality:
-            case MaterialElasticity():
-                intervals = {
-                    SemanticAttributeName.YOUNGS_MODULUS: quality.youngs_modulus,
-                    SemanticAttributeName.POISSONS_RATIO: quality.poissons_ratio,
-                }
-            case PhysicalQuantity() | Ripeness():
-                class_name = type(quality).__name__
-                intervals = {class_name[0].lower() + class_name[1:]: quality.value}
-            case _:
-                intervals = {}
-        values: dict[str, str | float] = {
-            name: interval.lower
-            for name, interval in intervals.items()
-            if interval.is_singleton()
-        }
-        if isinstance(quality, Ripeness):
-            values[SemanticAttributeName.RIPENESS_STAGE] = quality.stage.name.lower()
-        return values
-
-    # %% meshes and rotations
+    # %% meshes
 
     @staticmethod
     def add_mesh(
@@ -767,13 +730,3 @@ class FruitStage:
         )
         mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
         return mesh
-
-    @staticmethod
-    def rotation_quaternion(*, rotation: np.ndarray) -> np.ndarray:
-        """
-        :param rotation: A rotation matrix.
-        :return: The rotation as a unit quaternion, scalar first.
-        """
-        quaternion = np.zeros(4)
-        mujoco.mju_mat2Quat(quaternion, np.ascontiguousarray(rotation).ravel())
-        return quaternion

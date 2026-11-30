@@ -208,10 +208,10 @@ def floating_fruit(
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     return cutting.CuttableFruit(
-        spec,
-        model,
-        data,
-        "avocado",
+        spec=spec,
+        model=model,
+        data=data,
+        body_name="avocado",
         holders=holders,
         texture=fruit_texture,
         appearance=fruit_appearance,
@@ -254,7 +254,7 @@ def slanted_plane(cutting: ModuleType) -> Any:
     """
     A plane through the avocado and its pit, square to none of its axes.
     """
-    return cutting.CuttingPlane([0.004, 0.001, 0.05], [1.0, 0.3, 0.4])
+    return cutting.CuttingPlane(point=[0.004, 0.001, 0.05], normal=[1.0, 0.3, 0.4])
 
 
 # %% the whole fruit
@@ -274,7 +274,7 @@ def test_piece_weighs_what_mujoco_weighs_its_meshes(fruit):
     A piece's mass and centre of mass match what MuJoCo computes from the meshes.
     """
     piece = fruit.pieces[0]
-    body_id = fruit.body_id(piece)
+    body_id = fruit.body_id(piece=piece)
     distribution = piece.mass_distribution()
     assert distribution.mass == pytest.approx(fruit.model.body_mass[body_id], rel=1e-5)
     assert distribution.centre == pytest.approx(
@@ -289,14 +289,14 @@ def test_cut_surfaces_lie_in_the_plane(fruit, slanted_plane):
     """
     Every cut part ends exactly on the cutting plane, one piece on each side.
     """
-    made = fruit.cut(slanted_plane)
+    made = fruit.cut(plane=slanted_plane)
     assert len(made) == 2
     sides = set()
     for piece in made:
         for part in piece.parts:
             if part.material in fruit.uncuttable:
                 continue
-            vertices = part.triangle_mesh_of(part.solid).vertices
+            vertices = part.triangle_mesh_of(solid=part.solid).vertices
             heights = (vertices - slanted_plane.point) @ slanted_plane.normal
             nearest, farthest = sorted(np.abs([heights.min(), heights.max()]))
             assert nearest == pytest.approx(0.0, abs=1e-6)
@@ -309,15 +309,15 @@ def test_cut_replaces_the_body_by_one_for_each_piece(fruit, slanted_plane):
     """
     A cut swaps the fruit's body for one body per piece and keeps the mass.
     """
-    whole_mass = fruit.model.body_mass[fruit.body_id(fruit.pieces[0])]
-    made = fruit.cut(slanted_plane)
+    whole_mass = fruit.model.body_mass[fruit.body_id(piece=fruit.pieces[0])]
+    made = fruit.cut(plane=slanted_plane)
     assert made == fruit.pieces
     assert fruit.model.nbody == 4
-    assert fruit.body_id(made[0]) != fruit.body_id(made[1])
+    assert fruit.body_id(piece=made[0]) != fruit.body_id(piece=made[1])
     assert (
         mujoco.mj_name2id(fruit.model, mujoco.mjtObj.mjOBJ_BODY, fruit.body_name) == -1
     )
-    piece_masses = [fruit.model.body_mass[fruit.body_id(piece)] for piece in made]
+    piece_masses = [fruit.model.body_mass[fruit.body_id(piece=piece)] for piece in made]
     assert sum(piece_masses) == pytest.approx(whole_mass, rel=1e-4)
 
 
@@ -326,11 +326,11 @@ def test_pit_is_not_cut(cutting, fruit, slanted_plane):
     A plane through the pit leaves the pit whole in one piece.
     """
     pit = cutting.FruitMaterial.PIT
-    pit_volume = fruit.pieces[0].part_of(pit).solid.volume()
-    made = fruit.cut(slanted_plane)
+    pit_volume = fruit.pieces[0].part_of(material=pit).solid.volume()
+    made = fruit.cut(plane=slanted_plane)
     with_pit = [piece for piece in made if pit in piece.materials()]
-    assert with_pit == [fruit.piece_with(pit)]
-    assert with_pit[0].part_of(pit).solid.volume() == pytest.approx(pit_volume)
+    assert with_pit == [fruit.piece_with(material=pit)]
+    assert with_pit[0].part_of(material=pit).solid.volume() == pytest.approx(pit_volume)
 
 
 def test_plane_beside_the_fruit_cuts_nothing(cutting, fruit):
@@ -338,7 +338,12 @@ def test_plane_beside_the_fruit_cuts_nothing(cutting, fruit):
     A plane that misses the fruit leaves the model untouched.
     """
     model = fruit.model
-    assert fruit.cut(cutting.CuttingPlane([0.0, 0.0, 0.5], [0.0, 0.0, 1.0])) == []
+    assert (
+        fruit.cut(
+            plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.5], normal=[0.0, 0.0, 1.0])
+        )
+        == []
+    )
     assert fruit.model is model
     assert len(fruit.pieces) == 1
 
@@ -348,8 +353,10 @@ def test_nothing_smaller_than_the_smallest_piece_is_cut_off(cutting, fruit):
     A plane grazing the stem end, cutting off a sliver, does not cut.
     """
     highest = fruit.pieces[0].outline.bounds[1][2]
-    grazing = cutting.CuttingPlane([0.0, 0.0, highest - 0.001], [0.0, 0.0, 1.0])
-    assert fruit.cut(grazing) == []
+    grazing = cutting.CuttingPlane(
+        point=[0.0, 0.0, highest - 0.001], normal=[0.0, 0.0, 1.0]
+    )
+    assert fruit.cut(plane=grazing) == []
 
 
 def test_pieces_carry_on_from_the_pose_and_velocity_of_the_whole(fruit, slanted_plane):
@@ -360,9 +367,9 @@ def test_pieces_carry_on_from_the_pose_and_velocity_of_the_whole(fruit, slanted_
     fruit.data.qpos[:3] = [0.2, -0.1, 0.4]
     fruit.data.qvel[:6] = velocity
     mujoco.mj_forward(fruit.model, fruit.data)
-    before = fruit.pose_of(fruit.pieces[0])
-    for piece in fruit.cut(slanted_plane):
-        after = fruit.pose_of(piece)
+    before = fruit.pose_of(piece=fruit.pieces[0])
+    for piece in fruit.cut(plane=slanted_plane):
+        after = fruit.pose_of(piece=piece)
         assert after.position == pytest.approx(before.position)
         assert after.quaternion == pytest.approx(before.quaternion)
         assert after.velocity == pytest.approx(velocity)
@@ -372,8 +379,8 @@ def test_cut_pieces_do_not_push_each_other_apart(fruit, slanted_plane):
     """
     Without gravity the pieces of a cut through the pit stay where they are.
     """
-    made = fruit.cut(slanted_plane)
-    body_ids = [fruit.body_id(piece) for piece in made]
+    made = fruit.cut(plane=slanted_plane)
+    body_ids = [fruit.body_id(piece=piece) for piece in made]
     start = fruit.data.xipos[body_ids].copy()
     for _ in range(250):
         mujoco.mj_step(fruit.model, fruit.data)
@@ -385,8 +392,10 @@ def test_second_cut_cuts_every_piece_it_crosses(cutting, fruit, slanted_plane):
     """
     A second plane cuts both pieces of the first cut.
     """
-    fruit.cut(slanted_plane)
-    made = fruit.cut(cutting.CuttingPlane([0.0, 0.0, 0.06], [0.0, 0.0, 1.0]))
+    fruit.cut(plane=slanted_plane)
+    made = fruit.cut(
+        plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.06], normal=[0.0, 0.0, 1.0])
+    )
     assert len(made) == 4
     assert made == fruit.pieces
 
@@ -398,11 +407,10 @@ def test_blade_part_way_in_leaves_the_fruit_whole(cutting, fruit, knife):
     """
     A blade whose edge is still inside the fruit has not cut it.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
-    # The blade lies in the plane z = 0.05 and moves along -y; its edge is at the axis.
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     fruit.data.mocap_pos[0] = [0.0, 0.0, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
-    assert fruit.cut_with(blade) == []
+    assert fruit.cut_with(blade=blade) == []
     assert len(fruit.pieces) == 1
 
 
@@ -410,14 +418,16 @@ def test_blade_gone_through_cuts_along_its_plane(cutting, fruit, knife):
     """
     A blade whose edge has left the fruit cuts it along the blade's plane.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     fruit.data.mocap_pos[0] = [0.0, -0.06, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
-    made = fruit.cut_with(blade)
+    made = fruit.cut_with(blade=blade)
     assert len(made) == 2
     skin = cutting.FruitMaterial.SKIN
     skin_bounds = [
-        piece.part_of(skin).triangle_mesh_of(piece.part_of(skin).solid).bounds
+        piece.part_of(material=skin)
+        .triangle_mesh_of(solid=piece.part_of(material=skin).solid)
+        .bounds
         for piece in made
     ]
     lower, upper = sorted(skin_bounds, key=lambda bounds: bounds[0][2])
@@ -429,10 +439,10 @@ def test_blade_shorter_than_the_cut_leaves_the_fruit_whole(cutting, fruit, knife
     """
     An edge shorter than the fruit is wide does not cut the fruit through.
     """
-    blade = cutting.KnifeBlade(knife.site_name, 0.02)
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=0.02)
     fruit.data.mocap_pos[0] = [0.0, -0.06, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
-    assert fruit.cut_with(blade) == []
+    assert fruit.cut_with(blade=blade) == []
 
 
 def test_cut_adds_up_over_the_blade_poses_of_one_plane(cutting, fruit, knife):
@@ -440,28 +450,27 @@ def test_cut_adds_up_over_the_blade_poses_of_one_plane(cutting, fruit, knife):
     A blade that goes past one half of the section and then, turned round in the same
     plane, past the other half cuts the fruit, as a knife going round the pit does.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
-    # The edge lies on the fruit's axis, first cutting towards -y, then towards +y.
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     fruit.data.mocap_pos[0] = [0.0, 0.0, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
-    assert fruit.cut_with(blade) == []
+    assert fruit.cut_with(blade=blade) == []
     fruit.data.mocap_quat[0] = [0.0, 0.0, 0.0, 1.0]
     mujoco.mj_forward(fruit.model, fruit.data)
-    assert len(fruit.cut_with(blade)) == 2
+    assert len(fruit.cut_with(blade=blade)) == 2
 
 
 def test_blade_in_another_plane_starts_the_cut_over(cutting, fruit, knife):
     """
     What a blade went past in one plane does not count for a cut in another.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     fruit.data.mocap_pos[0] = [0.0, 0.0, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
-    fruit.cut_with(blade)
+    fruit.cut_with(blade=blade)
     fruit.data.mocap_pos[0] = [0.0, 0.0, 0.06]
     fruit.data.mocap_quat[0] = [0.0, 0.0, 0.0, 1.0]
     mujoco.mj_forward(fruit.model, fruit.data)
-    assert fruit.cut_with(blade) == []
+    assert fruit.cut_with(blade=blade) == []
     assert len(fruit.pieces) == 1
 
 
@@ -472,14 +481,13 @@ def test_pit_outline_lies_on_the_pit_in_the_plane(cutting, fruit):
     """
     The outline a plane cuts out of the pit lies in the plane, on the pit's surface.
     """
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.05], [0.0, 0.0, 1.0])
-    outline = fruit.section_outline(plane, fruit.uncuttable)
-    pit = fruit.pieces[0].part_of(cutting.FruitMaterial.PIT)
-    pit_mesh = pit.triangle_mesh_of(pit.solid)
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 0.0, 1.0])
+    outline = fruit.section_outline(plane=plane, materials=fruit.uncuttable)
+    pit = fruit.pieces[0].part_of(material=cutting.FruitMaterial.PIT)
+    pit_mesh = pit.triangle_mesh_of(solid=pit.solid)
     assert len(outline) > 0
     assert (outline - plane.point) @ plane.normal == pytest.approx(0.0, abs=1e-6)
     _, distances, _ = pit_mesh.nearest.on_surface(outline)
-    # Slicing simplifies the outline by a few hundredths of a millimetre.
     assert distances.max() < 5e-5
 
 
@@ -488,13 +496,14 @@ def test_room_ahead_of_the_blade_ends_at_the_pit(cutting, fruit, knife):
     A blade cutting through the pit's middle can move on until its edge reaches the
     pit's outline in its plane.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     fruit.data.mocap_pos[0] = [0.0, 0.06, 0.05]
     mujoco.mj_forward(fruit.model, fruit.data)
     outline = fruit.section_outline(
-        blade.plane(fruit.model, fruit.data), fruit.uncuttable
+        plane=blade.plane(model=fruit.model, data=fruit.data),
+        materials=fruit.uncuttable,
     )
-    room = blade.room_ahead(fruit.model, fruit.data, outline)
+    room = blade.room_ahead(model=fruit.model, data=fruit.data, points=outline)
     assert room == pytest.approx(0.06 - outline[:, 1].max())
 
 
@@ -502,14 +511,17 @@ def test_blade_above_the_pit_has_room_all_the_way(cutting, fruit, knife):
     """
     A blade in a plane that misses the pit has nothing in its way.
     """
-    blade = cutting.KnifeBlade(knife.site_name, knife.edge_length)
+    blade = cutting.KnifeBlade(site_name=knife.site_name, edge_length=knife.edge_length)
     highest = fruit.pieces[0].outline.bounds[1][2]
     fruit.data.mocap_pos[0] = [0.0, 0.06, highest - 0.01]
     mujoco.mj_forward(fruit.model, fruit.data)
     outline = fruit.section_outline(
-        blade.plane(fruit.model, fruit.data), fruit.uncuttable
+        plane=blade.plane(model=fruit.model, data=fruit.data),
+        materials=fruit.uncuttable,
     )
-    assert blade.room_ahead(fruit.model, fruit.data, outline) == float("inf")
+    assert blade.room_ahead(
+        model=fruit.model, data=fruit.data, points=outline
+    ) == float("inf")
 
 
 def test_section_to_cut_leaves_the_pit_out(cutting, fruit):
@@ -518,11 +530,11 @@ def test_section_to_cut_leaves_the_pit_out(cutting, fruit):
     pit.
     """
     piece = fruit.pieces[0]
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.05], [0.0, 0.0, 1.0])
-    samples = fruit.incision_into(piece, plane).samples
-    pit = piece.part_of(cutting.FruitMaterial.PIT)
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 0.0, 1.0])
+    samples = fruit.incision_into(piece=piece, plane=plane).samples
+    pit = piece.part_of(material=cutting.FruitMaterial.PIT)
     assert (samples - plane.point) @ plane.normal == pytest.approx(0.0, abs=1e-6)
-    assert not pit.triangle_mesh_of(pit.solid).contains(samples).any()
+    assert not pit.triangle_mesh_of(solid=pit.solid).contains(samples).any()
     _, distances, _ = piece.outline.nearest.on_surface(samples)
     assert np.all(piece.outline.contains(samples) | (distances < 1e-6))
 
@@ -534,7 +546,7 @@ def test_fruit_reaching_into_a_holder_is_held(held_fruit):
     """
     A fruit something is stuck into is fixed in place: its body has no joint.
     """
-    assert held_fruit.is_held(held_fruit.pieces[0])
+    assert held_fruit.is_held(piece=held_fruit.pieces[0])
     assert held_fruit.model.njnt == 0
 
 
@@ -543,12 +555,14 @@ def test_piece_cut_off_clear_of_the_holders_is_free(cutting, held_fruit):
     Of the pieces of a cut through every material, only the one the pole reaches into
     stays held.
     """
-    held_fruit.cut(cutting.CuttingPlane([0.0, 0.0, 0.085], [0.0, 0.0, 1.0]))
+    held_fruit.cut(
+        plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.085], normal=[0.0, 0.0, 1.0])
+    )
     lowest_first = sorted(
         held_fruit.pieces,
-        key=lambda piece: held_fruit.data.xipos[held_fruit.body_id(piece)][2],
+        key=lambda piece: held_fruit.data.xipos[held_fruit.body_id(piece=piece)][2],
     )
-    assert [held_fruit.is_held(piece) for piece in lowest_first] == [True, False]
+    assert [held_fruit.is_held(piece=piece) for piece in lowest_first] == [True, False]
 
 
 def test_pieces_of_a_cut_through_the_skin_only_stay_held(cutting, held_fruit):
@@ -557,12 +571,14 @@ def test_pieces_of_a_cut_through_the_skin_only_stay_held(cutting, held_fruit):
     stuck to the flesh, even where the pole does not reach into it.
     """
     skin = cutting.FruitMaterial.SKIN
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.05], [0.0, 1.0, 0.0])
-    made = held_fruit.cut(plane, materials=frozenset({skin}))
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 1.0, 0.0])
+    made = held_fruit.cut(plane=plane, materials=frozenset({skin}))
     assert sorted(len(piece.materials()) for piece in made) == [1, 3]
-    assert all(held_fruit.is_held(piece) for piece in made)
+    assert all(held_fruit.is_held(piece=piece) for piece in made)
     skin_only = next(piece for piece in made if piece.materials() == {skin})
-    assert not held_fruit.reaches_holder(skin_only, held_fruit.pose_of(skin_only))
+    assert not held_fruit.reaches_holder(
+        piece=skin_only, pose=held_fruit.pose_of(piece=skin_only)
+    )
 
 
 def test_parts_left_uncut_stay_together(cutting, fruit):
@@ -571,8 +587,8 @@ def test_parts_left_uncut_stay_together(cutting, fruit):
     on the other; scoring the skin along it leaves flesh and pit in one piece.
     """
     materials = cutting.FruitMaterial
-    plane = cutting.CuttingPlane([0.002, 0.0, 0.05], [1.0, 0.0, 0.0])
-    made = fruit.cut(plane, materials=frozenset({materials.SKIN}))
+    plane = cutting.CuttingPlane(point=[0.002, 0.0, 0.05], normal=[1.0, 0.0, 0.0])
+    made = fruit.cut(plane=plane, materials=frozenset({materials.SKIN}))
     assert sorted(piece.materials() for piece in made) == sorted(
         [{materials.SKIN}, set(materials)]
     )
@@ -583,10 +599,12 @@ def test_released_piece_moves_freely_from_where_it_was(held_fruit):
     Releasing a held piece gives its body a free joint and leaves it where it was.
     """
     piece = held_fruit.pieces[0]
-    position = held_fruit.data.xpos[held_fruit.body_id(piece)].copy()
-    held_fruit.release(piece)
-    assert not held_fruit.is_held(piece)
-    assert held_fruit.data.xpos[held_fruit.body_id(piece)] == pytest.approx(position)
+    position = held_fruit.data.xpos[held_fruit.body_id(piece=piece)].copy()
+    held_fruit.release(pieces=[piece])
+    assert not held_fruit.is_held(piece=piece)
+    assert held_fruit.data.xpos[held_fruit.body_id(piece=piece)] == pytest.approx(
+        position
+    )
 
 
 def test_held_piece_stays_where_it_is(fruit):
@@ -597,12 +615,12 @@ def test_held_piece_stays_where_it_is(fruit):
     fruit.data.qvel[:3] = [0.1, 0.0, 0.0]
     for _ in range(10):
         mujoco.mj_step(fruit.model, fruit.data)
-    position = fruit.data.xpos[fruit.body_id(piece)].copy()
-    fruit.hold(piece)
+    position = fruit.data.xpos[fruit.body_id(piece=piece)].copy()
+    fruit.hold(pieces=[piece])
     for _ in range(10):
         mujoco.mj_step(fruit.model, fruit.data)
-    assert fruit.is_held(piece)
-    assert fruit.data.xpos[fruit.body_id(piece)] == pytest.approx(position)
+    assert fruit.is_held(piece=piece)
+    assert fruit.data.xpos[fruit.body_id(piece=piece)] == pytest.approx(position)
 
 
 # %% strokes round an outline
@@ -616,15 +634,15 @@ def test_circuit_edge_faces_the_outline_at_its_clearance(knife_strokes):
     square = np.array([[x, y, 0.0] for x in (-0.01, 0.01) for y in (-0.01, 0.01)])
     for clearance in (0.002, -0.003):
         circuit = knife_strokes.OutlineCircuit(
-            np.zeros(3),
-            np.array([0.0, 0.0, 1.0]),
-            np.array([1.0, 0.0, 0.0]),
-            square,
-            clearance,
+            centre=np.zeros(3),
+            normal=np.array([0.0, 0.0, 1.0]),
+            first_direction=np.array([1.0, 0.0, 0.0]),
+            outline=square,
+            clearance=clearance,
         )
-        direction = circuit.direction(np.pi / 2)
-        distance = circuit.edge_distance(direction)
-        blade = circuit.blade_pose(direction, distance)
+        direction = circuit.direction(angle=np.pi / 2)
+        distance = circuit.edge_distance(direction=direction)
+        blade = circuit.blade_pose(direction=direction, distance=distance)
         assert direction == pytest.approx([0.0, 1.0, 0.0])
         assert distance == pytest.approx(0.01 + clearance)
         assert blade.edge == pytest.approx(distance * direction)
@@ -640,12 +658,12 @@ def test_separated_pit_is_a_piece_of_its_own_where_it_was(cutting, fruit):
     """
     pit = cutting.FruitMaterial.PIT
     whole = fruit.pieces[0]
-    pit_centre = whole.part_of(pit).mass_distribution().centre
-    separated = fruit.separate(whole, pit)
+    pit_centre = whole.part_of(material=pit).mass_distribution().centre
+    separated = fruit.separate(piece=whole, material=pit)
     assert separated.materials() == {pit}
     assert len(fruit.pieces) == 2
-    assert fruit.piece_with(pit) is separated
-    assert fruit.data.xipos[fruit.body_id(separated)] == pytest.approx(
+    assert fruit.piece_with(material=pit) is separated
+    assert fruit.data.xipos[fruit.body_id(piece=separated)] == pytest.approx(
         pit_centre, abs=1e-6
     )
     remaining = next(piece for piece in fruit.pieces if piece is not separated)
@@ -657,10 +675,10 @@ def test_missing_part_is_reported(cutting, fruit):
     Asking a piece for a material it lacks raises the fitting exception.
     """
     pit = cutting.FruitMaterial.PIT
-    separated = fruit.separate(fruit.pieces[0], pit)
+    separated = fruit.separate(piece=fruit.pieces[0], material=pit)
     exceptions = sys.modules["exceptions"]
     with pytest.raises(exceptions.FruitPartNotFound):
-        separated.part_of(cutting.FruitMaterial.SKIN)
+        separated.part_of(material=cutting.FruitMaterial.SKIN)
 
 
 # %% scooping a region out
@@ -682,13 +700,13 @@ def test_carved_flesh_comes_out_as_a_free_piece(cutting, held_fruit, scoop):
     flesh = cutting.FruitMaterial.FLESH
     whole = held_fruit.pieces[0]
     whole_volume = whole.volume()
-    expected = (whole.part_of(flesh).solid ^ scoop).volume()
-    carved = held_fruit.carve(whole, scoop, frozenset({flesh}))
+    expected = (whole.part_of(material=flesh).solid ^ scoop).volume()
+    carved = held_fruit.carve(piece=whole, region=scoop, materials=frozenset({flesh}))
     rest = next(piece for piece in held_fruit.pieces if piece is not carved)
     assert carved.materials() == {flesh}
     assert carved.volume() == pytest.approx(expected)
-    assert not held_fruit.is_held(carved)
-    assert held_fruit.is_held(rest)
+    assert not held_fruit.is_held(piece=carved)
+    assert held_fruit.is_held(piece=rest)
     assert rest.volume() + carved.volume() == pytest.approx(whole_volume)
 
 
@@ -697,7 +715,7 @@ def test_region_beside_the_fruit_carves_nothing(cutting, fruit):
     A region that holds no fruit leaves the fruit whole.
     """
     beside = manifold3d.Manifold.sphere(0.006, 32).translate([0.2, 0.0, 0.05])
-    assert fruit.carve(fruit.pieces[0], beside) is None
+    assert fruit.carve(piece=fruit.pieces[0], region=beside) is None
     assert len(fruit.pieces) == 1
 
 
@@ -710,7 +728,7 @@ def hinge_planes(cutting: ModuleType) -> list[Any]:
     Two planes across the avocado's long axis.
     """
     return [
-        cutting.CuttingPlane([0.0, 0.0, height], [0.0, 0.0, 1.0])
+        cutting.CuttingPlane(point=[0.0, 0.0, height], normal=[0.0, 0.0, 1.0])
         for height in (0.04, 0.07)
     ]
 
@@ -721,7 +739,7 @@ def hinged_fruit(fruit: Any, hinge_planes: list[Any]) -> list[Any]:
     The whole avocado hinged along :func:`hinge_planes`, the pit whole in the middle
     segment.
     """
-    return fruit.hinge(fruit.pieces[0], hinge_planes)
+    return fruit.hinge(piece=fruit.pieces[0], planes=hinge_planes)
 
 
 def test_hinge_cuts_segments_joined_along_each_cut(fruit, hinge_planes, hinged_fruit):
@@ -731,7 +749,7 @@ def test_hinge_cuts_segments_joined_along_each_cut(fruit, hinge_planes, hinged_f
     """
     assert len(hinged_fruit) == 3
     for first, second, plane in zip(hinged_fruit, hinged_fruit[1:], hinge_planes):
-        for end in fruit.hinge_ends(first, second):
+        for end in fruit.hinge_ends(first=first, second=second):
             assert (end - plane.point) @ plane.normal == pytest.approx(0.0, abs=1e-9)
 
 
@@ -740,7 +758,7 @@ def test_hinged_segments_stay_joined_while_they_turn(fruit, hinged_fruit):
     Segments set spinning keep each hinge's ends together.
     """
     for number, segment in enumerate(hinged_fruit):
-        first_dof = fruit.model.body_dofadr[fruit.body_id(segment)]
+        first_dof = fruit.model.body_dofadr[fruit.body_id(piece=segment)]
         fruit.data.qvel[first_dof + 3 : first_dof + 6] = [0.0, 0.5 * number, 0.2]
     for _ in range(100):
         mujoco.mj_step(fruit.model, fruit.data)
@@ -763,7 +781,7 @@ def test_pieces_not_hinged_have_no_hinge_ends(fruit, hinged_fruit):
     """
     exceptions = sys.modules["exceptions"]
     with pytest.raises(exceptions.PiecesNotHinged):
-        fruit.hinge_ends(hinged_fruit[0], hinged_fruit[2])
+        fruit.hinge_ends(first=hinged_fruit[0], second=hinged_fruit[2])
 
 
 # %% gripping a piece
@@ -774,12 +792,12 @@ def test_gripped_piece_goes_where_its_mocap_body_is_put(fruit):
     A gripped piece is held, and moves to wherever its mocap body is put.
     """
     piece = fruit.pieces[0]
-    fruit.grip(piece)
-    mocap_id = fruit.model.body_mocapid[fruit.body_id(piece)]
+    fruit.grip(pieces=[piece])
+    mocap_id = fruit.model.body_mocapid[fruit.body_id(piece=piece)]
     fruit.data.mocap_pos[mocap_id] = [0.01, 0.02, 0.03]
     mujoco.mj_step(fruit.model, fruit.data)
-    assert fruit.is_held(piece)
-    assert fruit.pose_of(piece).position == pytest.approx([0.01, 0.02, 0.03])
+    assert fruit.is_held(piece=piece)
+    assert fruit.pose_of(piece=piece).position == pytest.approx([0.01, 0.02, 0.03])
 
 
 def test_released_gripped_piece_moves_freely(fruit):
@@ -787,10 +805,10 @@ def test_released_gripped_piece_moves_freely(fruit):
     Releasing a gripped piece frees it where it is.
     """
     piece = fruit.pieces[0]
-    fruit.grip(piece)
-    fruit.release(piece)
-    assert not fruit.is_held(piece)
-    assert fruit.model.body_mocapid[fruit.body_id(piece)] == -1
+    fruit.grip(pieces=[piece])
+    fruit.release(pieces=[piece])
+    assert not fruit.is_held(piece=piece)
+    assert fruit.model.body_mocapid[fruit.body_id(piece=piece)] == -1
 
 
 # %% scooping along a spoon's way
@@ -852,11 +870,12 @@ class SpoonWay:
         :param end: Where it ends.
         :return: The scoops of flesh each step made.
         """
-        bowl = cutting.SpoonBowl(spoon.body_name, spoon.bowl_size, spoon.reach)
+        bowl = cutting.SpoonBowl(
+            body_name=spoon.body_name, half_size=spoon.bowl_size, reach=spoon.reach
+        )
         mocap_id = fruit.model.body_mocapid[
             mujoco.mj_name2id(fruit.model, mujoco.mjtObj.mjOBJ_BODY, spoon.body_name)
         ]
-        # The bowl's back, its z axis, along the world's negative y axis.
         fruit.data.mocap_quat[mocap_id] = [np.sqrt(0.5), np.sqrt(0.5), 0.0, 0.0]
         made = []
         for along in np.arange(start, end, self.step_length):
@@ -864,7 +883,7 @@ class SpoonWay:
             mujoco.mj_forward(fruit.model, fruit.data)
             made.append(
                 fruit.scoop_with(
-                    bowl, materials=frozenset({cutting.FruitMaterial.FLESH})
+                    bowl=bowl, materials=frozenset({cutting.FruitMaterial.FLESH})
                 )
             )
         return made
@@ -883,8 +902,10 @@ def test_spoon_led_through_the_flesh_scoops_what_its_bowl_held(
     assert len(scooping_steps) == 1
     (scooped,) = made[scooping_steps[0]]
     assert scooped.materials() == {cutting.FruitMaterial.FLESH}
-    assert not fruit_with_spoon.is_held(scooped)
-    corners = fruit_with_spoon.pose_of(scooped).to_world(scooped.outline.vertices)
+    assert not fruit_with_spoon.is_held(piece=scooped)
+    corners = fruit_with_spoon.pose_of(piece=scooped).to_world(
+        points=scooped.outline.vertices
+    )
     _, width, thickness = spoon.bowl_size
     tolerance = 1e-4
     assert corners[:, 1].min() >= way.side - thickness - tolerance
@@ -921,8 +942,14 @@ def bowl_at(cutting: ModuleType, spoon: SpoonInScene, position: np.ndarray) -> A
     :param position: Where the middle of the bowl would be, in metres.
     :return: The bowl and its pose there, unturned.
     """
-    bowl = cutting.SpoonBowl(spoon.body_name, spoon.bowl_size, spoon.reach)
-    return bowl, cutting.BodyPose(position, np.array([1.0, 0.0, 0.0, 0.0]), np.zeros(6))
+    bowl = cutting.SpoonBowl(
+        body_name=spoon.body_name, half_size=spoon.bowl_size, reach=spoon.reach
+    )
+    return bowl, cutting.BodyPose(
+        position=position,
+        quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+        velocity=np.zeros(6),
+    )
 
 
 def test_bowl_in_the_flesh_is_not_blocked(cutting, fruit, spoon):
@@ -931,7 +958,7 @@ def test_bowl_in_the_flesh_is_not_blocked(cutting, fruit, spoon):
     """
     bowl, pose = bowl_at(cutting, spoon, np.array([0.0, SpoonWay().side, 0.085]))
     flesh = frozenset({cutting.FruitMaterial.FLESH})
-    assert not fruit.bowl_blocked(bowl, pose, flesh)
+    assert not fruit.bowl_blocked(bowl=bowl, pose=pose, materials=flesh)
 
 
 def test_bowl_reaching_the_skin_is_blocked_when_it_scoops_flesh(cutting, fruit, spoon):
@@ -939,14 +966,14 @@ def test_bowl_reaching_the_skin_is_blocked_when_it_scoops_flesh(cutting, fruit, 
     A bowl reaching into the skin is stopped when it scoops flesh only, and not when it
     scoops the skin too.
     """
-    skin = fruit.pieces[0].part_of(cutting.FruitMaterial.SKIN).solid
+    skin = fruit.pieces[0].part_of(material=cutting.FruitMaterial.SKIN).solid
     vertices = skin.to_mesh().vert_properties[:, :3]
     at_height = vertices[np.abs(vertices[:, 2] - 0.085) < 0.002]
     outermost = at_height[np.argmin(at_height[:, 1])]
     bowl, pose = bowl_at(cutting, spoon, outermost)
     flesh = frozenset({cutting.FruitMaterial.FLESH})
-    assert fruit.bowl_blocked(bowl, pose, flesh)
-    assert not fruit.bowl_blocked(bowl, pose)
+    assert fruit.bowl_blocked(bowl=bowl, pose=pose, materials=flesh)
+    assert not fruit.bowl_blocked(bowl=bowl, pose=pose)
 
 
 def test_bowl_reaching_the_pit_is_blocked_whatever_it_scoops(cutting, fruit, spoon):
@@ -954,9 +981,11 @@ def test_bowl_reaching_the_pit_is_blocked_whatever_it_scoops(cutting, fruit, spo
     A bowl reaching into the pit is stopped even when it scoops every material, as no
     knife cuts the pit.
     """
-    pit = fruit.pieces[0].part_of(cutting.FruitMaterial.PIT)
+    pit = fruit.pieces[0].part_of(material=cutting.FruitMaterial.PIT)
     bowl, pose = bowl_at(cutting, spoon, pit.mass_distribution().centre)
-    assert fruit.bowl_blocked(bowl, pose, frozenset(cutting.FruitMaterial))
+    assert fruit.bowl_blocked(
+        bowl=bowl, pose=pose, materials=frozenset(cutting.FruitMaterial)
+    )
 
 
 def test_spoon_slides_along_the_skin_in_its_way(cutting, scooping_demo):
@@ -968,15 +997,15 @@ def test_spoon_slides_along_the_skin_in_its_way(cutting, scooping_demo):
         headless=True, random_pit=None, scoop_rise=-0.008
     )
     skin = cutting.FruitMaterial.SKIN
-    whole_skin = demonstration.fruit.pieces[0].part_of(skin).solid.volume()
-    outcome = demonstration.run()
+    whole_skin = demonstration.fruit.pieces[0].part_of(material=skin).solid.volume()
+    demonstration.run()
     skin_after = sum(
-        piece.part_of(skin).solid.volume()
+        piece.part_of(material=skin).solid.volume()
         for piece in demonstration.fruit.pieces
         if skin in piece.materials()
     )
-    assert not outcome.spoon_stopped
-    assert outcome.scooped_flesh > 0
+    assert not demonstration.spoon_pass.stopped
+    assert demonstration.spoon_pass.scooped.volume() > 0
     assert skin_after == pytest.approx(whole_skin, rel=1e-6)
 
 
@@ -1005,11 +1034,11 @@ def fruit_with_pit(
     spec = mujoco.MjSpec.from_file(str(DemoPaths().solid_avocado()))
     spec.option.gravity = [0, 0, 0]
     knife.add_to(spec)
-    pit.apply_to(spec, "avocado", seed)
+    pit.apply_to(spec=spec, body_name="avocado", seed=seed)
     model = spec.compile()
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
-    return cutting.CuttableFruit(spec, model, data, "avocado")
+    return cutting.CuttableFruit(spec=spec, model=model, data=data, body_name="avocado")
 
 
 def pit_and_flesh(cutting: ModuleType, fruit: Any) -> tuple[Any, Any]:
@@ -1020,8 +1049,8 @@ def pit_and_flesh(cutting: ModuleType, fruit: Any) -> tuple[Any, Any]:
     """
     whole = fruit.pieces[0]
     return (
-        whole.part_of(cutting.FruitMaterial.PIT),
-        whole.part_of(cutting.FruitMaterial.FLESH),
+        whole.part_of(material=cutting.FruitMaterial.PIT),
+        whole.part_of(material=cutting.FruitMaterial.FLESH),
     )
 
 
@@ -1070,13 +1099,15 @@ def test_points_next_to_the_pit_need_not_be_passed(cutting, fruit):
     Of a section through the pit, the blade need not pass the points next to the pit,
     which it keeps clear of, but has to pass those farther away.
     """
-    plane = cutting.CuttingPlane([0.003, 0.002, 0.0485], [1.0, 0.0, 0.0])
+    plane = cutting.CuttingPlane(point=[0.003, 0.002, 0.0485], normal=[1.0, 0.0, 0.0])
     whole = fruit.pieces[0]
     samples = whole.section(
-        plane, {cutting.FruitMaterial.FLESH, cutting.FruitMaterial.SKIN}
-    ).samples(fruit.sample_spacing)
-    reachable = fruit.reachable(whole, plane, samples)
-    pit_corners = whole.section(plane, {cutting.FruitMaterial.PIT}).outline_points()
+        plane=plane, materials={cutting.FruitMaterial.FLESH, cutting.FruitMaterial.SKIN}
+    ).samples(spacing=fruit.sample_spacing)
+    reachable = fruit.reachable(piece=whole, plane=plane, samples=samples)
+    pit_corners = whole.section(
+        plane=plane, materials={cutting.FruitMaterial.PIT}
+    ).outline_points()
     distances = np.linalg.norm(
         reachable[:, None, :] - pit_corners[None, :, :], axis=-1
     ).min(axis=1)
@@ -1102,7 +1133,7 @@ def move_every_piece(fruit: Any) -> None:
     """
     model = fruit.model
     for number, piece in enumerate(fruit.pieces):
-        address = model.jnt_qposadr[model.body_jntadr[fruit.body_id(piece)]]
+        address = model.jnt_qposadr[model.body_jntadr[fruit.body_id(piece=piece)]]
         quaternion = np.array([1.0, 0.2 * number, -0.3, 0.1])
         fruit.data.qpos[address : address + 7] = [
             0.1 * number,
@@ -1122,10 +1153,10 @@ def test_world_holds_a_body_for_each_piece_and_its_parts(
     """
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror.update(fruit=fruit)
     for piece in fruit.pieces:
-        body = mirror.body_of(piece)
+        body = mirror.body_of(piece=piece)
         assert body.name.name == piece.body_name
         assert {part.name.name for part in body.child_kinematic_structure_entities} == {
             f"{piece.body_name}_{part.material}" for part in piece.parts
@@ -1139,15 +1170,15 @@ def test_piece_bodies_are_where_the_pieces_are(fruit_world, fruit, slanted_plane
     """
     After the pieces have moved, each piece's body lies where the piece does.
     """
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     move_every_piece(fruit)
     mirror.update(fruit=fruit)
     for piece in fruit.pieces:
-        pose = fruit.pose_of(piece)
+        pose = fruit.pose_of(piece=piece)
         transform = mirror.world.compute_forward_kinematics_np(
-            mirror.world.root, mirror.body_of(piece)
+            mirror.world.root, mirror.body_of(piece=piece)
         )
         assert transform[:3, 3] == pytest.approx(pose.position)
         assert transform[:3, :3] == pytest.approx(pose.rotation())
@@ -1157,13 +1188,13 @@ def test_part_bodies_look_like_the_parts(fruit_world, fruit, slanted_plane):
     """
     The body of each part has the part's shape.
     """
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     for piece in fruit.pieces:
         bodies = {
             body.name.name: body
-            for body in mirror.body_of(piece).child_kinematic_structure_entities
+            for body in mirror.body_of(piece=piece).child_kinematic_structure_entities
         }
         for part in piece.parts:
             shapes = bodies[f"{piece.body_name}_{part.material}"].visual.shapes
@@ -1178,12 +1209,12 @@ def test_piece_bodies_collide_as_the_pieces_do_in_mujoco(
     A piece's body collides through the convex hulls of the geoms the piece collides
     through in MuJoCo.
     """
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     model = fruit.model
     for piece in fruit.pieces:
-        body_id = fruit.body_id(piece)
+        body_id = fruit.body_id(piece=piece)
         geom_ids = [
             geom_id
             for geom_id in range(model.ngeom)
@@ -1191,10 +1222,11 @@ def test_piece_bodies_collide_as_the_pieces_do_in_mujoco(
             and (model.geom_contype[geom_id] or model.geom_conaffinity[geom_id])
         ]
         volumes = sorted(
-            shape.mesh.volume for shape in mirror.body_of(piece).collision.shapes
+            shape.mesh.volume for shape in mirror.body_of(piece=piece).collision.shapes
         )
         expected = sorted(
-            fruit.mesh_in_body_frame(geom_id).convex_hull.volume for geom_id in geom_ids
+            fruit.mesh_in_body_frame(geom_id=geom_id).convex_hull.volume
+            for geom_id in geom_ids
         )
         assert volumes == pytest.approx(expected, rel=1e-6)
 
@@ -1208,16 +1240,18 @@ def test_demonstration_keeps_its_world_in_step_with_the_simulation(scooping_demo
         headless=True, random_pit=None
     )
     fruit = demonstration.fruit
-    fruit.release(fruit.pieces[0])
+    fruit.release(pieces=[fruit.pieces[0]])
     timestep = fruit.model.opt.timestep
     for _ in range(round(demonstration.world_update_interval / timestep) + 1):
         demonstration.step()
     mirror = demonstration.fruit_world
     (piece,) = fruit.pieces
     transform = mirror.world.compute_forward_kinematics_np(
-        mirror.world.root, mirror.body_of(piece)
+        mirror.world.root, mirror.body_of(piece=piece)
     )
-    assert transform[:3, 3] == pytest.approx(fruit.pose_of(piece).position, abs=1e-3)
+    assert transform[:3, 3] == pytest.approx(
+        fruit.pose_of(piece=piece).position, abs=1e-3
+    )
 
 
 def test_world_builds_no_collision_shapes_of_its_own(fruit_world, fruit, slanted_plane):
@@ -1227,7 +1261,7 @@ def test_world_builds_no_collision_shapes_of_its_own(fruit_world, fruit, slanted
     """
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror.update(fruit=fruit)
     detector = mirror.world.collision_manager.collision_detector
     assert detector.body_to_bullet_object == {}
@@ -1237,11 +1271,11 @@ def test_piece_bodies_weigh_what_the_pieces_weigh(fruit_world, fruit, slanted_pl
     """
     A piece's body has the piece's mass, centre of mass and inertia.
     """
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     for piece in fruit.pieces:
-        inertial = mirror.body_of(piece).inertial
+        inertial = mirror.body_of(piece=piece).inertial
         distribution = piece.mass_distribution()
         assert inertial.mass == pytest.approx(distribution.mass)
         assert inertial.center_of_mass.to_np()[:3] == pytest.approx(distribution.centre)
@@ -1273,7 +1307,7 @@ def test_whole_avocado_is_an_avocado_of_skin_flesh_and_pit(cutting, fruit_world,
     mirror.update(fruit=fruit)
     (piece,) = fruit.pieces
     (avocado,) = mirror.world.get_semantic_annotations_by_type(Avocado)
-    assert avocado.root is mirror.body_of(piece)
+    assert avocado.root is mirror.body_of(piece=piece)
     parts = parts_annotated(cutting, avocado)
     assert {material: type(part) for material, part in parts.items()} == {
         cutting.FruitMaterial.SKIN: Peel,
@@ -1295,7 +1329,7 @@ def test_pieces_cut_from_the_avocado_are_avocado_pieces_of_their_parts(
     """
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
-    fruit.separate(fruit.pieces[0], cutting.FruitMaterial.PIT)
+    fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     mirror.update(fruit=fruit)
     assert mirror.world.get_semantic_annotations_by_type(Avocado) == []
     annotations = {
@@ -1304,7 +1338,7 @@ def test_pieces_cut_from_the_avocado_are_avocado_pieces_of_their_parts(
     }
     assert len(annotations) == len(fruit.pieces)
     for piece in fruit.pieces:
-        parts = parts_annotated(cutting, annotations[mirror.body_of(piece)])
+        parts = parts_annotated(cutting, annotations[mirror.body_of(piece=piece)])
         assert {material: part.root.name.name for material, part in parts.items()} == {
             part.material: f"{piece.body_name}_{part.material}" for part in piece.parts
         }
@@ -1319,7 +1353,7 @@ def test_annotations_of_a_cut_piece_leave_the_world_with_it(
     """
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror.update(fruit=fruit)
     world = mirror.world
     assert sorted(
@@ -1336,7 +1370,7 @@ def test_stored_world_keeps_what_the_pieces_are(cutting, fruit_world, fruit):
 
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
-    fruit.separate(fruit.pieces[0], cutting.FruitMaterial.PIT)
+    fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     mirror.update(fruit=fruit)
     session = Session(create_engine("sqlite:///:memory:"))
     Base.metadata.create_all(bind=session.bind)
@@ -1419,7 +1453,7 @@ def test_world_joined_over_ros_follows_the_pieces(
     mirror.update(fruit=fruit)
     fruit_world_publisher.FruitWorldPublisher(fruit_world=mirror, node=rclpy_node)
     joined = world_fetcher.join_shared_world(rclpy_node)
-    fruit.separate(fruit.pieces[0], cutting.FruitMaterial.PIT)
+    fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     move_every_piece(fruit)
     mirror.update(fruit=fruit)
 
@@ -1458,7 +1492,7 @@ def test_world_joined_over_ros_follows_the_pieces(
             for piece in fruit.pieces
         ]
 
-    expected = [fruit.pose_of(piece).position for piece in fruit.pieces]
+    expected = [fruit.pose_of(piece=piece).position for piece in fruit.pieces]
     wait_until(lambda: np.allclose(positions_joined(), expected))
     assert np.array(positions_joined()) == pytest.approx(np.array(expected))
 
@@ -1496,7 +1530,7 @@ def test_frames_of_the_pieces_and_their_parts_are_published(
         take_frames,
         qos.QoSProfile(depth=1, durability=qos.DurabilityPolicy.TRANSIENT_LOCAL),
     )
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror.update(fruit=fruit)
     expected = {
         publisher.tf_publisher.frame_names.preferred_name(body)
@@ -1590,7 +1624,7 @@ def test_knowrob_knows_the_whole_avocado_until_it_is_cut(
     assert knowrob_session.ask(query=query) == [
         {"?avocado": individual(knowrob_bridge, whole.body_name)}
     ]
-    fruit_in_knowrob.fruit.separate(whole, cutting.FruitMaterial.PIT)
+    fruit_in_knowrob.fruit.separate(piece=whole, material=cutting.FruitMaterial.PIT)
     fruit_in_knowrob.update()
     assert knowrob_session.ask(query=query) == []
 
@@ -1603,7 +1637,7 @@ def test_knowrob_knows_each_piece_with_its_parts(
     parts the piece has.
     """
     fruit = fruit_in_knowrob.fruit
-    fruit.separate(fruit.pieces[0], cutting.FruitMaterial.PIT)
+    fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     fruit_in_knowrob.update()
     answers = knowrob_session.ask(
         query="rdf:type(?piece, sdt:'AvocadoPiece'), dul:hasPart(?piece, ?part)"
@@ -1638,7 +1672,7 @@ def test_knowrob_follows_the_pieces_over_ros(
     fruit_world_publisher.FruitWorldPublisher(fruit_world=mirror, node=rclpy_node)
     joined = world_fetcher.join_shared_world(rclpy_node)
     bridge = knowrob_bridge.KnowRobBridge(_world=joined, session=knowrob_session)
-    fruit.separate(fruit.pieces[0], cutting.FruitMaterial.PIT)
+    fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     mirror.update(fruit=fruit)
 
     def pieces_known() -> set[str]:
@@ -1710,8 +1744,8 @@ def equator_inward(cutting: ModuleType, fruit: Any) -> tuple[np.ndarray, np.ndar
     :return: The vertices of the outside of its skin within 2 mm of half its length,
         and the unit directions straight into the fruit there.
     """
-    skin = fruit.pieces[0].part_of(cutting.FruitMaterial.SKIN)
-    surface = cutting.FruitPart.triangle_mesh_of(skin.solid)
+    skin = fruit.pieces[0].part_of(material=cutting.FruitMaterial.SKIN)
+    surface = cutting.FruitPart.triangle_mesh_of(solid=skin.solid)
     shape = fruit.look.shape
     vertices, normals = surface.vertices, surface.vertex_normals
     outward = np.einsum("ij,ij->i", normals, vertices - shape.centre) > 0.0
@@ -1726,7 +1760,7 @@ def test_painted_fruit_shows_its_paintings_on_every_part(painted_fruit, slanted_
     """
     for cut in (False, True):
         if cut:
-            painted_fruit.cut(slanted_plane)
+            painted_fruit.cut(plane=slanted_plane)
         model = painted_fruit.model
         for piece in painted_fruit.pieces:
             for part in piece.parts:
@@ -1755,8 +1789,8 @@ def test_painting_leaves_the_fruit_as_heavy_as_it_was(cutting, knife, painted_fr
     The painted whole fruit weighs and turns what the same fruit does unpainted.
     """
     plain = floating_fruit(cutting, knife, [], fruit_texture=painted_fruit.texture)
-    painted_body = painted_fruit.body_id(painted_fruit.pieces[0])
-    plain_body = plain.body_id(plain.pieces[0])
+    painted_body = painted_fruit.body_id(piece=painted_fruit.pieces[0])
+    plain_body = plain.body_id(piece=plain.pieces[0])
     assert painted_fruit.model.body_mass[painted_body] == pytest.approx(
         plain.model.body_mass[plain_body], rel=1e-6
     )
@@ -1881,7 +1915,7 @@ def test_painted_surfaces_of_cut_pieces_are_closed_round_their_parts(
     refined, is still closed and encloses the part.
     """
     trimesh = pytest.importorskip("trimesh")
-    painted_fruit.cut(slanted_plane)
+    painted_fruit.cut(plane=slanted_plane)
     for piece in painted_fruit.pieces:
         for part in piece.parts:
             surface = painted_fruit.part_surface(part=part)
@@ -1915,11 +1949,13 @@ def test_piece_keeps_the_painting_of_where_it_lay_in_the_fruit(
             for triangle, coordinates in zip(corners, surface.texture_coordinates)
         }
 
-    whole = painted_triangles(painted_fruit.pieces[0].part_of(skin))
-    painted_fruit.cut(slanted_plane)
+    whole = painted_triangles(painted_fruit.pieces[0].part_of(material=skin))
+    painted_fruit.cut(plane=slanted_plane)
     compared = 0
     for piece in painted_fruit.pieces:
-        for triangle, corners in painted_triangles(piece.part_of(skin)).items():
+        for triangle, corners in painted_triangles(
+            piece.part_of(material=skin)
+        ).items():
             if triangle not in whole:
                 continue
             for corner, coordinate in corners.items():
@@ -2018,7 +2054,7 @@ def stage_of_cut_fruit(
     usd = pytest.importorskip("pxr.Usd")
     fruit_world = importlib.import_module("fruit_world")
     fruit_stage = importlib.import_module("fruit_stage")
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     move_every_piece(fruit)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
@@ -2043,7 +2079,7 @@ def test_stage_has_a_rigid_body_where_each_piece_is(stage_of_cut_fruit):
         transform = pxr.UsdGeom.Xformable(prim).ComputeLocalToWorldTransform(
             pxr.Usd.TimeCode.Default()
         )
-        pose = fruit.pose_of(piece)
+        pose = fruit.pose_of(piece=piece)
         assert np.array(transform.ExtractTranslation()) == pytest.approx(
             pose.position, abs=1e-6
         )
@@ -2069,7 +2105,7 @@ def test_parts_are_meshes_seen_but_not_collided_with(stage_of_cut_fruit):
         for part in piece.parts:
             name = f"{piece.body_name}_{part.material}"
             prim = stage.GetPrimAtPath(f"/World/{piece.body_name}/{name}")
-            surface = part.triangle_mesh_of(part.solid)
+            surface = part.triangle_mesh_of(solid=part.solid)
             assert len(pxr.UsdGeom.Mesh(prim).GetPointsAttr().Get()) == len(
                 surface.vertices
             )
@@ -2084,7 +2120,7 @@ def test_pieces_collide_through_convex_hulls(stage_of_cut_fruit):
     pxr = pytest.importorskip("pxr")
     stage = stage_of_cut_fruit.stage
     for piece in stage_of_cut_fruit.fruit.pieces:
-        body = stage_of_cut_fruit.mirror.body_of(piece)
+        body = stage_of_cut_fruit.mirror.body_of(piece=piece)
         colliders = [
             prim
             for prim in stage.GetPrimAtPath(
@@ -2164,7 +2200,7 @@ def stage_of_painted_fruit(
     usd = pytest.importorskip("pxr.Usd")
     fruit_world = importlib.import_module("fruit_world")
     fruit_stage = importlib.import_module("fruit_stage")
-    painted_fruit.cut(slanted_plane)
+    painted_fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=painted_fruit)
     path = tmp_path / "pieces.usda"
@@ -2272,7 +2308,7 @@ def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fr
     texture_of_fruit = fruit.texture
     stiffness = texture_of_fruit.firmness / texture_of_fruit.texture.press_depth
     for piece in fruit.pieces:
-        body = stage_of_painted_fruit.mirror.body_of(piece)
+        body = stage_of_painted_fruit.mirror.body_of(piece=piece)
         colliders = [
             prim
             for prim in stage_of_painted_fruit.stage.GetPrimAtPath(
@@ -2293,8 +2329,6 @@ def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fr
                 fruit.sliding_friction
             )
             prim = material.GetPrim()
-            # usd-core lists no API schema it does not know, such as Isaac Sim's,
-            # among the applied ones, but writes it into the prim's metadata.
             assert "PhysxMaterialAPI" in (
                 prim.GetMetadata("apiSchemas").GetAddedOrExplicitItems()
             )
@@ -2375,7 +2409,7 @@ def test_semantic_digital_twin_reads_the_painted_pieces_back(
     fruit = floating_fruit(
         cutting, knife, [], fruit_appearance=appearance.AvocadoAppearance()
     )
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     path = tmp_path / "pieces.usda"
@@ -2692,7 +2726,7 @@ def test_halves_cut_round_the_pit_stick_together(cutting, ripe_fruit, slanted_pl
     """
     The half without the pit sticks to the half the pit stays in.
     """
-    halves = ripe_fruit.cut(slanted_plane)
+    halves = ripe_fruit.cut(plane=slanted_plane)
     pit = cutting.FruitMaterial.PIT
     with_pit = next(piece for piece in halves if pit in piece.materials())
     without_pit = next(piece for piece in halves if pit not in piece.materials())
@@ -2705,7 +2739,7 @@ def test_halves_hold_under_a_light_pull(ripe_fruit, slanted_plane):
     """
     Pulled apart by a fifth of what their adhesion bears, the halves stay together.
     """
-    ripe_fruit.cut(slanted_plane)
+    ripe_fruit.cut(plane=slanted_plane)
     adhesion = ripe_fruit.adhesions[0]
     assert not pull_apart(ripe_fruit, adhesion, 0.2 * adhesion.break_force, 0.0)
     assert ripe_fruit.adhesions == [adhesion]
@@ -2715,7 +2749,7 @@ def test_halves_come_apart_under_a_hard_pull(ripe_fruit, slanted_plane):
     """
     Pulled apart by twice what their adhesion bears, the halves come apart.
     """
-    ripe_fruit.cut(slanted_plane)
+    ripe_fruit.cut(plane=slanted_plane)
     adhesion = ripe_fruit.adhesions[0]
     assert pull_apart(ripe_fruit, adhesion, 2.0 * adhesion.break_force, 0.0)
     assert ripe_fruit.adhesions == []
@@ -2726,7 +2760,7 @@ def test_twist_separates_the_halves(ripe_fruit, slanted_plane):
     Twisted against each other by twice the torque that frees the pit, the halves come
     apart.
     """
-    ripe_fruit.cut(slanted_plane)
+    ripe_fruit.cut(plane=slanted_plane)
     adhesion = ripe_fruit.adhesions[0]
     assert pull_apart(ripe_fruit, adhesion, 0.0, 2.0 * adhesion.break_torque)
 
@@ -2741,7 +2775,7 @@ def test_harder_fruit_holds_its_pit_more_firmly(cutting, knife, texture, slanted
         fruit.texture = texture.FruitTexture(
             texture=texture.AvocadoTexture(), firmness=firmness, seed=5
         )
-        fruit.cut(slanted_plane)
+        fruit.cut(plane=slanted_plane)
         torques.append(fruit.adhesions[0].break_torque)
     assert torques[0] > torques[1]
 
@@ -2751,11 +2785,11 @@ def test_pit_taken_out_sticks_in_both_halves(cutting, ripe_fruit, slanted_plane)
     The pit separated from its half sticks to that half and to the other half, whose
     flesh also touches it, and the halves no longer stick to each other.
     """
-    halves = ripe_fruit.cut(slanted_plane)
+    halves = ripe_fruit.cut(plane=slanted_plane)
     pit_material = cutting.FruitMaterial.PIT
     with_pit = next(piece for piece in halves if pit_material in piece.materials())
     other = next(piece for piece in halves if piece is not with_pit)
-    pit = ripe_fruit.separate(with_pit, pit_material)
+    pit = ripe_fruit.separate(piece=with_pit, material=pit_material)
     rest = next(piece for piece in ripe_fruit.pieces if piece not in (pit, other))
     assert {(adhesion.held, adhesion.holder) for adhesion in ripe_fruit.adhesions} == {
         (pit.body_name, rest.body_name),
@@ -2767,11 +2801,11 @@ def test_piece_moved_away_by_hand_tears_off(cutting, ripe_fruit, slanted_plane):
     """
     A half gripped and moved away, which no force stops, tears off the other.
     """
-    ripe_fruit.cut(slanted_plane)
+    ripe_fruit.cut(plane=slanted_plane)
     adhesion = ripe_fruit.adhesions[0]
     held = ripe_fruit.piece_named(body_name=adhesion.held)
-    ripe_fruit.grip(held)
-    mocap_id = ripe_fruit.model.body_mocapid[ripe_fruit.body_id(held)]
+    ripe_fruit.grip(pieces=[held])
+    mocap_id = ripe_fruit.model.body_mocapid[ripe_fruit.body_id(piece=held)]
     ripe_fruit.data.mocap_pos[mocap_id] += [0.0, 0.0, 2 * adhesion.break_distance]
     mujoco.mj_step(ripe_fruit.model, ripe_fruit.data)
     assert ripe_fruit.break_adhesions() == [adhesion]
@@ -2781,7 +2815,7 @@ def test_fruit_without_texture_sticks_nowhere(fruit, slanted_plane):
     """
     Cut without a texture, the halves do not stick together.
     """
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     assert fruit.adhesions == []
 
 
@@ -2808,8 +2842,8 @@ def test_scored_skin_sticks_to_the_flesh(cutting, ripe_held_fruit):
     strongly as the skin's peel strength over the strip's width.
     """
     skin = cutting.FruitMaterial.SKIN
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.05], [0.0, 1.0, 0.0])
-    made = ripe_held_fruit.cut(plane, materials=frozenset({skin}))
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 1.0, 0.0])
+    made = ripe_held_fruit.cut(plane=plane, materials=frozenset({skin}))
     skin_only = next(piece for piece in made if piece.materials() == {skin})
     rest = next(piece for piece in made if piece is not skin_only)
     [adhesion] = ripe_held_fruit.adhesions
@@ -2826,12 +2860,14 @@ def test_peeled_skin_comes_off(cutting, ripe_held_fruit):
     The scored skin gripped and pulled away from the flesh comes off it.
     """
     skin = cutting.FruitMaterial.SKIN
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.05], [0.0, 1.0, 0.0])
-    made = ripe_held_fruit.cut(plane, materials=frozenset({skin}))
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 1.0, 0.0])
+    made = ripe_held_fruit.cut(plane=plane, materials=frozenset({skin}))
     skin_only = next(piece for piece in made if piece.materials() == {skin})
     [adhesion] = ripe_held_fruit.adhesions
-    ripe_held_fruit.grip(skin_only)
-    mocap_id = ripe_held_fruit.model.body_mocapid[ripe_held_fruit.body_id(skin_only)]
+    ripe_held_fruit.grip(pieces=[skin_only])
+    mocap_id = ripe_held_fruit.model.body_mocapid[
+        ripe_held_fruit.body_id(piece=skin_only)
+    ]
     ripe_held_fruit.data.mocap_pos[mocap_id] += [0.0, 2 * adhesion.break_distance, 0.0]
     mujoco.mj_step(ripe_held_fruit.model, ripe_held_fruit.data)
     assert ripe_held_fruit.break_adhesions() == [adhesion]
@@ -2873,7 +2909,7 @@ def test_pieces_give_under_a_press_as_far_per_newton_as_the_whole_fruit(
     )
     (whole,) = fruit.pieces
     whole_softness = contact_softness(fruit, whole)
-    fruit.cut(slanted_plane)
+    fruit.cut(plane=slanted_plane)
     for piece in fruit.pieces:
         softness = contact_softness(fruit, piece)
         assert softness == pytest.approx([whole_softness[0]] * len(softness))
@@ -2932,7 +2968,11 @@ def weight_on_fruit(cutting: ModuleType) -> Callable[..., WeightOnFruit]:
         mujoco.mj_forward(model, data)
         return WeightOnFruit(
             fruit=cutting.CuttableFruit(
-                spec, model, data, "avocado", texture=texture_of_fruit
+                spec=spec,
+                model=model,
+                data=data,
+                body_name="avocado",
+                texture=texture_of_fruit,
             )
         )
 
@@ -2965,8 +3005,8 @@ def test_heavy_weight_bruises_an_overripe_fruit_where_it_presses(
     bruises = pressed.rest(duration=0.8)
     fruit = pressed.fruit
     assert min(bruise.pressure for bruise in bruises) > fruit.texture.bruising_pressure
-    pose = fruit.pose_of(fruit.pieces[0])
-    heights = pose.to_world(np.array([bruise.point for bruise in bruises]))[:, 2]
+    pose = fruit.pose_of(piece=fruit.pieces[0])
+    heights = pose.to_world(points=np.array([bruise.point for bruise in bruises]))[:, 2]
     assert heights.max() > pose.position[2]
 
 
@@ -2988,14 +3028,14 @@ def test_pieces_of_a_fruit_pressing_on_each_other_do_not_bruise_it(
         seed=5,
     )
     fruit = floating_fruit(cutting, knife, [], fruit_texture=tender)
-    plane = cutting.CuttingPlane([0.0, 0.0, 0.085], [0.0, 0.0, 1.0])
-    fruit.cut(plane)
+    plane = cutting.CuttingPlane(point=[0.0, 0.0, 0.085], normal=[0.0, 0.0, 1.0])
+    fruit.cut(plane=plane)
     tip = next(
         piece
         for piece in fruit.pieces
         if (piece.mass_distribution().centre - plane.point) @ plane.normal > 0
     )
-    joint_id = fruit.model.body_jntadr[fruit.body_id(tip)]
+    joint_id = fruit.model.body_jntadr[fruit.body_id(piece=tip)]
     fruit.data.qpos[fruit.model.jnt_qposadr[joint_id] + 2] -= 0.004
     mujoco.mj_step(fruit.model, fruit.data)
     pressures = [
@@ -3088,7 +3128,9 @@ class KnifeAcross:
         pushing = resistance.CuttingResistance(
             fruit=fruit,
             tool_body="knife",
-            blade=cutting.KnifeBlade(knife.site_name, knife.edge_length),
+            blade=cutting.KnifeBlade(
+                site_name=knife.site_name, edge_length=knife.edge_length
+            ),
         )
         steps = round(2 * self.reach / self.speed / model.opt.timestep)
         largest = 0.0
@@ -3193,10 +3235,17 @@ def knife_pushed_with(
     data = mujoco.MjData(model)
     mujoco.mj_forward(model, data)
     fruit = cutting.CuttableFruit(
-        spec, model, data, "avocado", holders=[pole], texture=fruit_texture
+        spec=spec,
+        model=model,
+        data=data,
+        body_name="avocado",
+        holders=[pole],
+        texture=fruit_texture,
     )
     pushing = resistance.CuttingResistance(
-        fruit=fruit, tool_body="knife", blade=cutting.KnifeBlade("blade_edge", 0.2)
+        fruit=fruit,
+        tool_body="knife",
+        blade=cutting.KnifeBlade(site_name="blade_edge", edge_length=0.2),
     )
     knife_id = mujoco.mj_name2id(fruit.model, mujoco.mjtObj.mjOBJ_BODY, "knife")
     along_y = fruit.model.body_dofadr[knife_id] + 1
@@ -3237,7 +3286,9 @@ def test_spoon_meets_more_resistance_in_a_hard_fruit(
         scooping = resistance.ScoopingResistance(
             fruit=fruit,
             tool_body=spoon.body_name,
-            bowl=cutting.SpoonBowl(spoon.body_name, spoon.bowl_size, spoon.reach),
+            bowl=cutting.SpoonBowl(
+                body_name=spoon.body_name, half_size=spoon.bowl_size, reach=spoon.reach
+            ),
         )
         largest = 0.0
         for offset in np.linspace(-0.01, 0.01, 40):
@@ -3298,7 +3349,7 @@ def test_annotations_stick_while_the_pieces_do(fruit_world, ripe_fruit, slanted_
     that of the half with it; once they are pulled apart, it no longer does.
     """
     mirror = fruit_world.FruitWorld()
-    ripe_fruit.cut(slanted_plane)
+    ripe_fruit.cut(plane=slanted_plane)
     mirror.update(fruit=ripe_fruit)
     adhesion = ripe_fruit.adhesions[0]
     held, holder = (
@@ -3338,7 +3389,7 @@ def test_knowrob_knows_the_halves_stick_together_until_pulled_apart(
     mirror.update(fruit=ripe_fruit)
     bridge = knowrob_bridge.KnowRobBridge(_world=mirror.world, session=knowrob_session)
     try:
-        ripe_fruit.cut(slanted_plane)
+        ripe_fruit.cut(plane=slanted_plane)
         mirror.update(fruit=ripe_fruit)
         adhesion = ripe_fruit.adhesions[0]
         query = "soma:isLinkedTo(?piece, ?other)"

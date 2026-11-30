@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
-from cutting import CuttableFruit, CuttingPlane, FruitPiece, KnifeBlade, SpoonBowl
+from cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
 from fruit_material import FruitMaterial
 
 # %% a resistance and where it acts
@@ -65,14 +65,12 @@ class MaterialResistance(ABC):
 
     pushes_pieces: bool = True
     """
-    Whether the tool pushes the free piece it is in back with the force the piece puts
-    up against it; a fruit nothing holds is then pushed away by the tool.
+    Whether the tool pushes the free piece it is in back with the force it meets.
     """
 
     resting_speed: float = 0.001
     """
-    The speed in metres per second below which the resistance fades out, so that a tool
-    pushed less hard than the material holds comes to rest in it.
+    Speed below which the resistance fades out, in metres per second.
     """
 
     force: np.ndarray = field(init=False, default_factory=lambda: np.zeros(3))
@@ -106,36 +104,6 @@ class MaterialResistance(ABC):
             fruit has no texture or the tool is in no piece.
         """
 
-    def velocities_since_last(self) -> dict[str, np.ndarray]:
-        """
-        :return: The linear velocity in metres per second, in the world, of the tool's
-            body and of each piece's body, by the name of the body: its own where it
-            moves under forces, else how fast it has been moved since the last
-            :meth:`apply`, as a body led by hand has no velocity of its own.
-        """
-        model, data = self.fruit.model, self.fruit.data
-        names = [self.tool_body, *(piece.body_name for piece in self.fruit.pieces)]
-        time = float(data.time)
-        elapsed = time - self.last_time
-        velocities, positions = {}, {}
-        own = np.zeros(6)
-        for name in names:
-            body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
-            positions[name] = data.xpos[body_id].copy()
-            if model.body_dofnum[body_id] > 0:
-                mujoco.mj_objectVelocity(
-                    model, data, mujoco.mjtObj.mjOBJ_BODY, body_id, own, 0
-                )
-                velocities[name] = own[3:].copy()
-            elif name in self.last_positions and elapsed > 0:
-                velocities[name] = (
-                    positions[name] - self.last_positions[name]
-                ) / elapsed
-            else:
-                velocities[name] = np.zeros(3)
-        self.last_positions, self.last_time = positions, time
-        return velocities
-
     def stable_force(self, *, piece: FruitPiece, speed: float) -> float:
         """
         :param piece: A piece the tool goes through.
@@ -147,7 +115,7 @@ class MaterialResistance(ABC):
         model = self.fruit.model
         bodies = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, self.tool_body)]
         if self.pushes_pieces:
-            bodies.append(self.fruit.body_id(piece))
+            bodies.append(self.fruit.body_id(piece=piece))
         inverse_mass = sum(
             1.0 / model.body_mass[body_id]
             for body_id in bodies
@@ -168,7 +136,9 @@ class MaterialResistance(ABC):
     def apply(self) -> np.ndarray:
         """
         Exert the forces of :meth:`push_back` for the next step: on the tool where its
-        body moves under forces, and their reactions on the pieces that are free.
+        body moves under forces, and their reactions on the pieces that are free. A body
+        led by hand has no velocity of its own, so its velocity is how fast it has been
+        moved since the last call.
 
         :return: The force in newtons the material exerts on the tool, in the world.
         """
@@ -177,10 +147,29 @@ class MaterialResistance(ABC):
             if body_id < model.nbody:
                 data.xfrc_applied[body_id] = 0.0
         self.pushed_bodies = []
-        pushes = self.push_back(velocities=self.velocities_since_last())
+        time = float(data.time)
+        elapsed = time - self.last_time
+        velocities, positions = {}, {}
+        own = np.zeros(6)
+        for name in [self.tool_body, *(piece.body_name for piece in self.fruit.pieces)]:
+            body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
+            positions[name] = data.xpos[body_id].copy()
+            if model.body_dofnum[body_id] > 0:
+                mujoco.mj_objectVelocity(
+                    model, data, mujoco.mjtObj.mjOBJ_BODY, body_id, own, 0
+                )
+                velocities[name] = own[3:].copy()
+            elif name in self.last_positions and elapsed > 0:
+                velocities[name] = (
+                    positions[name] - self.last_positions[name]
+                ) / elapsed
+            else:
+                velocities[name] = np.zeros(3)
+        self.last_positions, self.last_time = positions, time
+        pushes = self.push_back(velocities=velocities)
         tool_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, self.tool_body)
         for push in pushes:
-            piece_id = self.fruit.body_id(push.piece)
+            piece_id = self.fruit.body_id(piece=push.piece)
             pushed = [(tool_id, 1.0)] + [(piece_id, -1.0)] * self.pushes_pieces
             for body_id, sign in pushed:
                 if model.body_dofnum[body_id] == 0:
@@ -211,14 +200,12 @@ class CuttingResistance(MaterialResistance):
 
     edge_spacing: float = 0.001
     """
-    The distance in metres between the points of the cutting edge at which it is told
-    which material it is in.
+    Distance between the points of the cutting edge that are checked, in metres.
     """
 
     face_margin: float = 0.001
     """
-    How far in metres the blade's plane may reach into a piece and still lie along one
-    of its faces, in a cut made before, where there is nothing left to cut.
+    Depth a plane may reach into a piece and still lie along its face, in metres.
     """
 
     def push_back(self, *, velocities: dict[str, np.ndarray]) -> list[PushBack]:
@@ -226,7 +213,7 @@ class CuttingResistance(MaterialResistance):
         if texture is None:
             return []
         model, data = self.fruit.model, self.fruit.data
-        site_id = self.blade.site_id(model)
+        site_id = self.blade.site_id(model=model)
         axes = data.site_xmat[site_id].reshape(3, 3)
         along_edge, cutting_direction = axes[:, 0], -axes[:, 1]
         offsets = np.arange(
@@ -237,7 +224,7 @@ class CuttingResistance(MaterialResistance):
             FruitMaterial.SKIN: texture.skin_cutting_resistance,
             FruitMaterial.FLESH: texture.flesh_cutting_resistance,
         }
-        plane = self.blade.plane(model, data)
+        plane = self.blade.plane(model=model, data=data)
         pushes = []
         for piece in self.fruit.pieces:
             through = velocities[self.tool_body] - velocities[piece.body_name]
@@ -248,7 +235,9 @@ class CuttingResistance(MaterialResistance):
             strength = self.fading(speed=pushing) * (
                 1.0 - texture.texture.slicing_relief * drawing / (drawing + pushing)
             )
-            if self.lies_along_face(piece=piece, plane=plane):
+            local = plane.seen_from(pose=self.fruit.pose_of(piece=piece))
+            heights = (piece.outline.vertices - local.point) @ local.normal
+            if min(heights.max(), -heights.min()) < self.face_margin:
                 continue
             inside = self.fruit.materials_along(piece=piece, plane=plane, points=edge)
             held_back = sum(
@@ -270,17 +259,6 @@ class CuttingResistance(MaterialResistance):
                 )
             )
         return pushes
-
-    def lies_along_face(self, *, piece: FruitPiece, plane: CuttingPlane) -> bool:
-        """
-        :param piece: A piece of the fruit.
-        :param plane: The blade's plane, in the world.
-        :return: Whether the plane reaches no farther than :attr:`face_margin` into
-            the piece on one of its sides.
-        """
-        local = plane.seen_from(self.fruit.pose_of(piece))
-        heights = (piece.outline.vertices - local.point) @ local.normal
-        return min(heights.max(), -heights.min()) < self.face_margin
 
 
 # %% the spoon
@@ -310,7 +288,7 @@ class ScoopingResistance(MaterialResistance):
         texture = self.fruit.texture
         if texture is None:
             return []
-        bowl_pose = self.bowl.pose(self.fruit.model, self.fruit.data)
+        bowl_pose = self.bowl.pose(model=self.fruit.model, data=self.fruit.data)
         flesh = frozenset({FruitMaterial.FLESH})
         semi_axes = np.asarray(self.bowl.half_size)
         pushes = []
@@ -326,11 +304,11 @@ class ScoopingResistance(MaterialResistance):
             bowl = self.bowl.solid()
             ahead = bowl.translate((self.lead * across).tolist()) - bowl
             pushed_into = self.fruit.filling(
-                piece,
-                ahead.transform(
-                    bowl_pose.placement_in(frame=self.fruit.pose_of(piece))
+                piece=piece,
+                bowl=ahead.transform(
+                    bowl_pose.placement_in(frame=self.fruit.pose_of(piece=piece))
                 ),
-                flesh,
+                materials=flesh,
             )
             if pushed_into <= 0.0:
                 continue

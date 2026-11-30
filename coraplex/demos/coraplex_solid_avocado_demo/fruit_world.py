@@ -41,7 +41,7 @@ from fruit_material import FruitMaterial
 # %% the world of the pieces
 
 
-@dataclass
+@dataclass(kw_only=True)
 class FruitWorld:
     """
     A world holding a body for each piece of an avocado, free under the world's root,
@@ -86,8 +86,6 @@ class FruitWorld:
         """
         Pause the world's collision detector and give the world its root.
         """
-        # Left running, the detector would build the collision shapes of every piece
-        # anew at each cut and move them at each pose update.
         detector = self.world.collision_manager.collision_detector
         detector.world_model_updater.pause()
         detector.world_state_updater.pause()
@@ -95,7 +93,7 @@ class FruitWorld:
         with self.world.modify_world():
             self.world.add_kinematic_structure_entity(self.root)
 
-    def body_of(self, piece: FruitPiece) -> Body:
+    def body_of(self, *, piece: FruitPiece) -> Body:
         """
         :param piece: A piece of the fruit as of the last :meth:`update`.
         :return: Its body.
@@ -104,8 +102,9 @@ class FruitWorld:
 
     def update(self, *, fruit: CuttableFruit) -> None:
         """
-        Give the world a body for each piece the fruit is in now, and none for a piece
-        it is no longer in, and put each body where its piece is.
+        Give the world a body for each piece the fruit is in now, and none, nor
+        annotations, for a piece it is no longer in, and put each body where its piece
+        is.
 
         :param fruit: The fruit.
         """
@@ -114,41 +113,33 @@ class FruitWorld:
         if gone or new:
             with self.world.modify_world():
                 for piece in gone:
-                    self.remove_piece(piece=piece)
+                    removed = self.annotations.pop(piece)
+                    for annotation in self.annotations.values():
+                        if (
+                            isinstance(annotation, IsAdherent)
+                            and removed in annotation.adheres_to
+                        ):
+                            annotation.come_off(other=removed)
+                    branch = self.world.get_kinematic_structure_entities_of_branch(
+                        self.connections.pop(piece).child
+                    )
+                    for annotation in list(self.world.semantic_annotations):
+                        if annotation.root in branch:
+                            self.world.remove_semantic_annotation(annotation)
+                    self.world.remove_branch_from_world(branch[0])
                 for piece in new:
                     self.connections[piece] = self.add_piece(piece=piece, fruit=fruit)
         self.update_adhesions(fruit=fruit)
         self.update_bruises(fruit=fruit)
-        # The connections have no fixed offsets, so their degrees of freedom, position
-        # and quaternion, are the pose of the piece's body in the root's frame.
         state = self.world.state
         for piece, connection in self.connections.items():
-            pose = fruit.pose_of(piece)
+            pose = fruit.pose_of(piece=piece)
             w, x, y, z = pose.quaternion
             for dof, value in zip(
                 connection.passive_dofs, [*pose.position, x, y, z, w]
             ):
                 state[dof.id].position = value
         self.world.notify_state_change()
-
-    def remove_piece(self, *, piece: FruitPiece) -> None:
-        """
-        Remove the bodies of a piece and its parts, and their annotations, from the
-        world.
-
-        :param piece: A piece of the fruit as of the last :meth:`update`.
-        """
-        removed = self.annotations.pop(piece)
-        for annotation in self.annotations.values():
-            if isinstance(annotation, IsAdherent) and removed in annotation.adheres_to:
-                annotation.come_off(other=removed)
-        branch = self.world.get_kinematic_structure_entities_of_branch(
-            self.connections.pop(piece).child
-        )
-        for annotation in list(self.world.semantic_annotations):
-            if annotation.root in branch:
-                self.world.remove_semantic_annotation(annotation)
-        self.world.remove_branch_from_world(branch[0])
 
     def add_piece(self, *, piece: FruitPiece, fruit: CuttableFruit) -> Connection6DoF:
         """
@@ -159,8 +150,6 @@ class FruitWorld:
         :param fruit: The fruit, its scene compiled with the piece's body in it.
         :return: The connection of the piece's body to :attr:`root`.
         """
-        # A plain string, as the whole fruit's name may be an enum member of the demos,
-        # which a process reading the world without their modules cannot rebuild.
         body = Body(name=PrefixedName(str(piece.body_name)))
         distribution = piece.mass_distribution()
         body.inertial = Inertial(
@@ -169,13 +158,12 @@ class FruitWorld:
             inertia=InertiaTensor(data=distribution.inertia),
         )
         model = fruit.model
-        body_id = fruit.body_id(piece)
+        body_id = fruit.body_id(piece=piece)
         first_geom = model.body_geomadr[body_id]
-        # MuJoCo collides every mesh through its convex hull.
         body.collision = ShapeCollection(
             [
                 Mesh.from_trimesh(
-                    fruit.mesh_in_body_frame(geom_id).convex_hull,
+                    fruit.mesh_in_body_frame(geom_id=geom_id).convex_hull,
                     origin=HomogeneousTransformationMatrix(reference_frame=body),
                 )
                 for geom_id in range(
@@ -257,7 +245,7 @@ class FruitWorld:
             if annotation.flesh is None:
                 continue
             known = annotation.flesh.worst_bruise_pressure
-            flesh = piece.part_of(FruitMaterial.FLESH)
+            flesh = piece.part_of(material=FruitMaterial.FLESH)
             pressures = [
                 bruise.pressure
                 for bruise in fruit.bruises
@@ -288,7 +276,7 @@ class FruitWorld:
         """
         part_body = Body(name=PrefixedName(f"{piece.body_name}_{part.material}"))
         shape = Mesh.from_trimesh(
-            FruitPart.triangle_mesh_of(part.solid),
+            FruitPart.triangle_mesh_of(solid=part.solid),
             origin=HomogeneousTransformationMatrix(reference_frame=part_body),
         )
         material = fruit.spec.find_default(part.geom_class).geom.material

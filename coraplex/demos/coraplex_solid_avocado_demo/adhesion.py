@@ -58,14 +58,12 @@ class Adhesion:
 
     break_distance: float = 0.002
     """
-    How far in metres the frames of the two bodies may drift apart before the weld
-    tears, as it does when one of them is moved by a hand that no force stops.
+    Distance the two bodies' frames may drift apart before the weld tears, in metres.
     """
 
     break_angle: float = 0.05
     """
-    How far in radians the frames of the two bodies may turn apart before the weld
-    tears.
+    Angle the two bodies' frames may turn apart before the weld tears, in radians.
     """
 
     time_constant: float = 0.004
@@ -109,7 +107,6 @@ class Adhesion:
 
         :param spec: The scene holding both bodies, in which they lie as stuck.
         """
-        # The weld holds the anchor on each body, in that body's frame, together.
         weld = [*self.anchor, *self.anchor, 1.0, 0.0, 0.0, 0.0, 1.0]
         spec.add_equality(
             type=mujoco.mjtEq.mjEQ_WELD,

@@ -69,13 +69,6 @@ class Vocabulary(StrEnum):
     CUTTABILITY = "http://www.ease-crc.org/ont/SOMA.owl#Cuttability"
     IS_LINKED_TO = "http://www.ease-crc.org/ont/SOMA.owl#isLinkedTo"
 
-    @property
-    def local_name(self) -> str:
-        """
-        :return: The name of the term within its ontology.
-        """
-        return self.rpartition("#")[2]
-
 
 class StatementValueKind(StrEnum):
     """
@@ -268,8 +261,6 @@ class KnowRobSession:
             are added to them.
         :return: A session with a new knowledge base.
         """
-        # KnowRob embeds SWI-Prolog, whose compiled libraries link against it; that
-        # works only if the symbols of the module are shared while it is loaded.
         flags = sys.getdlopenflags()
         sys.setdlopenflags(flags | os.RTLD_GLOBAL)
         library = importlib.import_module("knowrob")
@@ -344,7 +335,6 @@ class KnowRobSession:
         token = queue.pop_front()
         while token.tokenType() == library.TokenType.ANSWER_TOKEN:
             if token.isPositive():
-                # Each binding is a reference, the variable and its value.
                 answers.append(
                     {
                         str(binding[1]): Namespace.full_iri(written=str(binding[2]))
@@ -361,9 +351,10 @@ class KnowRobSession:
 @dataclass(eq=False, kw_only=True)
 class KnowRobBridge(ModelChangeCallback):
     """
-    Keeps a KnowRob session knowing what the semantic annotations of a world are, for
-    as long as it is attached to the world: what an annotation added to the world is,
-    from then on, and nothing about one removed from it.
+    Keeps a KnowRob session knowing what the semantic annotations of a world are while
+    it is attached to the world, and nothing about an annotation removed from it; it
+    also tells the session each annotation's class and the classes above it, and that
+    the class of each region of its qualities is a physical attribute.
     """
 
     session: KnowRobSession
@@ -423,7 +414,25 @@ class KnowRobBridge(ModelChangeCallback):
         ]:
             self.session.forget(statements=self.told.pop(gone))
         for annotation_id, annotation in annotations.items():
-            self.tell_about_classes_used(annotation=annotation)
+            for annotation_class in self.classes_of(annotation_class=type(annotation)):
+                self.tell_about_class(
+                    iri=Namespace.CLASSES.iri(name=annotation_class.__name__),
+                    above=[
+                        Namespace.CLASSES.iri(name=parent.__name__)
+                        for parent in self.classes_of(
+                            annotation_class=annotation_class
+                        )[1:2]
+                    ],
+                )
+            qualities = (
+                annotation.qualities if isinstance(annotation, HasQualities) else []
+            )
+            for quality in qualities:
+                for region in self.quality_regions(quality=quality):
+                    self.tell_about_class(
+                        iri=region.attribute_class,
+                        above=[Vocabulary.PHYSICAL_ATTRIBUTE],
+                    )
             statements = self.statements_about(
                 annotation=annotation, is_part=annotation_id in parts
             )
@@ -469,32 +478,6 @@ class KnowRobBridge(ModelChangeCallback):
         )
         self.told_about_classes[iri] = statements
         self.session.tell(statements=statements)
-
-    def tell_about_classes_used(self, *, annotation: SemanticAnnotation) -> None:
-        """
-        Tell the session about the class of an annotation and each class of annotations
-        above it, and that the class of each region of its qualities is one of physical
-        attributes.
-
-        :param annotation: A semantic annotation of the world.
-        """
-        for annotation_class in self.classes_of(annotation_class=type(annotation)):
-            self.tell_about_class(
-                iri=Namespace.CLASSES.iri(name=annotation_class.__name__),
-                above=[
-                    Namespace.CLASSES.iri(name=parent.__name__)
-                    for parent in self.classes_of(annotation_class=annotation_class)[
-                        1:2
-                    ]
-                ],
-            )
-        if not isinstance(annotation, HasQualities):
-            return
-        for quality in annotation.qualities:
-            for region in self.quality_regions(quality=quality):
-                self.tell_about_class(
-                    iri=region.attribute_class, above=[Vocabulary.PHYSICAL_ATTRIBUTE]
-                )
 
     def statements_about(
         self, *, annotation: SemanticAnnotation, is_part: bool
@@ -546,7 +529,7 @@ class KnowRobBridge(ModelChangeCallback):
                 for statement in self.statements_about_quality(iri=iri, quality=quality)
             )
         if isinstance(annotation, IsCuttable):
-            disposition = f"{iri}_{Vocabulary.CUTTABILITY.local_name}"
+            disposition = f"{iri}_{Vocabulary.CUTTABILITY.rpartition('#')[2]}"
             statements.extend(
                 (
                     Statement(

@@ -116,9 +116,9 @@ colour.
 - **Learning to cut, scoop, peel and pit.** The knife and the spoon meet forces that
   depend on ripeness. A tool that moves under forces stalls in the fruit when it pushes
   less hard than the material holds, so a policy has to learn from what it feels how hard
-  to push. Every episode can draw another pit, ripeness and look from its seed. Every
-  demonstration checks its own outcome and raises a named exception when it fails, a
-  ready signal of failure. The demonstrations lead their tools by hand (mocap), which
+  to push. Every episode can draw another pit, ripeness and look from its seed. A cut
+  that is never finished or a simulation that becomes unstable raises a named exception,
+  a ready signal of failure. The demonstrations lead their tools by hand (mocap), which
   only reports the forces; for learning, put the tool under forces.
 - **Planning with knowledge about food.** The world of the pieces says what each piece
   is, which piece holds the pit, how ripe and firm the fruit is and how hard its parts
@@ -146,8 +146,9 @@ cd coraplex/demos/coraplex_solid_avocado_demo
 python cutting_demo.py
 ```
 
-A MuJoCo viewer opens, plays the demonstration in real time and closes on its own 3 s
-after the last step. Every demo takes the same options:
+A MuJoCo viewer opens on a cutting board in a small studio, plays the demonstration in
+real time and closes on its own 3 s after the last step. Every demo takes the same
+options:
 
 | Option         | Effect                                                               |
 |----------------|----------------------------------------------------------------------|
@@ -156,35 +157,37 @@ after the last step. Every demo takes the same options:
 | `--seed N`     | Use the random pit, ripeness and look of seed `N` again.             |
 | `--firmness F` | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe).        |
 
-At the end each demo prints what it achieved, for example:
+At the end each demo prints the seed and what the avocado's material put up against the
+tools, for example:
 
 ```text
-The pit came from seed 9.
-The avocado was 15 N firm (ripe); its material put up at most 60.5 N against the knife, and was bruised in 0 places.
-Cut the avocado into pieces of 21, 120, 34, 84 cm³, every cut within 4 nm of the
-blade's plane, and took the pit out as avocado_piece_5.
+The avocado came from seed 3.
+The avocado was 150 N firm (unripe); its material put up at most 83.5 N against the knife, and was bruised in 0 places.
 ```
 
-Every demo checks its own result. If something goes wrong, for example a cut is never
-finished, pieces fly off or the simulation becomes unstable, it stops with one of the
-exceptions in `exceptions.py`, which says what happened and what to try.
-`test_<demo>.py` runs a demo headless, the way CI does. Headless, a demonstration takes
-about 10 to 40 s.
+If something goes wrong, for example a cut is never finished or the simulation becomes
+unstable, a demo stops with one of the exceptions in `exceptions.py`, which says what
+happened and what to try. `test_<demo>.py` runs a demo headless, the way CI does.
 
 ## The demonstrations
 
-| Demo                   | What happens                                                        |
-|------------------------|---------------------------------------------------------------------|
-| `cutting_demo.py`      | Halve the avocado round the pit, take the pit out, cut the halves.  |
-| `skin_peeling_demo.py` | Score the skin into strips and peel them off as bendable strips.    |
-| `slicing_demo.py`      | Halve the avocado and cut both halves into slices.                  |
-| `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of one half.   |
+The demonstrations are short examples, each showing one thing once:
 
-### Cutting the free avocado (`cutting_demo.py`)
+| Demo                   | What happens                                                      | Length |
+|------------------------|-------------------------------------------------------------------|--------|
+| `cutting_demo.py`      | Halve the avocado round the pit, lay a half aside, lift the pit out. | 11 s |
+| `skin_peeling_demo.py` | Score the skin into strips, peel two off and lay them on the board. | 45 s |
+| `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 22 s   |
+| `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of a half.   | 22 s   |
 
-The avocado lies on the board. The knife halves it lengthwise, going round the pit. The
-upper half is laid aside cut face up and the pit is lifted out. Then each half is cut
-once more, and the pieces are laid apart on the board.
+Every demo begins by halving the avocado round its pit, except peeling: the knife goes
+round the pit just clear of it, the upper half is laid aside cut face up and the pit is
+lifted out.
+
+### Cutting (`cutting_demo.py`)
+
+The avocado lies on its side on the board, held in place while the knife halves it, as
+a hand would hold it.
 
 ### The held avocado
 
@@ -194,19 +197,17 @@ of the knife. A piece that a pole reaches into is held in place; a piece cut off
 of the poles falls freely.
 
 - **Peeling (`skin_peeling_demo.py`).** The knife scores the skin lengthwise into eight
-  strips, cutting through the skin only. Each strip is cut across into segments joined
-  by hinges, comes off the flesh from its stem end, straightens as it comes, and is laid
-  flat on the board, where it rests as a strip that bends. The strip the poles pierce
-  stays on.
-- **Slicing (`slicing_demo.py`).** The knife halves the avocado and the pit is taken
-  out. The half on the poles is cut crosswise into slices, and each slice is laid into a
-  row on the board as soon as it has fallen. Then the other half is pushed onto the
-  poles and sliced the same way.
-- **Scooping (`scooping_demo.py`).** After the same halving, a spoon is led down into
-  the half on the poles beside the pit's hollow and up again. The flesh its bowl held on
-  the way comes out with it and is laid on the board; the rest stays in the skin. The
-  bowl slides along the skin and the pit instead of cutting into them, and where they
-  would stop it, the spoon backs out the way it came.
+  strips, cutting through the skin only. The two highest strips the poles do not pierce
+  are cut across into segments joined by hinges; each comes off the flesh from its stem
+  end, straightens as it comes, and is laid flat on the board, where it rests as a strip
+  that bends.
+- **Slicing (`slicing_demo.py`).** After halving, the half on the poles is cut crosswise
+  into four slices, which fall onto the board and stay where they land.
+- **Scooping (`scooping_demo.py`).** After halving, a spoon is led down into the half on
+  the poles beside the pit's hollow and up again. The flesh its bowl held on the way
+  comes out with it and rises with the spoon; the rest stays in the skin. The bowl
+  slides along the skin and the pit instead of cutting into them, and where they would
+  stop it, the spoon backs out the way it came.
 
 ## The physics
 
@@ -240,7 +241,7 @@ The spread is 0.2 for the measured properties and 0.3 for the estimates.
 |---|---|---|
 | The knife meets the skin's and flesh's cutting resistance over the length of edge in each, less when it slices sideways | flesh 1000 → 90 N/m, skin 1500 → 1000 N/m | `resistance.py` (`CuttingResistance`) |
 | The spoon meets the flesh's scooping resistance on the face of its bowl | 400 → 10 kPa | `resistance.py` (`ScoopingResistance`) |
-| A press sinks into the fruit, and into every piece cut from it, as far per newton as the standard press does, and stiffens beyond it | from the firmness | `CuttableFruit.soften_contacts`, `CuttableFruit.contact_time_constant` |
+| A press sinks into the fruit, and into every piece cut from it, as far per newton as the standard press does, and stiffens beyond it | from the firmness | `CuttableFruit.contact_time_constant` |
 | A press harder than the flesh's yield stress bruises it | 1.02 → 0.10 MPa | `CuttableFruit.record_bruises` |
 | The halves cut round the pit stick together, and the pit sticks in them, until twisted or pulled apart | 1 → 0.02 N·m | `adhesion.py`, `CuttableFruit.stuck_to_pit` |
 | Scored skin sticks to the flesh until peeled off | 400 → 20 N/m | `CuttableFruit.stick_peel` |
@@ -376,7 +377,7 @@ The demonstrations are dataclasses. Build one, run it, and read the pieces from 
 from slicing_demo import AvocadoSlicingDemonstration
 
 demonstration = AvocadoSlicingDemonstration(headless=True, pit_seed=9)
-outcome = demonstration.run()
+demonstration.run()
 
 world = demonstration.fruit_world.world
 for body in world.bodies:
@@ -493,13 +494,13 @@ always knows the pieces there are now.
 | What sticks to what? | `soma:isLinkedTo(?piece, ?other)` |
 | How badly is the flesh bruised? | `dul:hasRegion(?flesh, ?bruise), rdf:type(?bruise, sdt:'WorstBruisePressure'), dul:hasRegionDataValue(?bruise, ?pascals)` |
 
-For example, after `cutting_demo.py --seed 9 --firmness 15` KnowRob answers four pieces.
-The pit lies in `avocado_piece_5`, which weighs 39 g. Every piece is 15 N firm and ripe,
-with a friction of 0.6. The peel and the flesh of
-every piece can be cut, and the pit cannot. The flesh resists the knife with 267 N/m, and
-the pit comes free at 0.04 N·m. What sticks to what is answered while pieces stick, for
-example after halving and before the pit is out. Once nothing sticks, KnowRob warns
-that it knows no such statement and answers nothing.
+For example, after `cutting_demo.py --seed 9 --firmness 15` KnowRob answers three
+pieces: the two halves, of 129 g and 90 g, and the pit, `avocado_piece_3`, of 39 g. Every
+piece is 15 N firm and ripe, with a friction of 0.6. The peel and the flesh of both
+halves can be cut, and the pit cannot. The flesh resists the knife with 267 N/m, and the
+pit comes free at 0.04 N·m. What sticks to what is answered while pieces stick, for
+example after halving and before the pit is out. Once nothing sticks, KnowRob warns that
+it knows no such statement and answers nothing.
 
 ### Asking from the terminal
 
@@ -703,6 +704,7 @@ of the other pieces.
 | `held_avocado_demonstration.py`  | The avocado on poles, and halving it.                    |
 | `*_demo.py`                      | The four demonstrations.                                 |
 | `test_*_demo.py`                 | Each demonstration run headless, as CI runs it.          |
+| `studio.xml`                     | The sky, floor, lights and materials of the scene.       |
 | `exceptions.py`                  | The errors the demos raise.                              |
 
 ## Tests
@@ -723,8 +725,10 @@ python -m pytest test/coraplex_test/test_avocado_cutting.py
 
 ## Limits
 
-- Finishing a cut takes a moment (rebuilding the meshes and the scene), so the viewer
-  pauses briefly at each cut.
+- MuJoCo cannot add or remove bodies while it runs, so every finished cut, scoop, grip
+  or release rebuilds the scene, and the viewer shows "Loading…" while it loads the new
+  model. The demos rebuild 5 (cutting) to 14 (peeling) times; a model the viewer already
+  shows is not loaded again.
 - The meshes of the world's bodies are written to temporary files that are deleted when
   the process exits.
 - The knife, the board, the poles and the spoon are not in the `semantic_digital_twin`
@@ -733,8 +737,7 @@ python -m pytest test/coraplex_test/test_avocado_cutting.py
   give under a press is the contacts' softness.
 - The fruit softens evenly, though a real one stays firmer at the apex than near the
   pit, and its firmness stays the same throughout a run.
-- The demos lead the knife and spoon by hand (mocap), so they never stall; and in
-  `cutting_demo.py` the knife does not push the free avocado, as nothing holds it.
+- The demos lead the knife and spoon by hand (mocap), so they never stall.
 - Scored skin of the held avocado stays held until gripped, so only a hand-led
   gripper peels it; its adhesion tears once it is moved.
 - Bruising takes the fruit's own curvature only, so a fingertip, which presses on a

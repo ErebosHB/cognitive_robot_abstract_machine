@@ -85,8 +85,7 @@ class TextureProperty:
 
     relative_spread: float = 0.2
     """
-    How much the property varies between fruits of the same firmness: the standard
-    deviation of its logarithm.
+    Standard deviation of the property's logarithm between fruits as firm.
     """
 
     def value_at(self, *, softening: float) -> float:
@@ -115,16 +114,12 @@ class AvocadoTexture:
 
     hard_firmness: float = 200.0
     """
-    The firmness of a fruit just picked, in newtons, after Ngubane et al.
-
-    2024.
+    Firmness of a fruit just picked, in newtons, after Ngubane and others, 2024.
     """
 
     overripe_firmness: float = 7.0
     """
-    The firmness of a fruit past eating, in newtons, after Ngubane et al.
-
-    2024.
+    Firmness of a fruit past eating, in newtons, after Ngubane and others, 2024.
     """
 
     press_depth: float = 0.01
@@ -150,10 +145,8 @@ class AvocadoTexture:
         default_factory=lambda: TextureProperty(when_hard=2.29e6, when_overripe=0.16e6)
     )
     """
-    The flesh's elastic modulus in pascals, from picking to eating ripe after Fariñas et
-    al.
-
-    2021.
+    The flesh's elastic modulus in pascals, from picking to eating ripe, after Fariñas
+    and others, 2021.
     """
 
     bruising_pressure: TextureProperty = field(
@@ -221,8 +214,7 @@ class AvocadoTexture:
 
     slicing_relief: float = 0.4
     """
-    The share of the cutting resistance a blade saves at most by drawing along its edge
-    while it pushes, after DiSECt's 40 % less force for slicing.
+    Largest share of the cutting resistance drawing the blade saves, after DiSECt.
     """
 
     def softening(self, *, firmness: float) -> float:

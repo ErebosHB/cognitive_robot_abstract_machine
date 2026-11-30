@@ -46,17 +46,32 @@ class RipenessLineup:
 
     def write(self, *, path: Path) -> None:
         """
-        Write each avocado as a stage of its own, which can be opened alone, into a
-        folder named after the lineup's file next to it, and the lineup to that file.
+        Write each avocado, at rest on the cutting board, as a stage of its own into a
+        folder named after the lineup's file next to it, and the lineup to that file:
+        each avocado's stage under a prim named after its stage of ripeness, moved along
+        the y axis, without its own floor, light and physics scene.
 
         :param path: The lineup's file; its extension, such as ``.usda`` or ``.usd``,
             chooses the format of every stage.
         """
         folder = path.parent / path.stem
         folder.mkdir(parents=True, exist_ok=True)
-        avocados = {stage: self.avocado_stage(stage=stage) for stage in RipenessStage}
+        avocados = {}
+        for stage in RipenessStage:
+            demonstration = AvocadoCuttingDemonstration(
+                headless=True,
+                pit_seed=self.pit_seed,
+                texture=self.texture,
+                firmness=self.texture.firmness(ripeness=stage.value.center()),
+            )
+            demonstration.simulate(duration=demonstration.rest_duration)
+            demonstration.update_fruit_world()
+            avocados[stage] = FruitStage(
+                fruit_world=demonstration.fruit_world,
+                fruit=demonstration.fruit,
+                floor_height=demonstration.board_size[2],
+            )
         [floor_height] = {avocado.floor_height for avocado in avocados.values()}
-        # A stage of no pieces holds the floor, the light and the physics scene alone.
         FruitStage(fruit_world=FruitWorld(), floor_height=floor_height).write(path=path)
         lineup = Usd.Stage.Open(str(path))
         middle = (len(avocados) - 1) / 2
@@ -64,61 +79,23 @@ class RipenessLineup:
             name = stage.name.lower()
             file = folder / f"{name}{path.suffix}"
             avocado.write(path=file)
-            self.place(
-                lineup=lineup,
-                name=name,
-                file=f"./{folder.name}/{file.name}",
-                offset=(number - middle) * self.spacing,
+            prim = UsdGeom.Xform.Define(lineup, f"{StagePath.WORLD}/{name}")
+            prim.GetPrim().GetReferences().AddReference(f"./{folder.name}/{file.name}")
+            prim.AddTranslateOp().Set(
+                Gf.Vec3d(0.0, (number - middle) * self.spacing, 0.0)
             )
+            for scenery in (
+                StagePath.PHYSICS,
+                StagePath.FLOOR,
+                StagePath.SKY,
+                StagePath.SUN,
+            ):
+                lineup.GetPrimAtPath(
+                    Sdf.Path(scenery).ReplacePrefix(
+                        Sdf.Path(StagePath.WORLD), prim.GetPath()
+                    )
+                ).SetActive(False)
         lineup.Save()
-
-    def avocado_stage(self, *, stage: RipenessStage) -> FruitStage:
-        """
-        :param stage: A stage of ripeness.
-        :return: The stage of a whole avocado as firm as the middle of that stage of
-            ripeness, at rest on its side on the cutting board, on a floor as high as
-            the board.
-        """
-        # The cutting demonstration lays the avocado free on its side on the board.
-        demonstration = AvocadoCuttingDemonstration(
-            headless=True,
-            pit_seed=self.pit_seed,
-            texture=self.texture,
-            firmness=self.texture.firmness(ripeness=stage.value.center()),
-        )
-        demonstration.simulate(duration=demonstration.rest_duration)
-        demonstration.update_fruit_world()
-        return FruitStage(
-            fruit_world=demonstration.fruit_world,
-            fruit=demonstration.fruit,
-            floor_height=demonstration.board_size[2],
-        )
-
-    @staticmethod
-    def place(*, lineup: Usd.Stage, name: str, file: str, offset: float) -> None:
-        """
-        Put an avocado's own stage on the lineup's stage, moved sideways, without its
-        own floor, light and physics scene.
-
-        :param lineup: The lineup's stage.
-        :param name: The name of the prim the avocado's stage goes under.
-        :param file: The avocado's stage, relative to the lineup's file.
-        :param offset: How far to move it along the y axis, in metres.
-        """
-        avocado = UsdGeom.Xform.Define(lineup, f"{StagePath.WORLD}/{name}")
-        avocado.GetPrim().GetReferences().AddReference(file)
-        avocado.AddTranslateOp().Set(Gf.Vec3d(0.0, offset, 0.0))
-        for scenery in (
-            StagePath.PHYSICS,
-            StagePath.FLOOR,
-            StagePath.SKY,
-            StagePath.SUN,
-        ):
-            lineup.GetPrimAtPath(
-                Sdf.Path(scenery).ReplacePrefix(
-                    Sdf.Path(StagePath.WORLD), avocado.GetPath()
-                )
-            ).SetActive(False)
 
 
 # %% entry point

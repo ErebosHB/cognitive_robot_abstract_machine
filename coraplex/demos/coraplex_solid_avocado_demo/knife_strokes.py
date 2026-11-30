@@ -8,8 +8,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
-import mujoco
 import numpy as np
+from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING, Iterator
 
 from cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 # %% the blade
 
 
-@dataclass
+@dataclass(kw_only=True)
 class BladePose:
     """
     Where the knife's blade is.
@@ -48,18 +48,15 @@ class BladePose:
         :return: The orientation of the blade's site in the world, scalar first.
         """
         across_blade = np.cross(self.along_edge, self.into_blade)
-        quaternion = np.zeros(4)
-        mujoco.mju_mat2Quat(
-            quaternion,
-            np.column_stack([self.along_edge, self.into_blade, across_blade]).ravel(),
-        )
-        return quaternion
+        return Rotation.from_matrix(
+            np.column_stack([self.along_edge, self.into_blade, across_blade])
+        ).as_quat(scalar_first=True)
 
 
 # %% strokes
 
 
-@dataclass
+@dataclass(kw_only=True)
 class KnifeStroke(ABC):
     """
     One stroke of the knife through the fruit, in one plane.
@@ -75,25 +72,25 @@ class KnifeStroke(ABC):
     The normal of the blade's plane, in the frame of the whole fruit.
     """
 
-    def plane_in(self, fruit_pose: BodyPose) -> CuttingPlane:
+    def plane_in(self, *, fruit_pose: BodyPose) -> CuttingPlane:
         """
         :param fruit_pose: The pose of the whole fruit before the first stroke.
         :return: The blade's plane in the world.
         """
         return CuttingPlane(
-            fruit_pose.to_world(self.through[None])[0],
-            fruit_pose.rotation() @ self.across_blade,
+            point=fruit_pose.to_world(points=self.through[None])[0],
+            normal=fruit_pose.rotation() @ self.across_blade,
         )
 
-    def materials_cut(self, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+    def materials_cut(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
         """
         :param fruit: The fruit.
         :return: The materials the stroke cuts through.
         """
-        return fruit.materials_cut(None)
+        return fruit.materials_cut(materials=None)
 
     @abstractmethod
-    def pieces_to_cut(self, fruit: CuttableFruit) -> list[FruitPiece]:
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
         """
         :param fruit: The fruit before the stroke.
         :return: The pieces the stroke may cut.
@@ -101,7 +98,7 @@ class KnifeStroke(ABC):
 
     @abstractmethod
     def blade_path(
-        self, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
     ) -> Iterator[BladePose]:
         """
         :param demonstration: The demonstration the stroke is made in, which simulates
@@ -111,7 +108,7 @@ class KnifeStroke(ABC):
         """
 
 
-@dataclass
+@dataclass(kw_only=True)
 class DownwardStroke(KnifeStroke):
     """
     The knife moves straight down through the pieces it cuts until just below them, or
@@ -123,35 +120,40 @@ class DownwardStroke(KnifeStroke):
     The pieces the stroke may cut; every piece the fruit is in when it starts if None.
     """
 
-    def pieces_to_cut(self, fruit: CuttableFruit) -> list[FruitPiece]:
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
         return list(fruit.pieces if self.pieces is None else self.pieces)
 
     def blade_path(
-        self, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
     ) -> Iterator[BladePose]:
-        plane = self.plane_in(fruit_pose)
+        plane = self.plane_in(fruit_pose=fruit_pose)
         along_edge = np.cross([0.0, 0.0, 1.0], plane.normal)
         along_edge /= np.linalg.norm(along_edge)
         into_blade = np.cross(plane.normal, along_edge)
         fruit = demonstration.fruit
         fruit_top = max(
-            fruit.pose_of(piece).to_world(piece.outline.vertices)[:, 2].max()
+            fruit.pose_of(piece=piece)
+            .to_world(points=piece.outline.vertices)[:, 2]
+            .max()
             for piece in fruit.pieces
         )
         bottom = min(
-            fruit.pose_of(piece).to_world(piece.outline.vertices)[:, 2].min()
-            for piece in self.pieces_to_cut(fruit)
+            fruit.pose_of(piece=piece)
+            .to_world(points=piece.outline.vertices)[:, 2]
+            .min()
+            for piece in self.pieces_to_cut(fruit=fruit)
         )
-        # The edge's middle starts above the fruit, over the plane's given point.
         climb = (
             fruit_top + demonstration.stroke_clearance - plane.point[2]
         ) / into_blade[2]
         edge = plane.point + climb * into_blade
         step_length = demonstration.step_length()
         while edge[2] > bottom - demonstration.stroke_overshoot:
-            yield BladePose(edge, along_edge, into_blade)
+            yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
             room = demonstration.blade.room_ahead(
-                fruit.model, fruit.data, fruit.section_outline(plane, fruit.uncuttable)
+                model=fruit.model,
+                data=fruit.data,
+                points=fruit.section_outline(plane=plane, materials=fruit.uncuttable),
             )
             if room < step_length:
                 return
@@ -161,7 +163,7 @@ class DownwardStroke(KnifeStroke):
 # %% strokes round an outline
 
 
-@dataclass
+@dataclass(kw_only=True)
 class OutlineCircuit:
     """
     The way of the knife's cutting edge once round an outline in the blade's plane,
@@ -190,10 +192,10 @@ class OutlineCircuit:
 
     clearance: float
     """
-    How far in metres the edge keeps outside the outline; below zero, how far inside.
+    Distance the edge keeps outside the outline, in metres; below zero, inside.
     """
 
-    def direction(self, angle: float) -> np.ndarray:
+    def direction(self, *, angle: float) -> np.ndarray:
         """
         :param angle: How far round the edge has gone, in radians.
         :return: The direction from :attr:`centre` to the edge there.
@@ -201,7 +203,7 @@ class OutlineCircuit:
         sideways = np.cross(self.normal, self.first_direction)
         return np.cos(angle) * self.first_direction + np.sin(angle) * sideways
 
-    def edge_distance(self, direction: np.ndarray) -> float:
+    def edge_distance(self, *, direction: np.ndarray) -> float:
         """
         :param direction: A direction in the plane from :attr:`centre`.
         :return: How far from the centre in metres the edge, facing the centre from that
@@ -210,20 +212,20 @@ class OutlineCircuit:
         reach = ((self.outline - self.centre) @ direction).max()
         return float(reach) + self.clearance
 
-    def blade_pose(self, direction: np.ndarray, distance: float) -> BladePose:
+    def blade_pose(self, *, direction: np.ndarray, distance: float) -> BladePose:
         """
         :param direction: A direction in the plane from :attr:`centre`.
         :param distance: How far from the centre the edge is, in metres.
         :return: The blade there, its edge facing the centre.
         """
         return BladePose(
-            self.centre + distance * direction,
-            np.cross(direction, self.normal),
-            direction,
+            edge=self.centre + distance * direction,
+            along_edge=np.cross(direction, self.normal),
+            into_blade=direction,
         )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class CircuitStroke(KnifeStroke, ABC):
     """
     The knife comes in from one side until its edge reaches an outline of the fruit in
@@ -238,14 +240,14 @@ class CircuitStroke(KnifeStroke, ABC):
     """
 
     @abstractmethod
-    def circled_materials(self, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+    def circled_materials(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
         """
         :param fruit: The fruit.
         :return: The materials of the parts whose outline the edge goes round.
         """
 
     @abstractmethod
-    def clearance(self, demonstration: SolidAvocadoDemonstration) -> float:
+    def clearance(self, *, demonstration: SolidAvocadoDemonstration) -> float:
         """
         :param demonstration: The demonstration the stroke is made in.
         :return: How far in metres the edge keeps outside the outline; below zero, how
@@ -253,14 +255,26 @@ class CircuitStroke(KnifeStroke, ABC):
         """
 
     def blade_path(
-        self, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
     ) -> Iterator[BladePose]:
-        circuit = self.circuit(demonstration, fruit_pose)
+        plane = self.plane_in(fruit_pose=fruit_pose)
         fruit = demonstration.fruit
+        circled = fruit.section_outline(
+            plane=plane, materials=self.circled_materials(fruit=fruit)
+        )
+        first_direction = fruit_pose.rotation() @ self.approach
+        first_direction -= (first_direction @ plane.normal) * plane.normal
+        circuit = OutlineCircuit(
+            centre=circled.mean(axis=0),
+            normal=plane.normal,
+            first_direction=first_direction / np.linalg.norm(first_direction),
+            outline=circled,
+            clearance=self.clearance(demonstration=demonstration),
+        )
         outline = np.vstack(
             [
-                fruit.pose_of(piece).to_world(piece.outline.vertices)
-                for piece in self.pieces_to_cut(fruit)
+                fruit.pose_of(piece=piece).to_world(points=piece.outline.vertices)
+                for piece in self.pieces_to_cut(fruit=fruit)
             ]
         )
         start = np.linalg.norm(outline - circuit.centre, axis=1).max()
@@ -268,59 +282,40 @@ class CircuitStroke(KnifeStroke, ABC):
         step_length = demonstration.step_length()
         direction = circuit.first_direction
         distance = start
-        while distance > circuit.edge_distance(direction):
-            yield circuit.blade_pose(direction, distance)
-            distance = max(distance - step_length, circuit.edge_distance(direction))
+        while distance > circuit.edge_distance(direction=direction):
+            yield circuit.blade_pose(direction=direction, distance=distance)
+            distance = max(
+                distance - step_length, circuit.edge_distance(direction=direction)
+            )
         angle = 0.0
         while angle < 2 * np.pi + demonstration.overturn:
-            direction = circuit.direction(angle)
-            distance = circuit.edge_distance(direction)
-            yield circuit.blade_pose(direction, distance)
+            direction = circuit.direction(angle=angle)
+            distance = circuit.edge_distance(direction=direction)
+            yield circuit.blade_pose(direction=direction, distance=distance)
             angle += step_length / distance
         while distance < start:
             distance += step_length
-            yield circuit.blade_pose(direction, distance)
-
-    def circuit(
-        self, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
-    ) -> OutlineCircuit:
-        """
-        :param demonstration: The demonstration the stroke is made in.
-        :param fruit_pose: The pose of the whole fruit before the first stroke.
-        :return: The way of the cutting edge round the outline as it lies now.
-        """
-        plane = self.plane_in(fruit_pose)
-        fruit = demonstration.fruit
-        outline = fruit.section_outline(plane, self.circled_materials(fruit))
-        first_direction = fruit_pose.rotation() @ self.approach
-        first_direction -= (first_direction @ plane.normal) * plane.normal
-        return OutlineCircuit(
-            outline.mean(axis=0),
-            plane.normal,
-            first_direction / np.linalg.norm(first_direction),
-            outline,
-            self.clearance(demonstration),
-        )
+            yield circuit.blade_pose(direction=direction, distance=distance)
 
 
-@dataclass
+@dataclass(kw_only=True)
 class StrokeAroundPit(CircuitStroke):
     """
     The knife cuts through the piece holding the pit, going round the pit just clear of
     it.
     """
 
-    def circled_materials(self, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+    def circled_materials(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
         return fruit.uncuttable
 
-    def clearance(self, demonstration: SolidAvocadoDemonstration) -> float:
+    def clearance(self, *, demonstration: SolidAvocadoDemonstration) -> float:
         return demonstration.pit_clearance
 
-    def pieces_to_cut(self, fruit: CuttableFruit) -> list[FruitPiece]:
-        return [fruit.piece_with(FruitMaterial.PIT)]
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
+        return [fruit.piece_with(material=FruitMaterial.PIT)]
 
 
-@dataclass
+@dataclass(kw_only=True)
 class ScoringStroke(CircuitStroke):
     """
     The knife scores the skin of every piece along the outline of the fruit, just deep
@@ -329,20 +324,20 @@ class ScoringStroke(CircuitStroke):
 
     depth: float
     """
-    How far under the fruit's surface the cutting edge goes, in metres.
+    Depth under the fruit's surface the cutting edge goes to, in metres.
     """
 
-    def circled_materials(self, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+    def circled_materials(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
         return frozenset(FruitMaterial)
 
-    def clearance(self, demonstration: SolidAvocadoDemonstration) -> float:
+    def clearance(self, *, demonstration: SolidAvocadoDemonstration) -> float:
         return -self.depth
 
-    def materials_cut(self, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+    def materials_cut(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
         """
         The skin only; see :meth:`KnifeStroke.materials_cut`.
         """
-        return fruit.materials_cut(frozenset({FruitMaterial.SKIN}))
+        return fruit.materials_cut(materials=frozenset({FruitMaterial.SKIN}))
 
-    def pieces_to_cut(self, fruit: CuttableFruit) -> list[FruitPiece]:
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
         return list(fruit.pieces)
