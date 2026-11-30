@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import IntEnum
 
+import avocado_physics
 import numpy as np
 from krrood.random_events.interval import singleton
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
@@ -31,8 +32,6 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Peel,
     Pit,
 )
-
-from fruit import avocado_physics
 
 # %% one property
 

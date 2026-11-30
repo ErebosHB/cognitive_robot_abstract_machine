@@ -14,13 +14,13 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 
+import avocado_physics
 import manifold3d
 import numpy as np
 import trimesh
 from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING
 
-from fruit import avocado_physics
 from fruit.adhesion import Adhesion
 from fruit.appearance import AvocadoAppearance, FruitLook, PartSurface
 from fruit.exceptions import FruitPartNotFound, FruitPartNotSolid, PiecesNotHinged

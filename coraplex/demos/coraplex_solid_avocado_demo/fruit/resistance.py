@@ -12,9 +12,9 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
+import avocado_physics
 import numpy as np
 
-from fruit import avocado_physics
 from fruit.cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
 from fruit.fruit_material import FruitMaterial
 

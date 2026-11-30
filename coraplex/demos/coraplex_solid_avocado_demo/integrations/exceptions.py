@@ -54,3 +54,28 @@ class CoreCentresNotFound(DataclassException):
         return (
             "Check that each convex shape of the piece is closed and holds some volume."
         )
+
+
+# %% the package for reinforcement learning
+
+
+@dataclass(kw_only=True)
+class SegmentNameTaken(DataclassException):
+    """
+    Raised when two pieces of the pre-split avocado would get the same name, because a
+    cut left a half in more than one piece.
+    """
+
+    name: str
+    """
+    The name both pieces would get.
+    """
+
+    def error_message(self) -> str:
+        return f"Two pieces of the pre-split avocado would both be named {self.name}."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Place the cuts across the long axis so that each leaves every half in "
+            "one piece on either side."
+        )

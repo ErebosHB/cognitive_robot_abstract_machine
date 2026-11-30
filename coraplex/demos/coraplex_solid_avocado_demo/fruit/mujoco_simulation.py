@@ -10,13 +10,13 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
+import avocado_physics
 import mujoco
 import mujoco.viewer
 import numpy as np
 import trimesh
 from typing_extensions import TYPE_CHECKING
 
-from fruit import avocado_physics
 from fruit.cutting import BodyPose, ContactPatch, FruitPart
 from fruit.exceptions import FruitPartNotFound, UnstableSimulation
 from fruit.fruit_material import FruitMaterial
