@@ -8,7 +8,6 @@ its value in an overripe one.
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass, field
 from enum import IntEnum
 
@@ -32,6 +31,8 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Peel,
     Pit,
 )
+
+import avocado_physics
 
 # %% one property
 
@@ -94,9 +95,12 @@ class TextureProperty:
             overripe.
         :return: The property's value then, log-linearly between the two ends.
         """
-        return math.exp(
-            (1 - softening) * math.log(self.when_hard)
-            + softening * math.log(self.when_overripe)
+        return float(
+            avocado_physics.property_value(
+                when_hard=self.when_hard,
+                when_overripe=self.when_overripe,
+                softening=softening,
+            )
         )
 
 
@@ -223,10 +227,13 @@ class AvocadoTexture:
         :return: How far it has softened, from 0 at :attr:`hard_firmness` to 1 at
             :attr:`overripe_firmness`, log-linearly and clipped to that range.
         """
-        share = math.log(self.hard_firmness / firmness) / math.log(
-            self.hard_firmness / self.overripe_firmness
+        return float(
+            avocado_physics.softening(
+                firmness=firmness,
+                hard_firmness=self.hard_firmness,
+                overripe_firmness=self.overripe_firmness,
+            )
         )
-        return min(1.0, max(0.0, share))
 
     @property
     def boundary_firmness(self) -> dict[float, float]:
@@ -251,12 +258,8 @@ class AvocadoTexture:
             :attr:`hard_firmness` to its end at :attr:`overripe_firmness`, entering each
             stage at its :attr:`stage_firmness`; log-linear in between, clipped.
         """
-        boundaries = self.boundary_firmness
-        positions = sorted(boundaries)
-        position = np.interp(
-            -math.log(firmness),
-            [-math.log(boundaries[boundary]) for boundary in positions],
-            positions,
+        position = avocado_physics.ripeness(
+            firmness=firmness, boundary_firmness=self.boundary_firmness
         )
         return Ripeness(value=singleton(float(position)).simple_sets[0])
 
@@ -265,13 +268,9 @@ class AvocadoTexture:
         :param ripeness: How far a fruit has ripened, on :attr:`Ripeness.scale`.
         :return: How firm it is, in newtons, as :meth:`ripeness` relates the two.
         """
-        boundaries = self.boundary_firmness
-        positions = sorted(boundaries)
-        return math.exp(
-            np.interp(
-                ripeness,
-                positions,
-                [math.log(boundaries[boundary]) for boundary in positions],
+        return float(
+            avocado_physics.firmness(
+                ripeness=ripeness, boundary_firmness=self.boundary_firmness
             )
         )
 
@@ -354,8 +353,12 @@ class FruitTexture:
             :param texture_property: A property of the texture.
             :return: Its value for this fruit.
             """
-            return texture_property.value_at(softening=softening) * math.exp(
-                generator.normal(scale=texture_property.relative_spread)
+            return float(
+                avocado_physics.vary(
+                    value=texture_property.value_at(softening=softening),
+                    relative_spread=texture_property.relative_spread,
+                    rng=generator,
+                )
             )
 
         self.ripeness = texture.ripeness(firmness=self.firmness)
@@ -374,13 +377,12 @@ class FruitTexture:
         :param seed: The seed of the fruit.
         :return: A fruit of a firmness drawn log-uniformly between hard and overripe.
         """
-        generator = DrawnQuantity.FIRMNESS.generator(seed=seed)
-        firmness = math.exp(
-            generator.uniform(
-                math.log(texture.overripe_firmness), math.log(texture.hard_firmness)
-            )
+        firmness = avocado_physics.sample_firmness(
+            rng=DrawnQuantity.FIRMNESS.generator(seed=seed),
+            hard_firmness=texture.hard_firmness,
+            overripe_firmness=texture.overripe_firmness,
         )
-        return cls(texture=texture, firmness=firmness, seed=seed)
+        return cls(texture=texture, firmness=float(firmness), seed=seed)
 
     def contact_pressure(self, *, force: float, radius: float) -> float:
         """
@@ -390,19 +392,14 @@ class FruitTexture:
         :return: The mean pressure in pascals over the area the fruit flattens to
             against a flat surface, after Hertz.
         """
-        effective_modulus = self.elastic_modulus / (1.0 - self.texture.poisson_ratio**2)
-        contact_radius = (3.0 * force * radius / (4.0 * effective_modulus)) ** (1 / 3)
-        return force / (math.pi * contact_radius**2)
-
-    def contact_time_constant(self, *, mass: float, impedance: float) -> float:
-        """
-        :param mass: The mass of the whole fruit, in kilograms.
-        :param impedance: The share of a press a contact resists at once.
-        :return: How fast in seconds a contact pushes the fruit back out, so that a
-            steady press sinks into it as far per newton as the standard press does.
-        """
-        compliance = self.texture.press_depth / self.firmness
-        return math.sqrt(compliance * mass * impedance / (1.0 - impedance))
+        return float(
+            avocado_physics.bruise_pressure(
+                force=force,
+                radius=radius,
+                elastic_modulus=self.elastic_modulus,
+                poisson_ratio=self.texture.poisson_ratio,
+            )
+        )
 
     def describe(
         self, *, annotation: Avocado | AvocadoPiece | Peel | Flesh | Pit
