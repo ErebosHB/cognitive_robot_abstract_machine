@@ -76,6 +76,21 @@ class SceneName(StrEnum):
     The site in the middle of the knife's cutting edge.
     """
 
+    BLADE = "knife_blade"
+    """
+    The geom of the knife's blade.
+    """
+
+    HANDLE = "knife_handle"
+    """
+    The geom of the knife's handle.
+    """
+
+    BOARD = "cutting_board"
+    """
+    The geom of the cutting board.
+    """
+
     SCENERY = "scenery"
     """
     The body of the studio that holds its floor and lights.
@@ -367,6 +382,7 @@ class SolidAvocadoDemonstration(ABC):
         )
         length, width, thickness = self.board_size
         spec.worldbody.add_geom(
+            name=SceneName.BOARD,
             type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[length / 2, width / 2, thickness / 2],
             pos=[0, 0, thickness / 2],
@@ -381,6 +397,7 @@ class SolidAvocadoDemonstration(ABC):
         )
         knife.add_site(name=SceneName.BLADE_EDGE)
         knife.add_geom(
+            name=SceneName.BLADE,
             type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[edge_length / 2, height / 2, blade_thickness / 2],
             pos=[0, height / 2, 0],
@@ -389,6 +406,7 @@ class SolidAvocadoDemonstration(ABC):
             conaffinity=0,
         )
         knife.add_geom(
+            name=SceneName.HANDLE,
             type=mujoco.mjtGeom.mjGEOM_BOX,
             size=[0.055, 0.012, 0.009],
             pos=[-edge_length / 2 - 0.055, height - 0.012, 0],

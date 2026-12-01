@@ -15,6 +15,7 @@ from enum import IntEnum
 import manifold3d
 import mujoco
 import numpy as np
+import PIL.Image
 import scipy.ndimage
 import skimage.draw
 import trimesh
@@ -1147,6 +1148,37 @@ class PartSurface:
             corners, axis=0, return_index=True, return_inverse=True
         )
         return first_corners, corner_vertices.reshape(-1, 3)
+
+    def painted_mesh(self, *, tissue: TissueLook) -> trimesh.Trimesh:
+        """
+        :param tissue: How the part's material looks.
+        :return: The surface as a triangle mesh carrying the material's painting, bumps
+            and roughness, for files such as glTF that hold their paintings; a vertex is
+            split where its corners differ, so each vertex has one texture coordinate
+            and one normal.
+        """
+        normals = self.corner_normals.reshape(-1, 3)
+        coordinates = self.texture_coordinates.reshape(-1, 2)
+        first_corners, triangles = self.split_vertices(
+            corner_values=[normals, coordinates]
+        )
+        material = trimesh.visual.material.PBRMaterial(
+            baseColorTexture=PIL.Image.fromarray(tissue.colour),
+            normalTexture=(
+                None if tissue.bumps is None else PIL.Image.fromarray(tissue.bumps)
+            ),
+            metallicFactor=0.0,
+            roughnessFactor=tissue.roughness,
+        )
+        return trimesh.Trimesh(
+            vertices=self.vertices[self.triangles.ravel()[first_corners]],
+            faces=triangles,
+            vertex_normals=normals[first_corners],
+            visual=trimesh.visual.TextureVisuals(
+                uv=coordinates[first_corners], material=material
+            ),
+            process=False,
+        )
 
 
 # %% the look of one fruit

@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from fruit.cutting import CuttableFruit, FruitPart, FruitPiece
 from fruit.fruit_material import FruitMaterial
+from integrations.mirrored_equipment import MirroredEquipment
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.semantic_annotations.mixins import IsAdherent
@@ -81,6 +82,12 @@ class FruitWorld:
     The annotation of each piece.
     """
 
+    equipment: MirroredEquipment | None = None
+    """
+    What the scene holds besides the pieces, such as the board and the knife, kept in
+    the world as well; None keeps only the pieces.
+    """
+
     def __post_init__(self) -> None:
         """
         Pause the world's collision detector and give the world its root.
@@ -138,6 +145,8 @@ class FruitWorld:
                 connection.passive_dofs, [*pose.position, x, y, z, w]
             ):
                 state[dof.id].position = value
+        if self.equipment is not None:
+            self.equipment.update(world=self.world, root=self.root, fruit=fruit)
         self.world.notify_state_change()
 
     def add_piece(self, *, piece: FruitPiece, fruit: CuttableFruit) -> Connection6DoF:
@@ -269,14 +278,20 @@ class FruitWorld:
 
         :param piece: The piece.
         :param part: One of its parts.
-        :param fruit: The fruit, whose materials colour the part.
+        :param fruit: The fruit, whose materials colour the part, and whose look, if it
+            has one, paints the part's mesh where the part lay in the fruit.
         :param body: The piece's body.
         :return: The annotation of the part's body as the peel, flesh or pit it is.
         """
         part_body = Body(name=PrefixedName(f"{piece.body_name}_{part.material}"))
+        if fruit.look is None:
+            surface = FruitPart.triangle_mesh_of(solid=part.solid)
+        else:
+            surface = fruit.part_surface(part=part).painted_mesh(
+                tissue=fruit.look.tissues[part.material]
+            )
         shape = Mesh.from_trimesh(
-            FruitPart.triangle_mesh_of(solid=part.solid),
-            origin=HomogeneousTransformationMatrix(reference_frame=part_body),
+            surface, origin=HomogeneousTransformationMatrix(reference_frame=part_body)
         )
         material = fruit.spec.find_default(part.geom_class).geom.material
         shape.color = Color.from_rgba(*fruit.spec.material(material).rgba)

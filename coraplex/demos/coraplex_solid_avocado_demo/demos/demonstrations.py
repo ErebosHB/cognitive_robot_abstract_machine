@@ -9,6 +9,7 @@ from enum import StrEnum
 from demos.cutting_demo import AvocadoCuttingDemonstration
 from demos.scooping_demo import AvocadoScoopingDemonstration
 from demos.skin_peeling_demo import SkinPeelingDemonstration
+from integrations.fruit_world import FruitWorld
 from demos.slicing_demo import AvocadoSlicingDemonstration
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
@@ -32,6 +33,7 @@ class Demonstration(StrEnum):
         playback_speed: float = 1.0,
         pit_seed: int | None,
         firmness: float | None = None,
+        fruit_world: FruitWorld | None = None,
     ) -> SolidAvocadoDemonstration:
         """
         :param headless: Whether to run without a viewer.
@@ -39,6 +41,8 @@ class Demonstration(StrEnum):
         :param pit_seed: The seed of the avocado's random pit; None draws one.
         :param firmness: How firm the avocado is, in newtons; None draws a firmness
             from the seed.
+        :param fruit_world: The world the pieces are kept in; None for a world of the
+            pieces alone.
         :return: The demonstration, set up but not run yet.
         """
         match self:
@@ -55,4 +59,5 @@ class Demonstration(StrEnum):
             playback_speed=playback_speed,
             pit_seed=pit_seed,
             firmness=firmness,
+            fruit_world=FruitWorld() if fruit_world is None else fruit_world,
         )

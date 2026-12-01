@@ -22,11 +22,12 @@ also covers what the branch adds elsewhere in the repository.
 6. [The physics](#the-physics)
 7. [The world of the pieces](#the-world-of-the-pieces)
 8. [Publishing the pieces on ROS 2](#publishing-the-pieces-on-ros-2)
-9. [What KnowRob knows and can answer](#what-knowrob-knows-and-can-answer)
-10. [Opening the pieces in Isaac Sim](#opening-the-pieces-in-isaac-sim)
-11. [How it works](#how-it-works)
-12. [Tests](#tests)
-13. [Limits](#limits)
+9. [Watching in cramera](#watching-in-cramera)
+10. [What KnowRob knows and can answer](#what-knowrob-knows-and-can-answer)
+11. [Opening the pieces in Isaac Sim](#opening-the-pieces-in-isaac-sim)
+12. [How it works](#how-it-works)
+13. [Tests](#tests)
+14. [Limits](#limits)
 
 ## What this adds to cram2
 
@@ -466,6 +467,36 @@ for piece in world.get_semantic_annotations_by_type(AvocadoPiece):
 The meshes travel with the world, so the listener needs neither these demos nor their
 files.
 
+## Watching in cramera
+
+[cramera](https://github.com/AICOR-Solutions/cramera), CRAM's viewer, shows a run in
+the browser, live or replayed. `publish_on_cramera.py` runs a demonstration while it
+serves the avocado's world to cramera: the painted pieces as the knife or spoon makes
+them, and the board, the knife, the spoon and the poles, each where the simulation has
+it. When the demonstration ends, the pieces stay served until Enter is pressed; the run
+is then saved as a recording the viewer can replay.
+
+```bash
+cramera --no-browser &
+python -m integrations.publish_on_cramera cutting --seed 0
+# open http://127.0.0.1:8711/?live=http://127.0.0.1:8765
+```
+
+It needs cramera-bridge in the environment the demonstration runs in; cramera's
+`scripts/install_stack.py` installs it beside this workspace. `--no-wait` saves the
+recording as soon as the demonstration ends.
+
+The tools come from `MirroredEquipment`, which a `FruitWorld` keeps in step with the
+pieces when it is given one: every visible geom of the scene outside the fruit becomes a
+body of its own, so each keeps its colour. Planes, such as the studio's floor, are left
+out, as cramera brings a floor of its own. Without it the world holds the pieces alone,
+as for ROS 2 and KnowRob. Each part's mesh carries its painting, bumps and roughness as
+glTF, so it looks the same in any viewer that reads its file.
+
+A replay holds only the pieces the run ends with: until such a piece is cut off, it is
+drawn where it lay in the whole fruit, and the pieces of that moment are missing.
+Following the run live shows every piece as it is made.
+
 ## What KnowRob knows and can answer
 
 [KnowRob](https://github.com/knowrob/knowrob) is a knowledge base for robots. It holds
@@ -704,6 +735,8 @@ of the other pieces.
 | `integrations/export_ripeness_to_usd.py`  | Write a whole avocado at each stage of ripeness to USD.  |
 | `integrations/fruit_world_publisher.py`   | The pieces' world published on ROS 2.                    |
 | `integrations/publish_on_ros.py`          | Run a demonstration and publish its pieces on ROS 2.     |
+| `integrations/mirrored_equipment.py`      | The board and the tools as bodies of the pieces' world.  |
+| `integrations/publish_on_cramera.py`      | Run a demonstration and show it in cramera.              |
 | `integrations/ask_knowrob.py`             | Join the published world and ask KnowRob about it.       |
 | `resources/studio.xml`                    | The sky, floor, lights and materials of the scene.       |
 | `test_*_demo.py`                          | Each demonstration run headless, as CI runs it.          |
