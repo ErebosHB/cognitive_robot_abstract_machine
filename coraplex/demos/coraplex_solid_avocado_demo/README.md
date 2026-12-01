@@ -485,7 +485,25 @@ python -m integrations.publish_on_cramera cutting --seed 0
 It needs cramera-bridge in the environment the demonstration runs in; cramera's
 `scripts/install_stack.py` installs it beside this workspace. The run keeps to real time
 (`--speed` as for the demos) without MuJoCo's viewer; `--mujoco` opens that as well.
-`--no-wait` saves the recording as soon as the demonstration ends.
+`--no-wait` saves the recording as soon as the demonstration ends, and `--name NAME`
+saves it under that name, listed as "Solid avocado" and the demonstration with its seed;
+without it, save it with the viewer's "Save this run…". One viewer serves any number of
+runs, one at a time, as each serves on port 8765: press Enter to end one before starting
+the next, and the open page follows each.
+
+### Starting the demonstrations from the page
+
+cramera's Runs tab (the cramera-scene-runs plugin) starts the runs a catalog file names,
+follows each live and replays its recording. `cramera_runs.py` writes that catalog, one
+run per demonstration, each with a new seed and saved under the name the tab gives it:
+
+```bash
+python -m integrations.cramera_runs ~/.virtualenvs/cramera/cramera_runs.json
+CRAMERA_SCENE_RUNS=~/.virtualenvs/cramera/cramera_runs.json cramera
+# open the Runs tab and press Start beside a demonstration
+```
+
+The catalog names this Python and this folder, so write it again after moving either.
 
 The tools come from `MirroredEquipment`, which a `FruitWorld` keeps in step with the
 pieces when it is given one: every visible geom of the scene outside the fruit becomes a
@@ -738,6 +756,7 @@ of the other pieces.
 | `integrations/publish_on_ros.py`          | Run a demonstration and publish its pieces on ROS 2.     |
 | `integrations/mirrored_equipment.py`      | The board and the tools as bodies of the pieces' world.  |
 | `integrations/publish_on_cramera.py`      | Run a demonstration and show it in cramera.              |
+| `integrations/cramera_runs.py`            | The demonstrations as runs of cramera's Runs tab.        |
 | `integrations/ask_knowrob.py`             | Join the published world and ask KnowRob about it.       |
 | `resources/studio.xml`                    | The sky, floor, lights and materials of the scene.       |
 | `test_*_demo.py`                          | Each demonstration run headless, as CI runs it.          |
