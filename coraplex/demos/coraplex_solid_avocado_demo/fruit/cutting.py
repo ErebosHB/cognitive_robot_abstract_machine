@@ -14,11 +14,11 @@ import mujoco
 import numpy as np
 import trimesh
 
-from adhesion import Adhesion
-from appearance import AvocadoAppearance, FruitLook, PartSurface
-from exceptions import FruitPartNotFound, FruitPartNotSolid, PiecesNotHinged
-from fruit_material import FruitMaterial
-from texture import DrawnQuantity, FruitTexture
+from fruit.adhesion import Adhesion
+from fruit.appearance import AvocadoAppearance, FruitLook, PartSurface
+from fruit.exceptions import FruitPartNotFound, FruitPartNotSolid, PiecesNotHinged
+from fruit.fruit_material import FruitMaterial
+from fruit.texture import DrawnQuantity, FruitTexture
 
 # %% planes and knives
 

@@ -10,13 +10,13 @@ from dataclasses import dataclass, field
 from itertools import pairwise
 
 import numpy as np
+from fruit.cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
+from fruit.fruit_material import FruitMaterial
+from fruit.knife_strokes import ScoringStroke
 from scipy.spatial.transform import Rotation
 
-from cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
-from exceptions import FruitNotCut
-from fruit_material import FruitMaterial
-from held_avocado_demonstration import HeldAvocadoDemonstration
-from knife_strokes import ScoringStroke
+from demos.exceptions import FruitNotCut
+from demos.held_avocado_demonstration import HeldAvocadoDemonstration
 
 # %% the demonstration
 

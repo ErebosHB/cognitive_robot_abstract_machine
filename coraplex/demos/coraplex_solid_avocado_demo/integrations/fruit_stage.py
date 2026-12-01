@@ -13,8 +13,10 @@ from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
+from fruit.appearance import TissueLook
+from fruit.cutting import CuttableFruit, FruitPart, FruitPiece
+from fruit.fruit_material import FruitMaterial
 from PIL import Image
-from scipy.spatial.transform import Rotation
 from pxr import (
     Gf,
     Kind,
@@ -28,6 +30,7 @@ from pxr import (
     UsdUtils,
     Vt,
 )
+from scipy.spatial.transform import Rotation
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MaterialElasticity,
     PhysicalQuantity,
@@ -40,10 +43,7 @@ from semantic_digital_twin.world import Body
 from semantic_digital_twin.world_description.geometry import Color
 from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 
-from appearance import TissueLook
-from cutting import CuttableFruit, FruitPart, FruitPiece
-from fruit_material import FruitMaterial
-from fruit_world import FruitWorld
+from integrations.fruit_world import FruitWorld
 
 # %% names on the stage
 

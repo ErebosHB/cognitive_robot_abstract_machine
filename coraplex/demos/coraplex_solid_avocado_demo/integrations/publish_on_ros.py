@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 
+from demos.demonstrations import Demonstration
 from semantic_digital_twin.adapters.ros.background_node import (
     get_node,
     init_node,
@@ -15,8 +16,7 @@ from semantic_digital_twin.adapters.ros.background_node import (
 )
 from semantic_digital_twin.adapters.ros.tf_publisher import TfTopic
 
-from demonstrations import Demonstration
-from fruit_world_publisher import FruitWorldPublisher
+from integrations.fruit_world_publisher import FruitWorldPublisher
 
 # %% entry point
 

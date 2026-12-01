@@ -51,8 +51,8 @@ class DemoPaths:
 
     def demo_directory(self) -> Path:
         """
-        :return: The folder of the avocado demos, whose modules import each other by
-            their bare names.
+        :return: The folder of the avocado demos, whose subpackages are imported from
+            there.
         """
         return self.repository / "coraplex" / "demos" / "coraplex_solid_avocado_demo"
 
@@ -127,50 +127,43 @@ class SpoonInScene:
 @pytest.fixture(scope="module")
 def cutting() -> Iterator[ModuleType]:
     """
-    The ``cutting`` module of the avocado demos, importable only from their folder.
+    The ``fruit.cutting`` module of the avocado demos, importable only from their folder.
     """
-    demo_modules = (
-        "cutting",
-        "exceptions",
-        "knife_strokes",
-        "solid_avocado_demonstration",
-        "held_avocado_demonstration",
-        "scooping_demo",
-        "random_pit",
-        "fruit_world",
-        "fruit_stage",
-        "texture",
-        "adhesion",
-        "fruit_material",
-        "appearance",
-        "cutting_demo",
-        "export_ripeness_to_usd",
-    )
+    demo_packages = ("fruit", "demos", "integrations")
+    loaded = [
+        name
+        for name in list(sys.modules)
+        if name in demo_packages
+        or any(name.startswith(f"{package}.") for package in demo_packages)
+    ]
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(DemoPaths().demo_directory()))
-        for name in demo_modules:
+        for name in loaded:
             patch.delitem(sys.modules, name, raising=False)
-        yield importlib.import_module("cutting")
-        for name in demo_modules:
-            sys.modules.pop(name, None)
+        yield importlib.import_module("fruit.cutting")
+        for name in list(sys.modules):
+            if name in demo_packages or any(
+                name.startswith(f"{package}.") for package in demo_packages
+            ):
+                sys.modules.pop(name, None)
 
 
 @pytest.fixture
 def knife_strokes(cutting: ModuleType) -> ModuleType:
     """
-    The ``knife_strokes`` module of the avocado demos, imported while :func:`cutting`
-    makes their folder importable.
+    The ``fruit.knife_strokes`` module of the avocado demos, imported while
+    :func:`cutting` makes their folder importable.
     """
-    return importlib.import_module("knife_strokes")
+    return importlib.import_module("fruit.knife_strokes")
 
 
 @pytest.fixture
 def scooping_demo(cutting: ModuleType) -> ModuleType:
     """
-    The ``scooping_demo`` module of the avocado demos, imported while :func:`cutting`
-    makes their folder importable.
+    The ``demos.scooping_demo`` module of the avocado demos, imported while
+    :func:`cutting` makes their folder importable.
     """
-    return importlib.import_module("scooping_demo")
+    return importlib.import_module("demos.scooping_demo")
 
 
 @pytest.fixture
@@ -676,7 +669,7 @@ def test_missing_part_is_reported(cutting, fruit):
     """
     pit = cutting.FruitMaterial.PIT
     separated = fruit.separate(piece=fruit.pieces[0], material=pit)
-    exceptions = sys.modules["exceptions"]
+    exceptions = sys.modules["fruit.exceptions"]
     with pytest.raises(exceptions.FruitPartNotFound):
         separated.part_of(material=cutting.FruitMaterial.SKIN)
 
@@ -779,7 +772,7 @@ def test_pieces_not_hinged_have_no_hinge_ends(fruit, hinged_fruit):
     Asking for the hinge between segments that are not neighbours raises the fitting
     exception.
     """
-    exceptions = sys.modules["exceptions"]
+    exceptions = sys.modules["fruit.exceptions"]
     with pytest.raises(exceptions.PiecesNotHinged):
         fruit.hinge_ends(first=hinged_fruit[0], second=hinged_fruit[2])
 
@@ -1018,7 +1011,7 @@ def random_pit(cutting: ModuleType) -> ModuleType:
     The ``random_pit`` module of the avocado demos, imported while :func:`cutting` makes
     their folder importable.
     """
-    return importlib.import_module("random_pit")
+    return importlib.import_module("fruit.random_pit")
 
 
 def fruit_with_pit(
@@ -1088,7 +1081,7 @@ def test_pit_too_large_for_the_flesh_is_refused(cutting, knife, random_pit):
     """
     A pit that cannot fit into the flesh raises the fitting exception.
     """
-    exceptions = sys.modules["exceptions"]
+    exceptions = sys.modules["fruit.exceptions"]
     too_large = random_pit.RandomPit(size_range=(1.6, 1.6), attempts=2)
     with pytest.raises(exceptions.PitDoesNotFit):
         fruit_with_pit(cutting, knife, too_large, 0)
@@ -1124,7 +1117,7 @@ def fruit_world(cutting: ModuleType) -> ModuleType:
     The ``fruit_world`` module of the avocado demos, imported while :func:`cutting`
     makes their folder importable.
     """
-    return importlib.import_module("fruit_world")
+    return importlib.import_module("integrations.fruit_world")
 
 
 def move_every_piece(fruit: Any) -> None:
@@ -1407,7 +1400,7 @@ def fruit_world_publisher(cutting: ModuleType) -> ModuleType:
     The ``fruit_world_publisher`` module of the avocado demos, which needs ROS 2.
     """
     pytest.importorskip("rclpy")
-    return importlib.import_module("fruit_world_publisher")
+    return importlib.import_module("integrations.fruit_world_publisher")
 
 
 def wait_until(condition: Callable[[], bool], timeout: float = 10.0) -> None:
@@ -1698,7 +1691,7 @@ def appearance(cutting: ModuleType) -> ModuleType:
     The ``appearance`` module of the avocado demos, imported while :func:`cutting` makes
     their folder importable.
     """
-    return importlib.import_module("appearance")
+    return importlib.import_module("fruit.appearance")
 
 
 @pytest.fixture
@@ -2052,8 +2045,8 @@ def stage_of_cut_fruit(
     The stage of :class:`StageOfCutFruit`; skipped where USD is not installed.
     """
     usd = pytest.importorskip("pxr.Usd")
-    fruit_world = importlib.import_module("fruit_world")
-    fruit_stage = importlib.import_module("fruit_stage")
+    fruit_world = importlib.import_module("integrations.fruit_world")
+    fruit_stage = importlib.import_module("integrations.fruit_stage")
     fruit.cut(plane=slanted_plane)
     move_every_piece(fruit)
     mirror = fruit_world.FruitWorld()
@@ -2198,8 +2191,8 @@ def stage_of_painted_fruit(
     The stage of :class:`StageOfPaintedFruit`; skipped where USD is not installed.
     """
     usd = pytest.importorskip("pxr.Usd")
-    fruit_world = importlib.import_module("fruit_world")
-    fruit_stage = importlib.import_module("fruit_stage")
+    fruit_world = importlib.import_module("integrations.fruit_world")
+    fruit_stage = importlib.import_module("integrations.fruit_stage")
     painted_fruit.cut(plane=slanted_plane)
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=painted_fruit)
@@ -2381,7 +2374,7 @@ def test_stage_is_lit_from_all_round_and_from_one_side(stage_of_painted_fruit):
     was told.
     """
     pxr = pytest.importorskip("pxr")
-    fruit_stage = importlib.import_module("fruit_stage")
+    fruit_stage = importlib.import_module("integrations.fruit_stage")
     told = fruit_stage.FruitStage(fruit_world=stage_of_painted_fruit.mirror)
     stage = stage_of_painted_fruit.stage
     sky = pxr.UsdLux.DomeLight(stage.GetPrimAtPath(fruit_stage.StagePath.SKY))
@@ -2404,8 +2397,8 @@ def test_semantic_digital_twin_reads_the_painted_pieces_back(
         "semantic_digital_twin.semantic_annotations.usd_semantics"
     )
     trimesh = pytest.importorskip("trimesh")
-    fruit_world = importlib.import_module("fruit_world")
-    fruit_stage = importlib.import_module("fruit_stage")
+    fruit_world = importlib.import_module("integrations.fruit_world")
+    fruit_stage = importlib.import_module("integrations.fruit_stage")
     fruit = floating_fruit(
         cutting, knife, [], fruit_appearance=appearance.AvocadoAppearance()
     )
@@ -2471,7 +2464,9 @@ def ripeness_lineup_on_stage(
     is not installed.
     """
     usd = pytest.importorskip("pxr.Usd")
-    export_ripeness_to_usd = importlib.import_module("export_ripeness_to_usd")
+    export_ripeness_to_usd = importlib.import_module(
+        "integrations.export_ripeness_to_usd"
+    )
     lineup = export_ripeness_to_usd.RipenessLineup(pit_seed=5)
     path = tmp_path_factory.mktemp("lineup") / "avocado_ripeness.usda"
     lineup.write(path=path)
@@ -2529,7 +2524,7 @@ def test_lineup_lays_the_avocados_apart_in_a_row_on_one_floor_in_one_light(
     lights and physics scenes of their own stages are left out.
     """
     pxr = pytest.importorskip("pxr")
-    fruit_stage = importlib.import_module("fruit_stage")
+    fruit_stage = importlib.import_module("integrations.fruit_stage")
     avocados = lineup_avocados(ripeness_lineup_on_stage)
     bounds = pxr.UsdGeom.BBoxCache(
         pxr.Usd.TimeCode.Default(), [pxr.UsdGeom.Tokens.default_]
@@ -2584,7 +2579,7 @@ def texture(cutting: ModuleType) -> ModuleType:
     The ``texture`` module of the avocado demos, imported while :func:`cutting` makes
     their folder importable.
     """
-    return importlib.import_module("texture")
+    return importlib.import_module("fruit.texture")
 
 
 def texture_properties(texture: ModuleType) -> dict[str, Any]:
@@ -3067,7 +3062,7 @@ def resistance(cutting: ModuleType) -> ModuleType:
     The ``resistance`` module of the avocado demos, imported while :func:`cutting` makes
     their folder importable.
     """
-    return importlib.import_module("resistance")
+    return importlib.import_module("fruit.resistance")
 
 
 def firm_as(texture: ModuleType, fruit: Any, firmness: float) -> Any:

@@ -16,7 +16,6 @@ from semantic_digital_twin.adapters.ros.background_node import (
 )
 from semantic_digital_twin.adapters.ros.world_fetcher import join_shared_world
 
-
 # %% entry point
 
 

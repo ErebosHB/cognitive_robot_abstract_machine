@@ -138,12 +138,11 @@ colour.
 ## Quick start
 
 The demos need the CRAM workspace's Python environment, with `coraplex` and
-`semantic_digital_twin` installed. The demo modules import each other by plain name, so
-run them from this folder:
+`semantic_digital_twin` installed. Run them as modules from this folder:
 
 ```bash
 cd coraplex/demos/coraplex_solid_avocado_demo
-python cutting_demo.py
+python -m demos.cutting_demo
 ```
 
 A MuJoCo viewer opens on a cutting board in a small studio, plays the demonstration in
@@ -166,8 +165,9 @@ The avocado was 150 N firm (unripe); its material put up at most 83.5 N against 
 ```
 
 If something goes wrong, for example a cut is never finished or the simulation becomes
-unstable, a demo stops with one of the exceptions in `exceptions.py`, which says what
-happened and what to try. `test_<demo>.py` runs a demo headless, the way CI does.
+unstable, a demo stops with one of the exceptions in `fruit/exceptions.py` or
+`demos/exceptions.py`, which says what happened and what to try. `test_<demo>.py` runs a
+demo headless, the way CI does.
 
 ## The demonstrations
 
@@ -374,7 +374,7 @@ The demonstrations are dataclasses. Build one, run it, and read the pieces from 
 `semantic_digital_twin` world afterwards, or while it runs:
 
 ```python
-from slicing_demo import AvocadoSlicingDemonstration
+from demos.slicing_demo import AvocadoSlicingDemonstration
 
 demonstration = AvocadoSlicingDemonstration(headless=True, pit_seed=9)
 demonstration.run()
@@ -385,7 +385,7 @@ for body in world.bodies:
     print(body.name.name, position.round(3))
 ```
 
-The world, built by `fruit_world.py`, holds:
+The world, built by `integrations/fruit_world.py`, holds:
 
 - a root body `world`, in the frame of the MuJoCo scene;
 - one body per piece, named like its MuJoCo body (`avocado` before the first cut,
@@ -438,7 +438,7 @@ for KnowRob or any other process to follow. It takes the demos' options:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-python publish_on_ros.py scooping --seed 9
+python -m integrations.publish_on_ros scooping --seed 9
 ```
 
 | Published on                          | What                                                              |
@@ -510,7 +510,7 @@ Start the publisher first, then, in a second terminal:
 
 ```bash
 source /opt/ros/jazzy/setup.bash
-python ask_knowrob.py
+python -m integrations.ask_knowrob
 ```
 
 ```text
@@ -583,8 +583,8 @@ USD file. It needs `usd-core` (`pip install usd-core`, an optional dependency of
 `semantic_digital_twin`):
 
 ```bash
-python export_to_usd.py slicing --seed 9                 # writes avocado_slicing.usda
-python export_to_usd.py peeling --output peel.usd         # binary USD instead of text
+python -m integrations.export_to_usd slicing --seed 9                 # writes avocado_slicing.usda
+python -m integrations.export_to_usd peeling --output peel.usd         # binary USD instead of text
 ```
 
 Start Isaac Sim (installed with pip, it is the `isaacsim` command of its Python
@@ -616,7 +616,7 @@ To write the pieces at any other moment, from your own code:
 
 ```python
 from pathlib import Path
-from fruit_stage import FruitStage
+from integrations.fruit_stage import FruitStage
 
 FruitStage(
     fruit_world=demonstration.fruit_world, fruit=demonstration.fruit, floor_height=0.02
@@ -632,13 +632,13 @@ peeled strip are no longer joined by hinges.
 
 ### Every stage of ripeness side by side
 
-To look at the avocado itself at every ripeness, `export_ripeness_to_usd.py` writes a
-whole avocado for each stage of ripeness in a row on one floor, from unripe to overripe,
-each as firm as the middle of its stage (about 89, 20 and 8 N):
+To look at the avocado itself at every ripeness, `integrations/export_ripeness_to_usd.py`
+writes a whole avocado for each stage of ripeness in a row on one floor, from unripe to
+overripe, each as firm as the middle of its stage (about 89, 20 and 8 N):
 
 ```bash
-python export_ripeness_to_usd.py            # writes avocado_ripeness.usda
-python export_ripeness_to_usd.py --seed 3   # another pit and look, the same for all three
+python -m integrations.export_ripeness_to_usd            # writes avocado_ripeness.usda
+python -m integrations.export_ripeness_to_usd --seed 3   # another pit and look, the same for all three
 ```
 
 Open `avocado_ripeness.usda` in Isaac Sim. The avocados lie under `/World/unripe`,
@@ -682,30 +682,31 @@ of the other pieces.
 
 ### Files
 
-| File                             | Contents                                                 |
-|----------------------------------|----------------------------------------------------------|
-| `cutting.py`                     | The cuttable fruit: pieces, parts, cuts, scoops, hinges, adhesions, bruises. |
-| `appearance.py`                  | How the avocado looks, and where each piece lies in its paintings. |
-| `fruit_material.py`              | What the parts are made of.                              |
-| `texture.py`                     | How the avocado's texture depends on its firmness.       |
-| `resistance.py`                  | The force the material puts up against knife and spoon.  |
-| `adhesion.py`                    | Pieces that stick together until pulled apart.           |
-| `knife_strokes.py`               | The paths the knife's blade takes.                       |
-| `random_pit.py`                  | The random pit and the cavity fitted to it.              |
-| `fruit_world.py`                 | The pieces as a `semantic_digital_twin` world.           |
-| `fruit_stage.py`                 | The pieces of that world as a USD stage for Isaac Sim.   |
-| `export_to_usd.py`               | Run a demonstration and write its pieces to USD.         |
-| `export_ripeness_to_usd.py`      | Write a whole avocado at each stage of ripeness to USD.  |
-| `fruit_world_publisher.py`       | The pieces' world published on ROS 2.                    |
-| `publish_on_ros.py`              | Run a demonstration and publish its pieces on ROS 2.     |
-| `demonstrations.py`              | The four demonstrations, chosen by name.                 |
-| `ask_knowrob.py`                 | Join the published world and ask KnowRob about it.       |
-| `solid_avocado_demonstration.py` | What every demo shares: scene, viewer, laying aside.     |
-| `held_avocado_demonstration.py`  | The avocado on poles, and halving it.                    |
-| `*_demo.py`                      | The four demonstrations.                                 |
-| `test_*_demo.py`                 | Each demonstration run headless, as CI runs it.          |
-| `studio.xml`                     | The sky, floor, lights and materials of the scene.       |
-| `exceptions.py`                  | The errors the demos raise.                              |
+| File                                      | Contents                                                 |
+|-------------------------------------------|----------------------------------------------------------|
+| `fruit/cutting.py`                        | The cuttable fruit: pieces, parts, cuts, scoops, hinges, adhesions, bruises. |
+| `fruit/appearance.py`                     | How the avocado looks, and where each piece lies in its paintings. |
+| `fruit/fruit_material.py`                 | What the parts are made of.                              |
+| `fruit/texture.py`                        | How the avocado's texture depends on its firmness.       |
+| `fruit/resistance.py`                     | The force the material puts up against knife and spoon.  |
+| `fruit/adhesion.py`                       | Pieces that stick together until pulled apart.           |
+| `fruit/knife_strokes.py`                  | The paths the knife's blade takes.                       |
+| `fruit/random_pit.py`                     | The random pit and the cavity fitted to it.              |
+| `fruit/exceptions.py`                     | The errors the fruit model raises.                       |
+| `demos/solid_avocado_demonstration.py`    | What every demo shares: scene, viewer, laying aside.     |
+| `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
+| `demos/demonstrations.py`                 | The four demonstrations, chosen by name.                 |
+| `demos/*_demo.py`                         | The four demonstrations.                                 |
+| `demos/exceptions.py`                     | The errors the demonstrations raise.                     |
+| `integrations/fruit_world.py`             | The pieces as a `semantic_digital_twin` world.           |
+| `integrations/fruit_stage.py`             | The pieces of that world as a USD stage for Isaac Sim.   |
+| `integrations/export_to_usd.py`           | Run a demonstration and write its pieces to USD.         |
+| `integrations/export_ripeness_to_usd.py`  | Write a whole avocado at each stage of ripeness to USD.  |
+| `integrations/fruit_world_publisher.py`   | The pieces' world published on ROS 2.                    |
+| `integrations/publish_on_ros.py`          | Run a demonstration and publish its pieces on ROS 2.     |
+| `integrations/ask_knowrob.py`             | Join the published world and ask KnowRob about it.       |
+| `resources/studio.xml`                    | The sky, floor, lights and materials of the scene.       |
+| `test_*_demo.py`                          | Each demonstration run headless, as CI runs it.          |
 
 ## Tests
 

@@ -6,7 +6,7 @@ its traceback.
 
 from __future__ import annotations
 
-from skin_peeling_demo import SkinPeelingDemonstration
+from demos.skin_peeling_demo import SkinPeelingDemonstration
 
 if __name__ == "__main__":
     SkinPeelingDemonstration(headless=True).run()

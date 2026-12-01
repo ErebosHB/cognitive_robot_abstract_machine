@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
-from solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
 # %% the demonstration
 

@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
-from fruit_material import FruitMaterial
+from fruit.fruit_material import FruitMaterial
 
 # %% one adhesion
 

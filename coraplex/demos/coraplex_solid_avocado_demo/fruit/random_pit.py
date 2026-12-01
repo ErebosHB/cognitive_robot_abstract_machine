@@ -13,9 +13,9 @@ import mujoco
 import numpy as np
 import trimesh
 
-from cutting import FruitPart
-from fruit_material import FruitMaterial
-from exceptions import PitDoesNotFit
+from fruit.cutting import FruitPart
+from fruit.exceptions import PitDoesNotFit
+from fruit.fruit_material import FruitMaterial
 
 # %% the random pit
 

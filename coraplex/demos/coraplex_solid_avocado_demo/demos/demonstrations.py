@@ -6,11 +6,11 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from cutting_demo import AvocadoCuttingDemonstration
-from scooping_demo import AvocadoScoopingDemonstration
-from skin_peeling_demo import SkinPeelingDemonstration
-from slicing_demo import AvocadoSlicingDemonstration
-from solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.cutting_demo import AvocadoCuttingDemonstration
+from demos.scooping_demo import AvocadoScoopingDemonstration
+from demos.skin_peeling_demo import SkinPeelingDemonstration
+from demos.slicing_demo import AvocadoSlicingDemonstration
+from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
 # %% the demonstrations
 

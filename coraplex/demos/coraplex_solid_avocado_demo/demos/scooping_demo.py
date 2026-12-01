@@ -11,14 +11,14 @@ from enum import StrEnum
 
 import mujoco
 import numpy as np
+from fruit.cutting import BodyPose, FruitPiece, SpoonBowl
+from fruit.fruit_material import FruitMaterial
+from fruit.resistance import MaterialResistance, ScoopingResistance
 from scipy.spatial.transform import Rotation
 
-from cutting import BodyPose, FruitPiece, SpoonBowl
-from exceptions import FruitNotCut
-from fruit_material import FruitMaterial
-from held_avocado_demonstration import HeldAvocadoDemonstration
-from resistance import MaterialResistance, ScoopingResistance
-from solid_avocado_demonstration import StudioMaterial
+from demos.exceptions import FruitNotCut
+from demos.held_avocado_demonstration import HeldAvocadoDemonstration
+from demos.solid_avocado_demonstration import StudioMaterial
 
 # %% names
 

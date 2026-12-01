@@ -12,11 +12,11 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING, Iterator
 
-from cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
-from fruit_material import FruitMaterial
+from fruit.cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
+from fruit.fruit_material import FruitMaterial
 
 if TYPE_CHECKING:
-    from solid_avocado_demonstration import SolidAvocadoDemonstration
+    from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
 # %% the blade
 

@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from fruit.cutting import CuttableFruit, FruitPart, FruitPiece
+from fruit.fruit_material import FruitMaterial
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.semantic_annotations.mixins import IsAdherent
@@ -34,9 +36,6 @@ from semantic_digital_twin.world_description.inertial_properties import (
     InertiaTensor,
 )
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
-
-from cutting import CuttableFruit, FruitPart, FruitPiece
-from fruit_material import FruitMaterial
 
 # %% the world of the pieces
 

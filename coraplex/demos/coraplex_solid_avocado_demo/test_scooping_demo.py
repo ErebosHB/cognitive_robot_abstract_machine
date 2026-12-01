@@ -6,7 +6,7 @@ traceback.
 
 from __future__ import annotations
 
-from scooping_demo import AvocadoScoopingDemonstration
+from demos.scooping_demo import AvocadoScoopingDemonstration
 
 if __name__ == "__main__":
     AvocadoScoopingDemonstration(headless=True).run()

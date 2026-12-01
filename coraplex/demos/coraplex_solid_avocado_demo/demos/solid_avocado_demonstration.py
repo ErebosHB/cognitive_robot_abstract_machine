@@ -17,19 +17,19 @@ import manifold3d
 import mujoco
 import mujoco.viewer
 import numpy as np
+from fruit.appearance import AvocadoAppearance
+from fruit.cutting import BodyPose, CuttableFruit, FruitPiece, KnifeBlade
+from fruit.fruit_material import FruitMaterial
+from fruit.knife_strokes import KnifeStroke, StrokeAroundPit
+from fruit.random_pit import RandomPit
+from fruit.resistance import CuttingResistance, MaterialResistance
+from fruit.texture import AvocadoTexture, FruitTexture
+from integrations.fruit_world import FruitWorld
 from krrood.patterns.path_enumeration import PathEnumeration
 from scipy.spatial.transform import Rotation
 from typing_extensions import Iterator
 
-from appearance import AvocadoAppearance
-from cutting import BodyPose, CuttableFruit, FruitPiece, KnifeBlade
-from exceptions import FruitNotCut, UnstableSimulation
-from fruit_material import FruitMaterial
-from fruit_world import FruitWorld
-from knife_strokes import KnifeStroke, StrokeAroundPit
-from random_pit import RandomPit
-from resistance import CuttingResistance, MaterialResistance
-from texture import AvocadoTexture, FruitTexture
+from demos.exceptions import FruitNotCut, UnstableSimulation
 
 # %% names
 
@@ -40,7 +40,7 @@ class SceneFile(PathEnumeration):
     """
 
     SOLID_AVOCADO = (
-        Path(__file__).resolve().parents[2]
+        Path(__file__).resolve().parents[3]
         / "resources"
         / "objects"
         / "solid_avocado"
@@ -50,7 +50,7 @@ class SceneFile(PathEnumeration):
     The avocado of three solid parts.
     """
 
-    STUDIO = Path(__file__).resolve().parent / "studio.xml"
+    STUDIO = Path(__file__).resolve().parents[1] / "resources" / "studio.xml"
     """
     The sky, floor, lights and materials the scene is shown with.
     """

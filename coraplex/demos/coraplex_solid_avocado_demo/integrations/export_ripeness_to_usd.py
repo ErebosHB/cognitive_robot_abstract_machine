@@ -9,13 +9,13 @@ import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from demos.cutting_demo import AvocadoCuttingDemonstration
+from fruit.texture import AvocadoTexture
 from pxr import Gf, Sdf, Usd, UsdGeom
 from semantic_digital_twin.semantic_annotations.qualities.quality import RipenessStage
 
-from cutting_demo import AvocadoCuttingDemonstration
-from fruit_stage import FruitStage, StagePath
-from fruit_world import FruitWorld
-from texture import AvocadoTexture
+from integrations.fruit_stage import FruitStage, StagePath
+from integrations.fruit_world import FruitWorld
 
 # %% the lineup
 

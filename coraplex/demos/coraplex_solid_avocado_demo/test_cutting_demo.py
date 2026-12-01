@@ -6,7 +6,7 @@ traceback.
 
 from __future__ import annotations
 
-from cutting_demo import AvocadoCuttingDemonstration
+from demos.cutting_demo import AvocadoCuttingDemonstration
 
 if __name__ == "__main__":
     AvocadoCuttingDemonstration(headless=True).run()

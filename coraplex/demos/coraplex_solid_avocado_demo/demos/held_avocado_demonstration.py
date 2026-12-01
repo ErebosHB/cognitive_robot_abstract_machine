@@ -12,7 +12,10 @@ import manifold3d
 import mujoco
 import numpy as np
 
-from solid_avocado_demonstration import SolidAvocadoDemonstration, StudioMaterial
+from demos.solid_avocado_demonstration import (
+    SolidAvocadoDemonstration,
+    StudioMaterial,
+)
 
 # %% the held avocado
 

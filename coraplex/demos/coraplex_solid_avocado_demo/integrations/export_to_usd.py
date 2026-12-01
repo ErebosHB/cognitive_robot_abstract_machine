@@ -10,8 +10,9 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from demonstrations import Demonstration
-from fruit_stage import FruitStage
+from demos.demonstrations import Demonstration
+
+from integrations.fruit_stage import FruitStage
 
 # %% entry point
 

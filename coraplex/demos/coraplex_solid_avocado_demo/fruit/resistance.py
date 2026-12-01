@@ -15,8 +15,8 @@ from dataclasses import dataclass, field
 import mujoco
 import numpy as np
 
-from cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
-from fruit_material import FruitMaterial
+from fruit.cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
+from fruit.fruit_material import FruitMaterial
 
 # %% a resistance and where it acts
 

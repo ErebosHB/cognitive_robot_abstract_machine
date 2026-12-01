@@ -8,10 +8,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from fruit.knife_strokes import DownwardStroke
 
-from exceptions import FruitNotCut
-from held_avocado_demonstration import HeldAvocadoDemonstration
-from knife_strokes import DownwardStroke
+from demos.exceptions import FruitNotCut
+from demos.held_avocado_demonstration import HeldAvocadoDemonstration
 
 # %% the demonstration
 

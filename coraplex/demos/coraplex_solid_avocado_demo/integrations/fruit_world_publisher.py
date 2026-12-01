@@ -12,7 +12,7 @@ from semantic_digital_twin.adapters.ros.tf_publisher import TFPublisher
 from semantic_digital_twin.adapters.ros.world_fetcher import FetchWorldServer
 from semantic_digital_twin.adapters.ros.world_synchronizer import WorldSynchronizer
 
-from fruit_world import FruitWorld
+from integrations.fruit_world import FruitWorld
 
 # %% publishing the world
 

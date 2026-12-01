@@ -20,7 +20,7 @@ import skimage.draw
 import trimesh
 from semantic_digital_twin.world_description.geometry import Color
 
-from fruit_material import FruitMaterial
+from fruit.fruit_material import FruitMaterial
 
 # %% where a triangle comes from
 
