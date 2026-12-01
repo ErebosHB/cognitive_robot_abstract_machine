@@ -34,6 +34,7 @@ class Demonstration(StrEnum):
         pit_seed: int | None,
         firmness: float | None = None,
         fruit_world: FruitWorld | None = None,
+        paced: bool = False,
     ) -> SolidAvocadoDemonstration:
         """
         :param headless: Whether to run without a viewer.
@@ -43,6 +44,7 @@ class Demonstration(StrEnum):
             from the seed.
         :param fruit_world: The world the pieces are kept in; None for a world of the
             pieces alone.
+        :param paced: Whether a run without a viewer keeps to the playback speed too.
         :return: The demonstration, set up but not run yet.
         """
         match self:
@@ -60,4 +62,5 @@ class Demonstration(StrEnum):
             pit_seed=pit_seed,
             firmness=firmness,
             fruit_world=FruitWorld() if fruit_world is None else fruit_world,
+            paced=paced,
         )

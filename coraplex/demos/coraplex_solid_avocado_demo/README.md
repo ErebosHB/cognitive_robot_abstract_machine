@@ -483,8 +483,9 @@ python -m integrations.publish_on_cramera cutting --seed 0
 ```
 
 It needs cramera-bridge in the environment the demonstration runs in; cramera's
-`scripts/install_stack.py` installs it beside this workspace. `--no-wait` saves the
-recording as soon as the demonstration ends.
+`scripts/install_stack.py` installs it beside this workspace. The run keeps to real time
+(`--speed` as for the demos) without MuJoCo's viewer; `--mujoco` opens that as well.
+`--no-wait` saves the recording as soon as the demonstration ends.
 
 The tools come from `MirroredEquipment`, which a `FruitWorld` keeps in step with the
 pieces when it is given one: every visible geom of the scene outside the fruit becomes a

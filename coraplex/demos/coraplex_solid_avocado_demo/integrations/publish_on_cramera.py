@@ -20,7 +20,7 @@ from integrations.mirrored_equipment import MirroredEquipment
 
 def main(
     demonstration: Demonstration,
-    headless: bool,
+    mujoco_viewer: bool,
     playback_speed: float,
     pit_seed: int | None,
     firmness: float | None = None,
@@ -31,7 +31,8 @@ def main(
     and the tools.
 
     :param demonstration: The demonstration.
-    :param headless: Whether to run without MuJoCo's viewer.
+    :param mujoco_viewer: Whether to show the run in MuJoCo's viewer as well; without it
+        the run still keeps to the playback speed, for cramera to follow.
     :param playback_speed: Simulated seconds shown per second.
     :param pit_seed: The seed of the avocado's random pit; None draws one.
     :param firmness: How firm the avocado is, in newtons; None draws a firmness from the
@@ -39,7 +40,8 @@ def main(
     :param wait: Whether to keep serving the pieces until Enter is pressed.
     """
     running = demonstration.create(
-        headless=headless,
+        headless=not mujoco_viewer,
+        paced=True,
         playback_speed=playback_speed,
         pit_seed=pit_seed,
         firmness=firmness,
@@ -80,7 +82,7 @@ if __name__ == "__main__":
         help="the demonstration to run",
     )
     parser.add_argument(
-        "--headless", action="store_true", help="run without MuJoCo's viewer"
+        "--mujoco", action="store_true", help="show the run in MuJoCo's viewer as well"
     )
     parser.add_argument(
         "--speed",
@@ -105,7 +107,7 @@ if __name__ == "__main__":
     arguments = parser.parse_args()
     main(
         arguments.demonstration,
-        arguments.headless,
+        arguments.mujoco,
         arguments.speed,
         arguments.seed,
         arguments.firmness,

@@ -167,6 +167,12 @@ class SolidAvocadoDemonstration(ABC):
     Simulated seconds the viewer shows per second.
     """
 
+    paced: bool = False
+    """
+    Whether a run without a viewer keeps to :attr:`playback_speed` as well, for a viewer
+    following it from elsewhere, such as cramera.
+    """
+
     board_size: tuple[float, float, float] = (0.40, 0.28, 0.02)
     """
     Length, width and thickness of the cutting board, in metres.
@@ -485,6 +491,7 @@ class SolidAvocadoDemonstration(ABC):
         """
         with ExitStack() as closing:
             closing.callback(self.close_viewer)
+            self.playback_start = time.time()
             self.show_model()
             self.simulate(duration=self.rest_duration)
             self.whole_fruit = self.fruit.pose_of(piece=self.fruit.pieces[0])
@@ -705,9 +712,10 @@ class SolidAvocadoDemonstration(ABC):
         self.simulated_time += self.fruit.model.opt.timestep
         if self.simulated_time - self.world_updated_at >= self.world_update_interval:
             self.update_fruit_world()
-        if self.viewer is None:
+        if self.viewer is not None:
+            self.viewer.sync()
+        elif not self.paced:
             return
-        self.viewer.sync()
         shown_at = self.playback_start + self.simulated_time / self.playback_speed
         time.sleep(max(0.0, shown_at - time.time()))
 
