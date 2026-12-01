@@ -86,6 +86,20 @@ class MirroredEquipment:
                         model=model,
                         geom_id=geoms[name],
                     )
+                self.place(world=world, geoms=geoms, data=data)
+        self.place(world=world, geoms=geoms, data=data)
+
+    def place(
+        self, *, world: World, geoms: dict[str, int], data: mujoco.MjData
+    ) -> None:
+        """
+        Put each mirrored geom's body where its geom is, without notice of the change;
+        inside a change of the world's model, so a new body is never seen elsewhere.
+
+        :param world: The world.
+        :param geoms: The geom of each mirrored body, by the body's name.
+        :param data: The state of the fruit's scene.
+        """
         state = world.state
         for name, geom_id in geoms.items():
             position = data.geom_xpos[geom_id]

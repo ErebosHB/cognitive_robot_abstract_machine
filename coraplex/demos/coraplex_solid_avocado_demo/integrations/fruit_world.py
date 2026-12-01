@@ -110,7 +110,8 @@ class FruitWorld:
         """
         Give the world a body for each piece the fruit is in now, and none, nor
         annotations, for a piece it is no longer in, and put each body where its piece
-        is.
+        is; a new body is put there before the world announces the change of its model,
+        so no observer sees it anywhere else.
 
         :param fruit: The fruit.
         """
@@ -135,8 +136,20 @@ class FruitWorld:
                     self.world.remove_branch_from_world(branch[0])
                 for piece in new:
                     self.connections[piece] = self.add_piece(piece=piece, fruit=fruit)
+                self.place_pieces(fruit=fruit)
         self.update_adhesions(fruit=fruit)
         self.update_bruises(fruit=fruit)
+        self.place_pieces(fruit=fruit)
+        if self.equipment is not None:
+            self.equipment.update(world=self.world, root=self.root, fruit=fruit)
+        self.world.notify_state_change()
+
+    def place_pieces(self, *, fruit: CuttableFruit) -> None:
+        """
+        Put the body of each piece where its piece is, without notice of the change.
+
+        :param fruit: The fruit, its pieces those of :attr:`connections`.
+        """
         state = self.world.state
         for piece, connection in self.connections.items():
             pose = fruit.pose_of(piece=piece)
@@ -145,9 +158,6 @@ class FruitWorld:
                 connection.passive_dofs, [*pose.position, x, y, z, w]
             ):
                 state[dof.id].position = value
-        if self.equipment is not None:
-            self.equipment.update(world=self.world, root=self.root, fruit=fruit)
-        self.world.notify_state_change()
 
     def add_piece(self, *, piece: FruitPiece, fruit: CuttableFruit) -> Connection6DoF:
         """
