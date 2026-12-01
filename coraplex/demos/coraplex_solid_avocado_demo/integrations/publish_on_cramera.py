@@ -36,7 +36,7 @@ def main(
 ) -> None:
     """
     Run a demonstration while the cramera viewer follows its world of pieces, the board
-    and the tools.
+    and the tools, filled before the recording starts so its first frame shows them.
 
     :param demonstration: The demonstration.
     :param mujoco_viewer: Whether to show the run in MuJoCo's viewer as well; without it
@@ -57,6 +57,7 @@ def main(
         firmness=firmness,
         fruit_world=FruitWorld(equipment=MirroredEquipment()),
     )
+    running.update_fruit_world()
     # The demonstrations publish no markers or images on ROS, and cramera-bridge's
     # threads reading them can deadlock with a change of the world's model.
     visualization = LiveVisualization(

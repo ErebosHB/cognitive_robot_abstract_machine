@@ -512,9 +512,11 @@ out, as cramera brings a floor of its own. Without it the world holds the pieces
 as for ROS 2 and KnowRob. Each part's mesh carries its painting, bumps and roughness as
 glTF, so it looks the same in any viewer that reads its file.
 
-A replay holds only the pieces the run ends with: until such a piece is cut off, it is
-drawn where it lay in the whole fruit, and the pieces of that moment are missing.
-Following the run live shows every piece as it is made.
+A replay shows every piece at the moments it existed, the whole fruit before the first
+cut and each piece from the cut that made it until a later cut replaced it. That needs
+cramera-bridge to keep the objects that left the world before the run ended, as the
+`cram-main-compat` branch of https://github.com/ErebosHB/cramera does; with an older
+cramera, a replay shows only the pieces the run ended with, and those from its start.
 
 ## What KnowRob knows and can answer
 
