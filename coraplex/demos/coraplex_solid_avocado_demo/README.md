@@ -9,8 +9,9 @@ all follow from how ripe it is. Every piece is mirrored into a `semantic_digital
 world, which can be published on ROS 2, stored in a database and told to KnowRob, and
 the pieces can be written to USD for Isaac Sim, painted and labelled.
 
-This folder holds four demonstrations and everything they are built from. This README
-also covers what the branch adds elsewhere in the repository.
+This folder holds four demonstrations and everything they are built from, and writes the
+avocado as a package of its own for reinforcement learning. This README also covers what
+the branch adds elsewhere in the repository.
 
 ## Contents
 
@@ -121,7 +122,10 @@ colour.
   to push. Every episode can draw another pit, ripeness and look from its seed. A cut
   that is never finished or a simulation that becomes unstable raises a named exception,
   a ready signal of failure. The demonstrations lead their tools by hand (mocap), which
-  only reports the forces; for learning, put the tool under forces.
+  only reports the forces; for learning, put the tool under forces. To build learning
+  environments without this workspace, `export_rl_package.py` writes the avocado as a
+  package that needs only MuJoCo and numpy; see
+  [Handing it over to reinforcement learning](#handing-it-over-to-reinforcement-learning).
 - **Planning with knowledge about food.** The world of the pieces says what each piece
   is, which piece holds the pit, how ripe and firm the fruit is and how hard its parts
   are to cut, scoop or peel. KnowRob answers the same as queries, so a plan can ask, for
@@ -160,11 +164,11 @@ options:
 | `--firmness F` | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe).        |
 
 At the end each demo prints the seed and what the avocado's material put up against the
-tools, for example:
+tools, for example after `python cutting_demo.py --seed 3`:
 
 ```text
 The avocado came from seed 3.
-The avocado was 150 N firm (unripe); its material put up at most 83.5 N against the knife, and was bruised in 0 places.
+The avocado was 43 N firm (unripe); its material put up at most 45.5 N against the knife, and was bruised in 0 places.
 ```
 
 If something goes wrong, for example a cut is never finished or the simulation becomes
@@ -177,10 +181,12 @@ The demonstrations are short examples, each showing one thing once:
 
 | Demo                   | What happens                                                      | Length |
 |------------------------|-------------------------------------------------------------------|--------|
-| `cutting_demo.py`      | Halve the avocado round the pit, lay a half aside, lift the pit out. | 11 s |
+| `cutting_demo.py`      | Halve the avocado round the pit, lay a half aside, lift the pit out. | 14 s |
 | `skin_peeling_demo.py` | Score the skin into strips, peel two off and lay them on the board. | 45 s |
-| `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 22 s   |
+| `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 25 s   |
 | `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of a half.   | 22 s   |
+
+The lengths are simulated time, which the viewer plays in real time.
 
 Every demo begins by halving the avocado round its pit, except peeling: the knife goes
 round the pit just clear of it, the upper half is laid aside cut face up and the pit is
@@ -204,7 +210,8 @@ of the poles falls freely.
   end, straightens as it comes, and is laid flat on the board, where it rests as a strip
   that bends.
 - **Slicing (`slicing_demo.py`).** After halving, the half on the poles is cut crosswise
-  into four slices, which fall onto the board and stay where they land.
+  five times. The four slices between the cuts fall onto the board and stay where they
+  land; the half's two ends stay on the poles.
 - **Scooping (`scooping_demo.py`).** After halving, a spoon is led down into the half on
   the poles beside the pit's hollow and up again. The flesh its bowl held on the way
   comes out with it and rises with the spoon; the rest stays in the skin. The bowl
@@ -722,8 +729,8 @@ of the other pieces.
 | `publish_on_ros.py`              | Run a demonstration and publish its pieces on ROS 2.     |
 | `demonstrations.py`              | The four demonstrations, chosen by name.                 |
 | `ask_knowrob.py`                 | Join the published world and ask KnowRob about it.       |
-| `solid_avocado_demonstration.py` | What every demo shares: scene, viewer, laying aside.     |
-| `held_avocado_demonstration.py`  | The avocado on poles, and halving it.                    |
+| `solid_avocado_demonstration.py` | What every demo shares: scene, viewer, halving, laying aside. |
+| `held_avocado_demonstration.py`  | The avocado on two poles stuck into its underside.       |
 | `*_demo.py`                      | The four demonstrations.                                 |
 | `test_*_demo.py`                 | Each demonstration run headless, as CI runs it.          |
 | `studio.xml`                     | The sky, floor, lights and materials of the scene.       |
@@ -742,8 +749,11 @@ The USD and KnowRob tests are skipped where `usd-core` or KnowRob is not install
 four demos also run headless in the CI matrix of
 `.github/workflows/examples_and_demos.yml`.
 
+From the repository's root:
+
 ```bash
 python -m pytest test/coraplex_test/test_avocado_cutting.py
+python -m pytest test/coraplex_test/test_avocado_rl_package.py
 ```
 
 ## Limits
