@@ -7,11 +7,13 @@ from __future__ import annotations
 from enum import StrEnum
 
 from demos.cutting_demo import AvocadoCuttingDemonstration
+from demos.mujoco_studio import MuJoCoStudio
 from demos.scooping_demo import AvocadoScoopingDemonstration
 from demos.skin_peeling_demo import SkinPeelingDemonstration
 from integrations.fruit_world import FruitWorld
 from demos.slicing_demo import AvocadoSlicingDemonstration
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.studio import Studio
 
 # %% the demonstrations
 
@@ -35,6 +37,7 @@ class Demonstration(StrEnum):
         firmness: float | None = None,
         fruit_world: FruitWorld | None = None,
         paced: bool = False,
+        studio: Studio | None = None,
     ) -> SolidAvocadoDemonstration:
         """
         :param headless: Whether to run without a viewer.
@@ -45,6 +48,7 @@ class Demonstration(StrEnum):
         :param fruit_world: The world the pieces are kept in; None for a world of the
             pieces alone.
         :param paced: Whether a run without a viewer keeps to the playback speed too.
+        :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
         :return: The demonstration, set up but not run yet.
         """
         match self:
@@ -63,4 +67,5 @@ class Demonstration(StrEnum):
             firmness=firmness,
             fruit_world=FruitWorld() if fruit_world is None else fruit_world,
             paced=paced,
+            studio=MuJoCoStudio() if studio is None else studio,
         )

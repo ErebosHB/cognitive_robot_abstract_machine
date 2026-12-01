@@ -700,6 +700,64 @@ the viewport to bring it into view. Each is a stage of its own in the folder
 seed, so only their ripeness tells them apart: the colour of the skin, their labels and
 how softly they collide.
 
+## Running the demonstrations in Isaac Sim
+
+The demonstrations also run live in Isaac Sim's PhysX instead of MuJoCo: the same
+avocado, cuts, scoops, hinges, resistances and bruising, with the knife, the board, the
+poles and the spoon on the stage. `integrations/run_in_isaac_sim.py` starts Isaac Sim
+and runs one, in Isaac Sim's window or headless:
+
+```bash
+source ~/env_isaacsim_avocado/bin/activate
+export OMNI_KIT_ACCEPT_EULA=YES
+python -m integrations.run_in_isaac_sim cutting --seed 7
+python -m integrations.run_in_isaac_sim slicing --headless
+```
+
+It needs a Python environment with both Isaac Sim and the workspace's packages. Keep it
+apart from the workspace's `.venv` and from a plain Isaac Sim environment: the workspace
+needs mujoco 4, while Isaac Sim pins mujoco 3.8 (for its Newton backend, which this does
+not use) and websockets 12. One way to make it is to copy an Isaac Sim 6.0.1 environment
+and install the workspace's packages into the copy as editables, constrained to the
+versions Isaac Sim already has (`pip freeze`, without mujoco and websockets).
+
+From code, a demonstration takes the studio to build its scene in:
+
+```python
+from isaacsim import SimulationApp
+
+app = SimulationApp({"headless": True})
+from demos.demonstrations import Demonstration          # only once Isaac Sim runs
+from integrations.isaac_studio import IsaacStudio
+
+Demonstration.SLICING.create(headless=True, pit_seed=7, studio=IsaacStudio(app=app)).run()
+```
+
+How it differs from MuJoCo:
+
+- **Scene:** `IsaacStudio` reads the avocado from its MuJoCo model, random pit and convex
+  shapes included, and builds the scene on Isaac Sim's stage with the prims
+  `integrations/fruit_prims.py` writes, which the USD export writes too.
+- **Bodies:** PhysX takes new bodies and joints while it simulates, so a cut does not
+  rebuild the scene. A held or gripped piece and the tools are kinematic rigid bodies.
+- **Sticking:** an adhesion is a joint free on every axis whose drives pull the pieces
+  back together as fast as the adhesion's time constant: a soft weld that stretches
+  under load as MuJoCo's does, and tears when stretched too far. A rigid fixed joint
+  would drag the half along with the pit. Its load is worked out from the stretch, as
+  PhysX reports no joint's load.
+- **Hinges:** a peeled strip's segments are joined by revolute joints, as stiff as PhysX
+  makes them.
+- **Speed:** the demonstrations run three to five times slower than in MuJoCo, headless:
+  cutting about 38 s, scooping 63 s, slicing 88 s, peeling 165 s.
+
+The tests in `test/coraplex_test/test_avocado_isaac_sim.py` skip where Isaac Sim is not
+installed. In Isaac Sim's environment, run them without the test folders' conftest,
+which loads every package's database interface:
+
+```bash
+python -m pytest test/coraplex_test/test_avocado_isaac_sim.py --noconftest
+```
+
 ## How it works
 
 `cutting.py` (`CuttableFruit`) keeps each part as an exact solid (`manifold3d`). When
@@ -753,6 +811,10 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `fruit/random_pit.py`                     | The random pit and the cavity fitted to it.              |
 | `fruit/simulation.py`                     | What the fruit asks of a simulator, and a viewer of it.  |
 | `fruit/mujoco_simulation.py`              | The fruit simulated in MuJoCo, and MuJoCo's viewer.      |
+| `integrations/isaac_simulation.py`        | The fruit simulated in Isaac Sim's PhysX, and its window. |
+| `integrations/isaac_studio.py`            | The scene built on Isaac Sim's stage.                    |
+| `integrations/run_in_isaac_sim.py`        | Run a demonstration in Isaac Sim.                        |
+| `integrations/fruit_prims.py`             | The prims of the pieces on a USD stage, live or in a file. |
 | `fruit/exceptions.py`                     | The errors the fruit model raises.                       |
 | `demos/solid_avocado_demonstration.py`    | What every demo shares: scene, viewer, laying aside.     |
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
