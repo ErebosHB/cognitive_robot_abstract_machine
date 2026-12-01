@@ -702,13 +702,20 @@ how softly they collide.
 
 ## How it works
 
-MuJoCo cannot split a body while it simulates. So `cutting.py` (`CuttableFruit`) keeps
-each part as an exact solid (`manifold3d`). When the knife's edge has gone past the
-whole section of a piece in the blade's plane, it cuts those solids along the plane,
-removes the piece's body from the model and adds one body per new piece. Then it
-recompiles the scene with `MjSpec.recompile`. Each new body carries on from the pose and
-velocity of the body it was cut from and collides through convex shapes that stay out
-of the other pieces.
+`cutting.py` (`CuttableFruit`) keeps each part as an exact solid (`manifold3d`). When
+the knife's edge has gone past the whole section of a piece in the blade's plane, it
+cuts those solids along the plane, removes the piece's body from the simulation and adds
+one body per new piece. Each new body carries on from the pose and velocity of the body
+it was cut from and collides through convex shapes that stay out of the other pieces.
+
+The fruit never calls a simulator itself. It asks a `FruitSimulation`
+(`fruit/simulation.py`) for poses, forces, contacts and constraints, and to add and
+remove bodies. `MuJoCoFruitSimulation` (`fruit/mujoco_simulation.py`) is the one there is
+now. MuJoCo cannot split a body while it simulates, so it edits the scene's `MjSpec` and
+recompiles it with `MjSpec.recompile` once a change is committed. The demonstrations
+describe their scene (`demos/studio.py`: the avocado's pose, the board, the poles, and
+the knife and spoon led by hand) without naming a simulator, and a `Studio` builds that
+scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 
 - **Knife strokes** (`knife_strokes.py`): straight down, round the pit (as a cook turns
   the fruit against the knife), and scoring the skin to a set depth. The pit stops the
@@ -720,11 +727,11 @@ of the other pieces.
 - **Peeling:** a strip is cut into segments joined by hinge constraints. While it is
   peeled off, the segments are turned about the hinge lines so that the strip lays
   itself flat.
-- **Holding:** a piece reaching into a pole has no joint and stays fixed; a gripped
-  piece follows a mocap body.
+- **Holding:** a piece reaching into a pole is fixed in place; a gripped piece is led
+  by hand (a mocap body in MuJoCo).
 - **Forces:** before each step, the resistances of `resistance.py` apply their forces
-  to the tools and the pieces through `xfrc_applied`. After it, the welds that carry
-  too much are broken and the bruises recorded.
+  to the tools and the pieces through the simulation (`xfrc_applied` in MuJoCo). After
+  it, the welds that carry too much are broken and the bruises recorded.
 - **Painting:** each part's texture coordinates are worked out from where its points lie
   in the fruit, so a cut needs to carry nothing over. The flesh's depth under the skin
   comes from a distance transform of the whole fruit.
@@ -744,9 +751,13 @@ of the other pieces.
 | `fruit/adhesion.py`                       | Pieces that stick together until pulled apart.           |
 | `fruit/knife_strokes.py`                  | The paths the knife's blade takes.                       |
 | `fruit/random_pit.py`                     | The random pit and the cavity fitted to it.              |
+| `fruit/simulation.py`                     | What the fruit asks of a simulator, and a viewer of it.  |
+| `fruit/mujoco_simulation.py`              | The fruit simulated in MuJoCo, and MuJoCo's viewer.      |
 | `fruit/exceptions.py`                     | The errors the fruit model raises.                       |
 | `demos/solid_avocado_demonstration.py`    | What every demo shares: scene, viewer, laying aside.     |
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
+| `demos/studio.py`                         | The scene, described apart from any simulator.           |
+| `demos/mujoco_studio.py`                  | The scene built in MuJoCo.                               |
 | `demos/demonstrations.py`                 | The four demonstrations, chosen by name.                 |
 | `demos/*_demo.py`                         | The four demonstrations.                                 |
 | `demos/exceptions.py`                     | The errors the demonstrations raise.                     |

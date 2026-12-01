@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-import mujoco
 import numpy as np
 from fruit.cutting import BodyPose, FruitPiece, SpoonBowl
 from fruit.fruit_material import FruitMaterial
@@ -18,7 +17,7 @@ from scipy.spatial.transform import Rotation
 
 from demos.exceptions import FruitNotCut
 from demos.held_avocado_demonstration import HeldAvocadoDemonstration
-from demos.solid_avocado_demonstration import StudioMaterial
+from demos.studio import LedTool, StudioCapsule, StudioEllipsoid, StudioMaterial
 
 # %% names
 
@@ -30,7 +29,7 @@ class SpoonName(StrEnum):
 
     SPOON = "spoon"
     """
-    The mocap body of the spoon, its frame in the middle of the bowl: the bowl's x axis
+    The body of the spoon, led by hand, its frame in the middle of the bowl: the bowl's x axis
     points to its tip and its z axis out of its back.
     """
 
@@ -147,31 +146,31 @@ class AvocadoScoopingDemonstration(HeldAvocadoDemonstration):
     What happened on the spoon's way.
     """
 
-    def add_equipment(self, *, spec: mujoco.MjSpec) -> None:
+    def led_tools(self) -> list[LedTool]:
         """
-        Add the poles and the spoon, a mocap body that touches nothing, far above the
-        board; see :meth:`HeldAvocadoDemonstration.add_equipment`.
+        :return: The spoon far above the board, and the tools of
+            :meth:`SolidAvocadoDemonstration.led_tools`.
         """
-        super().add_equipment(spec=spec)
         length, width, thickness = self.bowl_size
-        spoon = spec.worldbody.add_body(
-            name=SpoonName.SPOON, mocap=True, pos=[0.15, -0.3, 0.4]
+        spoon = LedTool(
+            name=SpoonName.SPOON,
+            position=(0.15, -0.3, 0.4),
+            shapes=[
+                StudioEllipsoid(
+                    half_size=self.bowl_size,
+                    material=StudioMaterial.STEEL,
+                    collides=False,
+                ),
+                StudioCapsule(
+                    start=np.array([-length, 0.0, -thickness]),
+                    end=np.array([-length - 0.09, 0.0, -0.07]),
+                    radius=0.004,
+                    material=StudioMaterial.STEEL,
+                    collides=False,
+                ),
+            ],
         )
-        spoon.add_geom(
-            type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
-            size=[length, width, thickness],
-            material=StudioMaterial.STEEL,
-            contype=0,
-            conaffinity=0,
-        )
-        spoon.add_geom(
-            type=mujoco.mjtGeom.mjGEOM_CAPSULE,
-            fromto=[-length, 0, -thickness, -length - 0.09, 0, -0.07],
-            size=[0.004, 0, 0],
-            material=StudioMaterial.STEEL,
-            contype=0,
-            conaffinity=0,
-        )
+        return [spoon, *super().led_tools()]
 
     def spoon_bowl(self) -> SpoonBowl:
         """
@@ -222,9 +221,7 @@ class AvocadoScoopingDemonstration(HeldAvocadoDemonstration):
             np.arccos(np.clip(self.scoop_rise / self.scoop_radius, -1.0, 1.0))
             + self.entry_overrun
         )
-        step_angle = (
-            self.spoon_speed * self.fruit.model.opt.timestep / self.scoop_radius
-        )
+        step_angle = self.spoon_speed * self.simulation.time_step / self.scoop_radius
         way = []
         for angle in np.arange(entry, -entry, -step_angle):
             turned = self.spoon_tilt * angle
@@ -262,11 +259,10 @@ class AvocadoScoopingDemonstration(HeldAvocadoDemonstration):
                 expected_pieces=len(self.fruit.pieces) + 1,
                 actual_pieces=len(self.fruit.pieces),
             )
-        mocap_id = self.mocap_id(body_name=SpoonName.SPOON)
-        start = self.fruit.data.mocap_pos[mocap_id].copy()
-        quaternion = self.fruit.data.mocap_quat[mocap_id].copy()
+        spoon = self.simulation.led_body_pose(body_name=SpoonName.SPOON)
+        start, quaternion = spoon.position, spoon.quaternion
         steps = max(
-            1, round(self.spoon_dip / self.tool_speed / self.fruit.model.opt.timestep)
+            1, round(self.spoon_dip / self.tool_speed / self.simulation.time_step)
         )
         self.lead_spoon(
             way=[
@@ -328,12 +324,12 @@ class AvocadoScoopingDemonstration(HeldAvocadoDemonstration):
             last_offset = offset
             slid = position + offset * hollow_side
             reached.append((slid, quaternion))
-            self.move_mocap(
+            self.simulation.move_led_body(
                 body_name=SpoonName.SPOON, position=slid, quaternion=quaternion
             )
             on_bowl = self.spoon_pass.on_bowl
             if on_bowl is not None:
-                self.move_mocap(
+                self.simulation.move_led_body(
                     body_name=self.spoon_pass.scooped.body_name,
                     position=slid + rotation @ on_bowl.offset,
                     quaternion=Rotation.from_matrix(
@@ -347,7 +343,7 @@ class AvocadoScoopingDemonstration(HeldAvocadoDemonstration):
             if not made:
                 continue
             self.fruit.grip(pieces=made[:1])
-            self.show_model()
+            self.show_changes()
             piece = self.fruit.pose_of(piece=made[0])
             self.spoon_pass.scooped = made[0]
             self.spoon_pass.on_bowl = PieceOnTool(

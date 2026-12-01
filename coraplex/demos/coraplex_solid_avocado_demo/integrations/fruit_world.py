@@ -1,7 +1,7 @@
 """
 The pieces of a cut fruit as bodies of a :class:`semantic_digital_twin.world.World`,
-kept in step with the MuJoCo scene they are simulated in: where they are, how ripe and
-firm they are, what sticks to what and where the flesh is bruised.
+kept in step with the simulation they are in: where they are, how ripe and firm they
+are, what sticks to what and where the flesh is bruised.
 """
 
 from __future__ import annotations
@@ -45,8 +45,8 @@ from semantic_digital_twin.world_description.shape_collection import ShapeCollec
 class FruitWorld:
     """
     A world holding a body for each piece of an avocado, free under the world's root,
-    weighing what the piece weighs and colliding as it does in MuJoCo, and below it a
-    weightless body looking like each of its parts.
+    weighing what the piece weighs and colliding as it does in the simulation, and below
+    it a weightless body looking like each of its parts.
 
     The whole avocado is annotated as an
     :class:`Avocado`, a piece cut from it as an :class:`AvocadoPiece`, each with its parts.
@@ -58,14 +58,14 @@ class FruitWorld:
     """
     The world of the pieces.
 
-    Its collision detector is paused, as MuJoCo checks the pieces' collisions; to check
-    collisions in it, resume the detector's ``world_model_updater`` and
+    Its collision detector is paused, as the simulation checks the pieces' collisions;
+    to check collisions in it, resume the detector's ``world_model_updater`` and
     ``world_state_updater`` and call ``on_model_change``.
     """
 
     root: Body = field(init=False)
     """
-    The root of :attr:`world`, the frame of the MuJoCo scene.
+    The root of :attr:`world`, the frame of the simulation's scene.
     """
 
     connections: dict[FruitPiece, Connection6DoF] = field(
@@ -165,7 +165,7 @@ class FruitWorld:
         and annotate the piece as the whole avocado or as a piece cut from it.
 
         :param piece: A piece of the fruit.
-        :param fruit: The fruit, its scene compiled with the piece's body in it.
+        :param fruit: The fruit, its simulation holding the piece's body.
         :return: The connection of the piece's body to :attr:`root`.
         """
         body = Body(name=PrefixedName(str(piece.body_name)))
@@ -175,19 +175,13 @@ class FruitWorld:
             center_of_mass=Point3.from_iterable(distribution.centre),
             inertia=InertiaTensor(data=distribution.inertia),
         )
-        model = fruit.model
-        body_id = fruit.body_id(piece=piece)
-        first_geom = model.body_geomadr[body_id]
         body.collision = ShapeCollection(
             [
                 Mesh.from_trimesh(
-                    fruit.mesh_in_body_frame(geom_id=geom_id).convex_hull,
+                    mesh.convex_hull,
                     origin=HomogeneousTransformationMatrix(reference_frame=body),
                 )
-                for geom_id in range(
-                    first_geom, first_geom + model.body_geomnum[body_id]
-                )
-                if model.geom_contype[geom_id] or model.geom_conaffinity[geom_id]
+                for mesh in fruit.simulation.collision_meshes(body_name=piece.body_name)
             ],
             reference_frame=body,
         )
@@ -201,7 +195,7 @@ class FruitWorld:
             for part in piece.parts
         }
         ContactParameters.create_for_surface(
-            sliding_friction=fruit.sliding_friction
+            sliding_friction=fruit.simulation.sliding_friction
         ).apply_to([body])
         annotation_type = (
             Avocado if piece.body_name == fruit.body_name else AvocadoPiece
@@ -303,8 +297,7 @@ class FruitWorld:
         shape = Mesh.from_trimesh(
             surface, origin=HomogeneousTransformationMatrix(reference_frame=part_body)
         )
-        material = fruit.spec.find_default(part.geom_class).geom.material
-        shape.color = Color.from_rgba(*fruit.spec.material(material).rgba)
+        shape.color = Color.from_rgba(*fruit.simulation.part_colour(part=part))
         part_body.visual = ShapeCollection([shape], reference_frame=part_body)
         part_body.inertial = Inertial.negligible()
         self.world.add_kinematic_structure_entity(part_body)

@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import mujoco
 import numpy as np
+from fruit.cutting import BodyPose
 
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
@@ -22,14 +22,17 @@ class AvocadoCuttingDemonstration(SolidAvocadoDemonstration):
     is cut, as a hand would hold it.
     """
 
-    def place_avocado(self, *, avocado: mujoco.MjsBody) -> None:
-        avocado.pos = [-0.055, 0, self.board_size[2] + 0.036]
-        avocado.quat = [np.sqrt(0.5), 0, np.sqrt(0.5), 0]
+    def avocado_placement(self) -> BodyPose:
+        return BodyPose(
+            position=np.array([-0.055, 0.0, self.board_size[2] + 0.036]),
+            quaternion=np.array([np.sqrt(0.5), 0.0, np.sqrt(0.5), 0.0]),
+            velocity=np.zeros(6),
+        )
 
     def run(self) -> None:
         with self.shown():
             self.fruit.hold(pieces=list(self.fruit.pieces))
-            self.show_model()
+            self.show_changes()
             self.halve()
 
 

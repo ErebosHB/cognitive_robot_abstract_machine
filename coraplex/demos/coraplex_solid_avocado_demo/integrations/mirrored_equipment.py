@@ -67,9 +67,9 @@ class MirroredEquipment:
 
         :param world: The world.
         :param root: Its root, the frame of the scene.
-        :param fruit: The fruit, whose scene holds the geoms.
+        :param fruit: The fruit, whose scene holds the geoms, simulated in MuJoCo.
         """
-        model, data = fruit.model, fruit.data
+        model, data = fruit.simulation.model, fruit.simulation.data
         geoms = {
             self.body_name(model=model, geom_id=geom_id): geom_id
             for geom_id in range(model.ngeom)

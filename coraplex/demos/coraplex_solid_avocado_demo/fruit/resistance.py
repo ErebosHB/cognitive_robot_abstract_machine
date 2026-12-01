@@ -12,7 +12,6 @@ import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 
-import mujoco
 import numpy as np
 
 from fruit.cutting import CuttableFruit, FruitPiece, KnifeBlade, SpoonBowl
@@ -46,8 +45,8 @@ class PushBack:
 @dataclass(kw_only=True)
 class MaterialResistance(ABC):
     """
-    The force a fruit's material puts up against a tool on a body of the fruit's scene
-    going through it.
+    The force a fruit's material puts up against a tool on a body of the fruit's
+    simulation going through it.
 
     Like dry friction, it opposes the tool's motion through the material with up to its
     full strength, fading out as the tool comes to rest in it.
@@ -90,9 +89,9 @@ class MaterialResistance(ABC):
     The simulated time of the last :meth:`apply`, in seconds.
     """
 
-    pushed_bodies: list[int] = field(init=False, default_factory=list)
+    pushed_bodies: list[str] = field(init=False, default_factory=list)
     """
-    The ids of the bodies the last :meth:`apply` exerted a force on.
+    The names of the bodies the last :meth:`apply` exerted a force on.
     """
 
     @abstractmethod
@@ -112,18 +111,16 @@ class MaterialResistance(ABC):
             further than to the same speed within one step, as dry friction does;
             unbounded if neither moves under forces.
         """
-        model = self.fruit.model
-        bodies = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, self.tool_body)]
-        if self.pushes_pieces:
-            bodies.append(self.fruit.body_id(piece=piece))
+        simulation = self.fruit.simulation
+        bodies = [self.tool_body, *[piece.body_name] * self.pushes_pieces]
         inverse_mass = sum(
-            1.0 / model.body_mass[body_id]
-            for body_id in bodies
-            if model.body_dofnum[body_id] > 0
+            1.0 / simulation.body_mass(body_name=body_name)
+            for body_name in bodies
+            if simulation.moves_freely(body_name=body_name)
         )
         if inverse_mass == 0.0:
             return math.inf
-        return speed / (inverse_mass * model.opt.timestep)
+        return speed / (inverse_mass * simulation.time_step)
 
     def fading(self, *, speed: float) -> float:
         """
@@ -142,23 +139,17 @@ class MaterialResistance(ABC):
 
         :return: The force in newtons the material exerts on the tool, in the world.
         """
-        model, data = self.fruit.model, self.fruit.data
-        for body_id in self.pushed_bodies:
-            if body_id < model.nbody:
-                data.xfrc_applied[body_id] = 0.0
+        simulation = self.fruit.simulation
+        for body_name in self.pushed_bodies:
+            simulation.clear_wrench(body_name=body_name)
         self.pushed_bodies = []
-        time = float(data.time)
+        time = simulation.time
         elapsed = time - self.last_time
         velocities, positions = {}, {}
-        own = np.zeros(6)
         for name in [self.tool_body, *(piece.body_name for piece in self.fruit.pieces)]:
-            body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name)
-            positions[name] = data.xpos[body_id].copy()
-            if model.body_dofnum[body_id] > 0:
-                mujoco.mj_objectVelocity(
-                    model, data, mujoco.mjtObj.mjOBJ_BODY, body_id, own, 0
-                )
-                velocities[name] = own[3:].copy()
+            positions[name] = simulation.body_pose(body_name=name).position
+            if simulation.moves_freely(body_name=name):
+                velocities[name] = simulation.linear_velocity(body_name=name)
             elif name in self.last_positions and elapsed > 0:
                 velocities[name] = (
                     positions[name] - self.last_positions[name]
@@ -167,17 +158,19 @@ class MaterialResistance(ABC):
                 velocities[name] = np.zeros(3)
         self.last_positions, self.last_time = positions, time
         pushes = self.push_back(velocities=velocities)
-        tool_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, self.tool_body)
         for push in pushes:
-            piece_id = self.fruit.body_id(piece=push.piece)
-            pushed = [(tool_id, 1.0)] + [(piece_id, -1.0)] * self.pushes_pieces
-            for body_id, sign in pushed:
-                if model.body_dofnum[body_id] == 0:
+            pushed = [(self.tool_body, 1.0)]
+            pushed += [(push.piece.body_name, -1.0)] * self.pushes_pieces
+            for body_name, sign in pushed:
+                if not simulation.moves_freely(body_name=body_name):
                     continue
-                arm = push.point - data.xipos[body_id]
-                data.xfrc_applied[body_id, :3] += sign * push.force
-                data.xfrc_applied[body_id, 3:] += sign * np.cross(arm, push.force)
-                self.pushed_bodies.append(body_id)
+                arm = push.point - simulation.centre_of_mass(body_name=body_name)
+                simulation.apply_wrench(
+                    body_name=body_name,
+                    force=sign * push.force,
+                    torque=sign * np.cross(arm, push.force),
+                )
+                self.pushed_bodies.append(body_name)
         self.force = sum((push.force for push in pushes), np.zeros(3))
         return self.force
 
@@ -212,19 +205,18 @@ class CuttingResistance(MaterialResistance):
         texture = self.fruit.texture
         if texture is None:
             return []
-        model, data = self.fruit.model, self.fruit.data
-        site_id = self.blade.site_id(model=model)
-        axes = data.site_xmat[site_id].reshape(3, 3)
-        along_edge, cutting_direction = axes[:, 0], -axes[:, 1]
+        simulation = self.fruit.simulation
+        frame = simulation.site_frame(site_name=self.blade.site_name)
+        along_edge, cutting_direction = frame.axes[:, 0], -frame.axes[:, 1]
         offsets = np.arange(
             -self.blade.edge_length / 2, self.blade.edge_length / 2, self.edge_spacing
         )
-        edge = data.site_xpos[site_id] + offsets[:, None] * along_edge
+        edge = frame.position + offsets[:, None] * along_edge
         resistance = {
             FruitMaterial.SKIN: texture.skin_cutting_resistance,
             FruitMaterial.FLESH: texture.flesh_cutting_resistance,
         }
-        plane = self.blade.plane(model=model, data=data)
+        plane = self.blade.plane(simulation=simulation)
         pushes = []
         for piece in self.fruit.pieces:
             through = velocities[self.tool_body] - velocities[piece.body_name]
@@ -288,7 +280,7 @@ class ScoopingResistance(MaterialResistance):
         texture = self.fruit.texture
         if texture is None:
             return []
-        bowl_pose = self.bowl.pose(model=self.fruit.model, data=self.fruit.data)
+        bowl_pose = self.fruit.simulation.body_pose(body_name=self.bowl.body_name)
         flesh = frozenset({FruitMaterial.FLESH})
         semi_axes = np.asarray(self.bowl.half_size)
         pushes = []

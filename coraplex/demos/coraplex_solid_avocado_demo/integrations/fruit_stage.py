@@ -586,8 +586,8 @@ class FruitStage:
                 stage, f"{path}/physics_material"
             )
             physics = UsdPhysics.MaterialAPI.Apply(physics_material.GetPrim())
-            physics.CreateStaticFrictionAttr(self.fruit.sliding_friction)
-            physics.CreateDynamicFrictionAttr(self.fruit.sliding_friction)
+            physics.CreateStaticFrictionAttr(self.fruit.simulation.sliding_friction)
+            physics.CreateDynamicFrictionAttr(self.fruit.simulation.sliding_friction)
             physics.CreateRestitutionAttr(self.restitution)
         texture = None if self.fruit is None else self.fruit.texture
         if texture is not None:

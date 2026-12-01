@@ -1,5 +1,6 @@
 """
-The errors the avocado demonstrations raise when a run fails to cut or becomes unstable.
+The errors the avocado demonstrations raise when a run fails to cut or its scene cannot
+be built.
 """
 
 from __future__ import annotations
@@ -7,27 +8,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from krrood.exceptions import DataclassException
-
-# %% the simulation
-
-
-@dataclass(kw_only=True)
-class UnstableSimulation(DataclassException):
-    """
-    Raised when MuJoCo reports diverging accelerations.
-    """
-
-    simulation_time: float
-    """
-    The simulated time in seconds at which the instability was detected.
-    """
-
-    def error_message(self) -> str:
-        return f"The simulation became unstable at {self.simulation_time:.3f} s."
-
-    def suggest_correction(self) -> str:
-        return "Lower the time step, or move tools and pieces in smaller steps."
-
 
 # %% cutting
 
@@ -60,3 +40,29 @@ class FruitNotCut(DataclassException):
             "Lead the blade's cutting edge all the way through the fruit, with an edge "
             "longer than the fruit is wide where it is cut."
         )
+
+
+# %% building the scene
+
+
+@dataclass(kw_only=True)
+class StudioShapeNotBuilt(DataclassException):
+    """
+    Raised when a studio cannot build a kind of shape of the scene.
+    """
+
+    shape_kind: str
+    """
+    The name of the shape's class.
+    """
+
+    studio_kind: str
+    """
+    The name of the studio's class.
+    """
+
+    def error_message(self) -> str:
+        return f"{self.studio_kind} cannot build a {self.shape_kind}."
+
+    def suggest_correction(self) -> str:
+        return f"Teach {self.studio_kind} to build a {self.shape_kind}, or use another shape."

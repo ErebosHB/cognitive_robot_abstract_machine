@@ -1,0 +1,630 @@
+"""
+A cuttable fruit's simulation in MuJoCo.
+
+MuJoCo cannot change a body while it simulates, so changes edit the scene's
+specification and compile it again.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import mujoco
+import mujoco.viewer
+import numpy as np
+import trimesh
+from typing_extensions import TYPE_CHECKING
+
+from fruit.cutting import BodyPose, ContactPatch, FruitPart
+from fruit.exceptions import FruitPartNotFound, UnstableSimulation
+from fruit.fruit_material import FruitMaterial
+from fruit.simulation import (
+    Frame,
+    FruitSimulation,
+    PaintedPart,
+    PieceBody,
+    SimulationViewer,
+    Wrench,
+)
+
+if TYPE_CHECKING:
+    from fruit.adhesion import Adhesion
+    from fruit.appearance import FruitLook
+    from fruit.texture import FruitTexture
+
+# %% the simulation
+
+
+@dataclass(kw_only=True)
+class MuJoCoFruitSimulation(FruitSimulation):
+    """
+    A fruit in a MuJoCo scene.
+
+    The geom named after the fruit's body and a :class:`FruitMaterial` is the part of that material; the fruit's other geoms are
+    the convex shapes it collides through.
+
+    .. warning:: Every :meth:`commit_changes` replaces :attr:`model` and :attr:`data`.
+    """
+
+    spec: mujoco.MjSpec
+    """
+    The scene; :attr:`model` was compiled from it.
+    """
+
+    model: mujoco.MjModel
+    """
+    The compiled scene.
+    """
+
+    data: mujoco.MjData
+    """
+    The simulation state of :attr:`model`.
+    """
+
+    contact_impedance: float = 0.9
+    """
+    Share of a light press a contact resists at once; the rest as it sinks in.
+    """
+
+    crushed_impedance: float = 0.99
+    """
+    Share of a press a contact resists at once beyond the standard press's depth.
+    """
+
+    fastest_contact_steps: int = 2
+    """
+    Fewest simulation steps a contact takes, the least MuJoCo keeps stable.
+    """
+
+    collision_class: str = field(init=False, default="")
+    """
+    The name of the default class of the convex shapes the fruit's pieces collide
+    through, once :meth:`fruit_parts` has read the fruit.
+    """
+
+    meshes: dict[str, list[str]] = field(init=False, default_factory=dict)
+    """
+    The names of the meshes of each piece's body, by the body's name.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Bring the state's positions in line with the scene.
+        """
+        mujoco.mj_forward(self.model, self.data)
+
+    # %% time
+
+    @property
+    def time_step(self) -> float:
+        return float(self.model.opt.timestep)
+
+    @property
+    def time(self) -> float:
+        return float(self.data.time)
+
+    def step(self) -> None:
+        mujoco.mj_step(self.model, self.data)
+        if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
+            raise UnstableSimulation(simulation_time=self.data.time)
+
+    # %% the whole fruit
+
+    def fruit_parts(self, *, body_name: str) -> list[FruitPart]:
+        """
+        Read the fruit's parts and remember the class of its convex shapes and the
+        meshes of its body; see :meth:`FruitSimulation.fruit_parts`.
+        """
+        body = self.spec.body(body_name)
+        if body is None:
+            raise FruitPartNotFound(part_name=body_name)
+        part_names = {f"{body_name}_{material}": material for material in FruitMaterial}
+        parts, mesh_names, collision_classes = [], set(), []
+        for geom in body.geoms:
+            mesh_names.add(geom.meshname)
+            if geom.name not in part_names:
+                collision_classes.append(geom.classname.name)
+                continue
+            geom_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, geom.name)
+            parts.append(
+                FruitPart(
+                    material=part_names[geom.name],
+                    solid=FruitPart.solid_of(
+                        mesh=self.mesh_in_body_frame(geom_id=geom_id)
+                    ),
+                    geom_class=geom.classname.name,
+                    density=geom.classname.geom.density,
+                    collides_as_is=bool(self.model.geom_contype[geom_id]),
+                )
+            )
+        if not (parts and collision_classes):
+            raise FruitPartNotFound(part_name=f"{body_name}_{FruitMaterial.FLESH}")
+        self.collision_class = collision_classes[0]
+        self.meshes[body_name] = sorted(mesh_names)
+        return parts
+
+    def paint_fruit(
+        self, *, body_name: str, look: FruitLook, parts: list[PaintedPart]
+    ) -> None:
+        look.add_textures(
+            spec=self.spec,
+            material_names={
+                painted.part.material: self.spec.find_default(
+                    painted.part.geom_class
+                ).geom.material
+                for painted in parts
+            },
+        )
+        surfaces = {
+            f"{body_name}_{painted.part.material}": painted.surface for painted in parts
+        }
+        for geom in self.spec.body(body_name).geoms:
+            if geom.name not in surfaces:
+                continue
+            unpainted = self.spec.mesh(geom.meshname)
+            inertia = unpainted.inertia
+            self.spec.delete(unpainted)
+            painted = surfaces[geom.name].add_mesh(spec=self.spec, name=geom.meshname)
+            painted.inertia = inertia
+        self.model, self.data = self.spec.recompile(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+
+    def soften_fruit(
+        self, *, body_name: str, mass: float, texture: FruitTexture
+    ) -> None:
+        """
+        Set the time constant and impedance of the contacts of the fruit's convex shapes
+        and of their default class; see :meth:`FruitSimulation.soften_fruit`.
+        """
+        time_constant = self.contact_time_constant(mass=mass, texture=texture)
+        geoms = [self.spec.find_default(self.collision_class).geom] + [
+            geom
+            for geom in self.spec.body(body_name).geoms
+            if geom.classname.name == self.collision_class
+        ]
+        for geom in geoms:
+            geom.solref = [time_constant, 1.0]
+            geom.solimp[:3] = [
+                self.contact_impedance,
+                self.crushed_impedance,
+                texture.texture.press_depth,
+            ]
+        self.model, self.data = self.spec.recompile(self.model, self.data)
+        mujoco.mj_forward(self.model, self.data)
+
+    def contact_time_constant(self, *, mass: float, texture: FruitTexture) -> float:
+        """
+        :param mass: The mass of a body of the fruit, in kilograms.
+        :param texture: How firm the fruit is.
+        :return: How fast in seconds the contacts of the body's convex shapes push it
+            back out, so that a steady press sinks into it as far per newton as the
+            standard press does into the whole fruit, however light the body; no faster
+            than :attr:`fastest_contact_steps` allow.
+        """
+        return max(
+            texture.contact_time_constant(mass=mass, impedance=self.contact_impedance),
+            self.fastest_contact_steps * self.time_step,
+        )
+
+    @property
+    def sliding_friction(self) -> float:
+        return float(self.spec.find_default(self.collision_class).geom.friction[0])
+
+    def part_colour(self, *, part: FruitPart) -> np.ndarray:
+        material = self.spec.find_default(part.geom_class).geom.material
+        return np.array(self.spec.material(material).rgba, dtype=float)
+
+    def collision_meshes(self, *, body_name: str) -> list[trimesh.Trimesh]:
+        body_id = self.body_id(body_name=body_name)
+        first_geom = self.model.body_geomadr[body_id]
+        return [
+            self.mesh_in_body_frame(geom_id=geom_id)
+            for geom_id in range(
+                first_geom, first_geom + self.model.body_geomnum[body_id]
+            )
+            if self.model.geom_contype[geom_id] or self.model.geom_conaffinity[geom_id]
+        ]
+
+    def mesh_in_body_frame(self, *, geom_id: int) -> trimesh.Trimesh:
+        """
+        :param geom_id: The id of a mesh geom of :attr:`model`.
+        :return: The geom's mesh in the frame of its body.
+        """
+        model = self.model
+        mesh_id = model.geom_dataid[geom_id]
+        vertices = model.mesh_vert[model.mesh_vertadr[mesh_id] :][
+            : model.mesh_vertnum[mesh_id]
+        ]
+        faces = model.mesh_face[model.mesh_faceadr[mesh_id] :][
+            : model.mesh_facenum[mesh_id]
+        ]
+        rotation = np.zeros(9)
+        mujoco.mju_quat2Mat(rotation, model.geom_quat[geom_id])
+        return trimesh.Trimesh(
+            vertices @ rotation.reshape(3, 3).T + model.geom_pos[geom_id], faces
+        )
+
+    # %% bodies
+
+    def body_id(self, *, body_name: str) -> int:
+        """
+        :param body_name: The name of a body.
+        :return: Its id in :attr:`model`; -1 if it has none.
+        """
+        return mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+
+    def body_pose(self, *, body_name: str) -> BodyPose:
+        """
+        See :meth:`FruitSimulation.body_pose`; the velocity is that of the body's free
+        joint.
+        """
+        body_id = self.body_id(body_name=body_name)
+        first_dof = self.model.body_dofadr[body_id]
+        velocity = (
+            self.data.qvel[first_dof : first_dof + 6].copy()
+            if self.model.body_jntnum[body_id] and self.model.body_dofnum[body_id] == 6
+            else np.zeros(6)
+        )
+        return BodyPose(
+            position=self.data.xpos[body_id].copy(),
+            quaternion=self.data.xquat[body_id].copy(),
+            velocity=velocity,
+        )
+
+    def centre_of_mass(self, *, body_name: str) -> np.ndarray:
+        return self.data.xipos[self.body_id(body_name=body_name)].copy()
+
+    def moves_freely(self, *, body_name: str) -> bool:
+        return bool(self.model.body_dofnum[self.body_id(body_name=body_name)] > 0)
+
+    def body_mass(self, *, body_name: str) -> float:
+        return float(self.model.body_mass[self.body_id(body_name=body_name)])
+
+    def linear_velocity(self, *, body_name: str) -> np.ndarray:
+        velocity = np.zeros(6)
+        mujoco.mj_objectVelocity(
+            self.model,
+            self.data,
+            mujoco.mjtObj.mjOBJ_BODY,
+            self.body_id(body_name=body_name),
+            velocity,
+            0,
+        )
+        return velocity[3:].copy()
+
+    def site_frame(self, *, site_name: str) -> Frame:
+        site_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, site_name)
+        if site_id < 0:
+            raise FruitPartNotFound(part_name=site_name)
+        return Frame(
+            position=self.data.site_xpos[site_id].copy(),
+            axes=self.data.site_xmat[site_id].reshape(3, 3).copy(),
+        )
+
+    def mocap_id(self, *, body_name: str) -> int:
+        """
+        :param body_name: The name of a body led by hand.
+        :return: Its index among the mocap bodies.
+        """
+        return int(self.model.body_mocapid[self.body_id(body_name=body_name)])
+
+    def led_body_pose(self, *, body_name: str) -> BodyPose:
+        mocap_id = self.mocap_id(body_name=body_name)
+        return BodyPose(
+            position=self.data.mocap_pos[mocap_id].copy(),
+            quaternion=self.data.mocap_quat[mocap_id].copy(),
+            velocity=np.zeros(6),
+        )
+
+    def move_led_body(
+        self, *, body_name: str, position: np.ndarray, quaternion: np.ndarray
+    ) -> None:
+        mocap_id = self.mocap_id(body_name=body_name)
+        self.data.mocap_pos[mocap_id] = position
+        self.data.mocap_quat[mocap_id] = quaternion
+
+    def put_free_body(self, *, body_name: str, pose: BodyPose) -> None:
+        joint_id = self.model.body_jntadr[self.body_id(body_name=body_name)]
+        first_position = self.model.jnt_qposadr[joint_id]
+        first_dof = self.model.jnt_dofadr[joint_id]
+        self.data.qpos[first_position : first_position + 3] = pose.position
+        self.data.qpos[first_position + 3 : first_position + 7] = pose.quaternion
+        self.data.qvel[first_dof : first_dof + 6] = pose.velocity
+
+    def apply_wrench(
+        self, *, body_name: str, force: np.ndarray, torque: np.ndarray
+    ) -> None:
+        body_id = self.body_id(body_name=body_name)
+        self.data.xfrc_applied[body_id, :3] += force
+        self.data.xfrc_applied[body_id, 3:] += torque
+
+    def clear_wrench(self, *, body_name: str) -> None:
+        body_id = self.body_id(body_name=body_name)
+        if body_id >= 0:
+            self.data.xfrc_applied[body_id] = 0.0
+
+    def contact_patches(self) -> list[ContactPatch]:
+        """
+        See :meth:`FruitSimulation.contact_patches`; one patch per pair of geoms,
+        however many contacts MuJoCo reports between them.
+        """
+        patches: dict[tuple[int, int], ContactPatch] = {}
+        force = np.zeros(6)
+        for contact_id in range(self.data.ncon):
+            contact = self.data.contact[contact_id]
+            mujoco.mj_contactForce(self.model, self.data, contact_id, force)
+            if force[0] <= 0:
+                continue
+            geoms = tuple(sorted(int(geom_id) for geom_id in contact.geom))
+            if geoms not in patches:
+                patches[geoms] = ContactPatch(
+                    body_names=frozenset(
+                        mujoco.mj_id2name(
+                            self.model,
+                            mujoco.mjtObj.mjOBJ_BODY,
+                            self.model.geom_bodyid[geom_id],
+                        )
+                        for geom_id in geoms
+                    )
+                )
+            patches[geoms].add_contact(force=float(force[0]), position=contact.pos)
+        return list(patches.values())
+
+    # %% changing the bodies
+
+    def add_piece_body(self, *, body: PieceBody) -> None:
+        """
+        Add a body with a mesh geom for each part and for each convex shape; see
+        :meth:`FruitSimulation.add_piece_body`.
+        """
+        distribution = body.distribution
+        inertia = distribution.inertia
+        added = self.spec.worldbody.add_body(
+            name=body.name,
+            pos=body.pose.position,
+            quat=body.pose.quaternion,
+            mass=distribution.mass,
+            ipos=distribution.centre,
+            fullinertia=[
+                inertia[0, 0],
+                inertia[1, 1],
+                inertia[2, 2],
+                inertia[0, 1],
+                inertia[0, 2],
+                inertia[1, 2],
+            ],
+            explicitinertial=True,
+        )
+        if not body.held:
+            added.add_freejoint(name=f"{body.name}_free")
+        surfaces = [
+            (
+                f"{body.name}_{painted.part.material}",
+                painted.part.geom_class,
+                painted.surface,
+            )
+            for painted in body.parts
+        ]
+        surfaces.extend(
+            (f"{body.name}_collision_{number}", self.collision_class, surface)
+            for number, surface in enumerate(body.collision_surfaces)
+        )
+        self.meshes[body.name] = []
+        for name, geom_class, surface in surfaces:
+            surface.add_mesh(spec=self.spec, name=name)
+            self.meshes[body.name].append(name)
+            added.add_geom(
+                self.spec.find_default(geom_class),
+                name=name,
+                type=mujoco.mjtGeom.mjGEOM_MESH,
+                meshname=name,
+            )
+        if body.texture is None:
+            return
+        time_constant = self.contact_time_constant(
+            mass=distribution.mass, texture=body.texture
+        )
+        for geom in added.geoms:
+            if geom.classname.name == self.collision_class:
+                geom.solref = [time_constant, 1.0]
+
+    def remove_body(self, *, body_name: str) -> None:
+        self.spec.delete(self.spec.body(body_name))
+        for mesh_name in self.meshes.pop(body_name, []):
+            self.spec.delete(self.spec.mesh(mesh_name))
+
+    def hold_bodies(self, *, body_names: list[str]) -> None:
+        for body_name in body_names:
+            if self.model.body_jntnum[self.body_id(body_name=body_name)] == 0:
+                continue
+            pose = self.body_pose(body_name=body_name)
+            body = self.spec.body(body_name)
+            body.pos = pose.position
+            body.quat = pose.quaternion
+            for joint in body.joints:
+                self.spec.delete(joint)
+
+    def grip_bodies(self, *, body_names: list[str]) -> None:
+        for body_name in body_names:
+            self.spec.body(body_name).mocap = True
+        self.hold_bodies(body_names=body_names)
+
+    def release_bodies(self, *, body_names: list[str]) -> None:
+        for body_name in body_names:
+            if self.model.body_jntnum[self.body_id(body_name=body_name)] != 0:
+                continue
+            body = self.spec.body(body_name)
+            body.mocap = False
+            body.add_freejoint(name=f"{body_name}_free")
+
+    def add_adhesion(self, *, adhesion: Adhesion) -> None:
+        weld = [*adhesion.anchor, *adhesion.anchor, 1.0, 0.0, 0.0, 0.0, 1.0]
+        self.spec.add_equality(
+            type=mujoco.mjtEq.mjEQ_WELD,
+            objtype=mujoco.mjtObj.mjOBJ_BODY,
+            name=adhesion.name,
+            name1=adhesion.held,
+            name2=adhesion.holder,
+            data=np.pad(weld, (0, mujoco.mjNEQDATA - len(weld))),
+            solref=[adhesion.time_constant, 1.0],
+        )
+        self.spec.add_exclude(
+            name=adhesion.name, bodyname1=adhesion.held, bodyname2=adhesion.holder
+        )
+
+    def remove_adhesion(self, *, adhesion: Adhesion) -> None:
+        weld_id = mujoco.mj_name2id(
+            self.model, mujoco.mjtObj.mjOBJ_EQUALITY, adhesion.name
+        )
+        if weld_id >= 0:
+            self.data.eq_active[weld_id] = False
+        self.spec.delete(self.spec.equality(adhesion.name))
+        self.spec.delete(self.spec.exclude(adhesion.name))
+
+    def adhesion_load(self, *, adhesion: Adhesion) -> Wrench:
+        weld_id = mujoco.mj_name2id(
+            self.model, mujoco.mjtObj.mjOBJ_EQUALITY, adhesion.name
+        )
+        data = self.data
+        rows = (data.efc_type[: data.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (
+            data.efc_id[: data.nefc] == weld_id
+        )
+        load = np.zeros(6)
+        forces = data.efc_force[: data.nefc][rows]
+        load[: len(forces)] = forces
+        return Wrench(force=load[:3], torque=load[3:])
+
+    def add_hinge(
+        self,
+        *,
+        first: str,
+        second: str,
+        anchors: list[np.ndarray],
+        time_constant: float,
+    ) -> None:
+        """
+        Join the bodies by one connect equality per anchor; see
+        :meth:`FruitSimulation.add_hinge`.
+        """
+        for anchor in anchors:
+            self.spec.add_equality(
+                type=mujoco.mjtEq.mjEQ_CONNECT,
+                objtype=mujoco.mjtObj.mjOBJ_BODY,
+                name1=first,
+                name2=second,
+                data=np.pad([*anchor, *anchor], (0, mujoco.mjNEQDATA - 6)),
+                solref=[time_constant, 1.0],
+            )
+        self.spec.add_exclude(bodyname1=first, bodyname2=second)
+
+    def hinge_anchors(self, *, first: str, second: str) -> list[np.ndarray]:
+        model = self.model
+        body_ids = (self.body_id(body_name=first), self.body_id(body_name=second))
+        return [
+            model.eq_data[equality][:3].copy()
+            for equality in range(model.neq)
+            if model.eq_type[equality] == mujoco.mjtEq.mjEQ_CONNECT
+            and (model.eq_obj1id[equality], model.eq_obj2id[equality]) == body_ids
+        ]
+
+    def commit_changes(self, *, placed: dict[str, BodyPose]) -> None:
+        """
+        Compile :attr:`spec` into a new :attr:`model` and :attr:`data` that carry on
+        from the old state; see :meth:`FruitSimulation.commit_changes`.
+        """
+        self.model, self.data = self.spec.recompile(self.model, self.data)
+        self.data.eq_active[:] = self.model.eq_active0
+        for body_name, pose in placed.items():
+            if self.moves_freely(body_name=body_name):
+                self.put_free_body(body_name=body_name, pose=pose)
+        mujoco.mj_forward(self.model, self.data)
+
+    def open_viewer(self, *, camera_target: np.ndarray) -> MuJoCoViewer:
+        return MuJoCoViewer(simulation=self, camera_target=camera_target)
+
+
+# %% the viewer
+
+
+@dataclass(kw_only=True)
+class MuJoCoViewer(SimulationViewer):
+    """
+    MuJoCo's passive viewer, showing a fruit's simulation.
+
+    .. warning:: Only one may be open at a time: a second one crashes the process.
+    """
+
+    simulation: MuJoCoFruitSimulation
+    """
+    The simulation shown.
+    """
+
+    camera_target: np.ndarray
+    """
+    The point the camera looks at, in metres.
+    """
+
+    camera_distance: float = 0.6
+    """
+    Distance of the camera from :attr:`camera_target`, in metres.
+    """
+
+    camera_azimuth: float = 120.0
+    """
+    Direction the camera looks from, about the vertical, in degrees.
+    """
+
+    camera_elevation: float = -30.0
+    """
+    Angle the camera looks down at, in degrees.
+    """
+
+    poll_interval: float = 0.01
+    """
+    Time between checks whether a closed window is gone, in seconds.
+    """
+
+    handle: mujoco.viewer.Handle = field(init=False)
+    """
+    The viewer's window.
+    """
+
+    shown_model: mujoco.MjModel = field(init=False)
+    """
+    The model the window shows.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Open the window and point the camera at :attr:`camera_target`.
+        """
+        self.handle = mujoco.viewer.launch_passive(
+            self.simulation.model, self.simulation.data
+        )
+        self.shown_model = self.simulation.model
+        self.handle.cam.lookat = self.camera_target
+        self.handle.cam.distance = self.camera_distance
+        self.handle.cam.azimuth = self.camera_azimuth
+        self.handle.cam.elevation = self.camera_elevation
+
+    def is_open(self) -> bool:
+        return self.handle.is_running()
+
+    def show_changes(self) -> None:
+        if not self.is_open() or self.shown_model is self.simulation.model:
+            return
+        self.handle._sim().load(self.simulation.model, self.simulation.data, "")
+        self.shown_model = self.simulation.model
+
+    def draw(self) -> None:
+        self.handle.sync()
+
+    def close(self) -> None:
+        """
+        Close the window and wait until it is gone, as Python exiting while it still
+        draws crashes the process.
+        """
+        self.handle.close()
+        while self.handle._sim() is not None:
+            time.sleep(self.poll_interval)

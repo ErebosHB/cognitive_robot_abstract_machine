@@ -1,6 +1,6 @@
 """
-What every demonstration with the solid avocado shares: the scene, a knife on a mocap
-body, the viewer, halving the avocado round its pit and laying pieces aside.
+What every demonstration with the solid avocado shares: the scene, a knife led by hand,
+the viewer, halving the avocado round its pit and laying pieces aside.
 """
 
 from __future__ import annotations
@@ -10,12 +10,8 @@ import time
 from abc import ABC, abstractmethod
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from enum import StrEnum
-from pathlib import Path
 
 import manifold3d
-import mujoco
-import mujoco.viewer
 import numpy as np
 from fruit.appearance import AvocadoAppearance
 from fruit.cutting import BodyPose, CuttableFruit, FruitPiece, KnifeBlade
@@ -23,105 +19,23 @@ from fruit.fruit_material import FruitMaterial
 from fruit.knife_strokes import KnifeStroke, StrokeAroundPit
 from fruit.random_pit import RandomPit
 from fruit.resistance import CuttingResistance, MaterialResistance
+from fruit.simulation import FruitSimulation, SimulationViewer
 from fruit.texture import AvocadoTexture, FruitTexture
 from integrations.fruit_world import FruitWorld
-from krrood.patterns.path_enumeration import PathEnumeration
 from scipy.spatial.transform import Rotation
 from typing_extensions import Iterator
 
-from demos.exceptions import FruitNotCut, UnstableSimulation
-
-# %% names
-
-
-class SceneFile(PathEnumeration):
-    """
-    The files the scene is built from, in this repository.
-    """
-
-    SOLID_AVOCADO = (
-        Path(__file__).resolve().parents[3]
-        / "resources"
-        / "objects"
-        / "solid_avocado"
-        / "model.xml"
-    )
-    """
-    The avocado of three solid parts.
-    """
-
-    STUDIO = Path(__file__).resolve().parents[1] / "resources" / "studio.xml"
-    """
-    The sky, floor, lights and materials the scene is shown with.
-    """
-
-
-class SceneName(StrEnum):
-    """
-    The named things of the scene.
-    """
-
-    AVOCADO = "avocado"
-    """
-    The body of the whole avocado, as its model names it.
-    """
-
-    KNIFE = "knife"
-    """
-    The mocap body of the knife.
-    """
-
-    BLADE_EDGE = "knife_blade_edge"
-    """
-    The site in the middle of the knife's cutting edge.
-    """
-
-    BLADE = "knife_blade"
-    """
-    The geom of the knife's blade.
-    """
-
-    HANDLE = "knife_handle"
-    """
-    The geom of the knife's handle.
-    """
-
-    BOARD = "cutting_board"
-    """
-    The geom of the cutting board.
-    """
-
-    SCENERY = "scenery"
-    """
-    The body of the studio that holds its floor and lights.
-    """
-
-    STUDIO_PREFIX = "studio_"
-    """
-    What the names of the studio's parts begin with in the scene.
-    """
-
-
-class StudioMaterial(StrEnum):
-    """
-    The materials of the studio, as named in the scene.
-    """
-
-    WOOD = "studio_wood"
-    """
-    The cutting board's.
-    """
-
-    STEEL = "studio_steel"
-    """
-    The knife's blade's, the poles' and the spoon's.
-    """
-
-    HANDLE = "studio_handle"
-    """
-    The knife's handle's.
-    """
-
+from demos.exceptions import FruitNotCut
+from demos.mujoco_studio import MuJoCoStudio
+from demos.studio import (
+    LedTool,
+    SceneName,
+    Studio,
+    StudioBox,
+    StudioMaterial,
+    StudioScene,
+    StudioShape,
+)
 
 # %% what a stroke cuts off
 
@@ -154,7 +68,12 @@ class CutOff:
 @dataclass(kw_only=True)
 class SolidAvocadoDemonstration(ABC):
     """
-    A knife on a mocap body works on the solid avocado above a cutting board.
+    A knife led by hand works on the solid avocado above a cutting board.
+    """
+
+    studio: Studio = field(default_factory=MuJoCoStudio)
+    """
+    Builds the scene in the simulator the demonstration runs in.
     """
 
     headless: bool = False
@@ -235,7 +154,8 @@ class SolidAvocadoDemonstration(ABC):
 
     viewer_poll_interval: float = 0.01
     """
-    Time between checks whether a closed viewer's window is gone, in seconds.
+    Time between draws of the viewer while it stays open after the last step, in
+    seconds.
     """
 
     tool_speed: float = 0.1
@@ -283,8 +203,8 @@ class SolidAvocadoDemonstration(ABC):
 
     texture: AvocadoTexture | None = field(default_factory=AvocadoTexture)
     """
-    How the avocado's texture follows its ripeness; None for an avocado that resists
-    no tool, sticks nowhere and bruises nowhere.
+    How the avocado's texture follows its ripeness; None for an avocado that resists no
+    tool, sticks nowhere and bruises nowhere.
     """
 
     firmness: float | None = None
@@ -304,8 +224,8 @@ class SolidAvocadoDemonstration(ABC):
 
     fruit_world: FruitWorld | None = field(default_factory=FruitWorld)
     """
-    The pieces as a semantic digital twin world kept in step with the simulation;
-    None keeps none.
+    The pieces as a semantic digital twin world kept in step with the simulation; None
+    keeps none.
     """
 
     world_update_interval: float = 0.05
@@ -316,6 +236,11 @@ class SolidAvocadoDemonstration(ABC):
     camera_target: tuple[float, float, float] = (0.0, 0.0, 0.05)
     """
     The point the viewer's camera looks at, in metres.
+    """
+
+    simulation: FruitSimulation = field(init=False)
+    """
+    The simulation of the scene.
     """
 
     fruit: CuttableFruit = field(init=False)
@@ -338,14 +263,9 @@ class SolidAvocadoDemonstration(ABC):
     The largest force each of :attr:`resistances` has put up so far, in newtons.
     """
 
-    viewer: mujoco.viewer.Handle | None = field(init=False, default=None)
+    viewer: SimulationViewer | None = field(init=False, default=None)
     """
     The viewer, if one is open.
-    """
-
-    shown_model: mujoco.MjModel | None = field(init=False, default=None)
-    """
-    The model the viewer shows, if one is open.
     """
 
     simulated_time: float = field(init=False, default=0.0)
@@ -376,55 +296,17 @@ class SolidAvocadoDemonstration(ABC):
         """
         if self.pit_seed is None:
             self.pit_seed = int(np.random.default_rng().integers(2**31))
-        spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))
-        if self.random_pit is not None:
-            self.random_pit.apply_to(
-                spec=spec, body_name=SceneName.AVOCADO, seed=self.pit_seed
+        self.simulation = self.studio.build(
+            scene=StudioScene(
+                avocado_pose=self.avocado_placement(),
+                shapes=self.fixed_shapes(),
+                tools=self.led_tools(),
+                pit_seed=self.pit_seed,
+                random_pit=self.random_pit,
             )
-        spec.option.enableflags |= mujoco.mjtEnableBit.mjENBL_SLEEP
-        studio = mujoco.MjSpec.from_file(str(SceneFile.STUDIO))
-        spec.worldbody.add_frame().attach_body(
-            studio.body(SceneName.SCENERY), SceneName.STUDIO_PREFIX, ""
         )
-        length, width, thickness = self.board_size
-        spec.worldbody.add_geom(
-            name=SceneName.BOARD,
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            size=[length / 2, width / 2, thickness / 2],
-            pos=[0, 0, thickness / 2],
-            material=StudioMaterial.WOOD,
-            friction=[0.9, 0.01, 0.001],
-        )
-        self.place_avocado(avocado=spec.body(SceneName.AVOCADO))
-        self.add_equipment(spec=spec)
-        edge_length, height, blade_thickness = self.blade_size
-        knife = spec.worldbody.add_body(
-            name=SceneName.KNIFE, mocap=True, pos=[0, 0, 1.0]
-        )
-        knife.add_site(name=SceneName.BLADE_EDGE)
-        knife.add_geom(
-            name=SceneName.BLADE,
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            size=[edge_length / 2, height / 2, blade_thickness / 2],
-            pos=[0, height / 2, 0],
-            material=StudioMaterial.STEEL,
-            contype=0,
-            conaffinity=0,
-        )
-        knife.add_geom(
-            name=SceneName.HANDLE,
-            type=mujoco.mjtGeom.mjGEOM_BOX,
-            size=[0.055, 0.012, 0.009],
-            pos=[-edge_length / 2 - 0.055, height - 0.012, 0],
-            material=StudioMaterial.HANDLE,
-            contype=0,
-            conaffinity=0,
-        )
-        model = spec.compile()
         self.fruit = CuttableFruit(
-            spec=spec,
-            model=model,
-            data=mujoco.MjData(model),
+            simulation=self.simulation,
             body_name=SceneName.AVOCADO,
             holders=self.holders(),
             texture=self.fruit_texture(),
@@ -491,8 +373,11 @@ class SolidAvocadoDemonstration(ABC):
         """
         with ExitStack() as closing:
             closing.callback(self.close_viewer)
+            if not self.headless:
+                self.viewer = self.simulation.open_viewer(
+                    camera_target=np.array(self.camera_target)
+                )
             self.playback_start = time.time()
-            self.show_model()
             self.simulate(duration=self.rest_duration)
             self.whole_fruit = self.fruit.pose_of(piece=self.fruit.pieces[0])
             yield
@@ -500,10 +385,10 @@ class SolidAvocadoDemonstration(ABC):
             closing_time = time.time() + self.linger_duration
             while (
                 self.viewer is not None
-                and self.viewer.is_running()
+                and self.viewer.is_open()
                 and time.time() < closing_time
             ):
-                self.viewer.sync()
+                self.viewer.draw()
                 time.sleep(self.viewer_poll_interval)
 
     # %% the scene
@@ -554,19 +439,55 @@ class SolidAvocadoDemonstration(ABC):
         ]
 
     @abstractmethod
-    def place_avocado(self, *, avocado: mujoco.MjsBody) -> None:
+    def avocado_placement(self) -> BodyPose:
         """
-        :param avocado: The body of the whole avocado, whose frame has its origin at the
-            base and its z axis along the long axis to the stem; set its pose.
+        :return: Where the whole avocado's body starts, its frame's origin at the base
+            and its z axis along the long axis to the stem; at rest.
         """
 
-    def add_equipment(self, *, spec: mujoco.MjSpec) -> None:
+    def fixed_shapes(self) -> list[StudioShape]:
         """
-        Add what the demonstration needs besides the board, the avocado and the knife;
-        nothing by default.
+        :return: The shapes fixed in the world: the cutting board.
+        """
+        length, width, thickness = self.board_size
+        return [
+            StudioBox(
+                name=SceneName.BOARD,
+                half_size=(length / 2, width / 2, thickness / 2),
+                centre=(0.0, 0.0, thickness / 2),
+                material=StudioMaterial.WOOD,
+                friction=(0.9, 0.01, 0.001),
+            )
+        ]
 
-        :param spec: The scene.
+    def led_tools(self) -> list[LedTool]:
         """
+        :return: The tools led by hand: the knife, far above the board.
+        """
+        edge_length, height, blade_thickness = self.blade_size
+        return [
+            LedTool(
+                name=SceneName.KNIFE,
+                position=(0.0, 0.0, 1.0),
+                site_names=[SceneName.BLADE_EDGE],
+                shapes=[
+                    StudioBox(
+                        name=SceneName.BLADE,
+                        half_size=(edge_length / 2, height / 2, blade_thickness / 2),
+                        centre=(0.0, height / 2, 0.0),
+                        material=StudioMaterial.STEEL,
+                        collides=False,
+                    ),
+                    StudioBox(
+                        name=SceneName.HANDLE,
+                        half_size=(0.055, 0.012, 0.009),
+                        centre=(-edge_length / 2 - 0.055, height - 0.012, 0.0),
+                        material=StudioMaterial.HANDLE,
+                        collides=False,
+                    ),
+                ],
+            )
+        ]
 
     def holders(self) -> list[manifold3d.Manifold]:
         """
@@ -577,28 +498,6 @@ class SolidAvocadoDemonstration(ABC):
 
     # %% moving tools
 
-    def mocap_id(self, *, body_name: str) -> int:
-        """
-        :param body_name: The name of a mocap body.
-        :return: Its index among the mocap bodies.
-        """
-        model = self.fruit.model
-        return model.body_mocapid[
-            mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        ]
-
-    def move_mocap(
-        self, *, body_name: str, position: np.ndarray, quaternion: np.ndarray
-    ) -> None:
-        """
-        :param body_name: The name of a mocap body.
-        :param position: Where its frame goes, in the world, in metres.
-        :param quaternion: Its orientation, scalar first.
-        """
-        mocap_id = self.mocap_id(body_name=body_name)
-        self.fruit.data.mocap_pos[mocap_id] = position
-        self.fruit.data.mocap_quat[mocap_id] = quaternion
-
     def glide(
         self,
         *,
@@ -608,27 +507,24 @@ class SolidAvocadoDemonstration(ABC):
         speed: float,
     ) -> None:
         """
-        Move a mocap body in a straight line into a pose, turning it on the way.
+        Move a body led by hand in a straight line into a pose, turning it on the way.
 
-        :param body_name: The name of the mocap body.
+        :param body_name: The name of the body.
         :param position: Where its frame goes, in the world, in metres.
         :param quaternion: Its orientation there, scalar first.
         :param speed: How fast it moves, in metres per second.
         """
-        data = self.fruit.data
-        mocap_id = self.mocap_id(body_name=body_name)
-        start = data.mocap_pos[mocap_id].copy()
-        start_rotation = Rotation.from_quat(
-            data.mocap_quat[mocap_id], scalar_first=True
-        )
+        start_pose = self.simulation.led_body_pose(body_name=body_name)
+        start = start_pose.position
+        start_rotation = Rotation.from_quat(start_pose.quaternion, scalar_first=True)
         turn = (
             Rotation.from_quat(quaternion, scalar_first=True) * start_rotation.inv()
         ).as_rotvec()
         distance = float(np.linalg.norm(position - start))
-        steps = max(1, round(distance / speed / self.fruit.model.opt.timestep))
+        steps = max(1, round(distance / speed / self.simulation.time_step))
         for step in range(1, steps + 1):
             progress = step / steps
-            self.move_mocap(
+            self.simulation.move_led_body(
                 body_name=body_name,
                 position=start + progress * (position - start),
                 quaternion=(
@@ -641,50 +537,29 @@ class SolidAvocadoDemonstration(ABC):
         """
         Lift the knife straight up out of the way.
         """
-        data = self.fruit.data
-        mocap_id = self.mocap_id(body_name=SceneName.KNIFE)
+        knife = self.simulation.led_body_pose(body_name=SceneName.KNIFE)
         self.glide(
             body_name=SceneName.KNIFE,
-            position=data.mocap_pos[mocap_id] + np.array([0.0, 0.0, self.knife_lift]),
-            quaternion=data.mocap_quat[mocap_id].copy(),
+            position=knife.position + np.array([0.0, 0.0, self.knife_lift]),
+            quaternion=knife.quaternion,
             speed=self.tool_speed,
         )
 
     # %% the viewer
 
-    def show_model(self) -> None:
+    def show_changes(self) -> None:
         """
-        Show the fruit's current model in the viewer's window, from the same point of
-        view as before; a model already shown is not loaded again.
+        Show the viewer, if one is open, the scene as it is after a change.
         """
-        if self.headless:
-            return
-        if self.viewer is None:
-            self.viewer = mujoco.viewer.launch_passive(
-                self.fruit.model, self.fruit.data
-            )
-            self.shown_model = self.fruit.model
-            self.playback_start = time.time()
-            self.viewer.cam.lookat = self.camera_target
-            self.viewer.cam.distance = 0.6
-            self.viewer.cam.azimuth = 120
-            self.viewer.cam.elevation = -30
-            return
-        if not self.viewer.is_running() or self.shown_model is self.fruit.model:
-            return
-        self.viewer._sim().load(self.fruit.model, self.fruit.data, "")
-        self.shown_model = self.fruit.model
+        if self.viewer is not None:
+            self.viewer.show_changes()
 
     def close_viewer(self) -> None:
         """
-        Close the viewer, if one is open, and wait until its window is gone, as Python
-        exiting while the window still draws crashes the process.
+        Close the viewer, if one is open.
         """
-        if self.viewer is None:
-            return
-        self.viewer.close()
-        while self.viewer._sim() is not None:
-            time.sleep(self.viewer_poll_interval)
+        if self.viewer is not None:
+            self.viewer.close()
 
     # %% simulating
 
@@ -695,25 +570,22 @@ class SolidAvocadoDemonstration(ABC):
         :attr:`fruit_world` up to date once :attr:`world_update_interval` has passed,
         and show the step.
 
-        :raises UnstableSimulation: If MuJoCo reports diverging accelerations.
+        :raises UnstableSimulation: If the simulation reports diverging accelerations.
         """
         for number, resistance in enumerate(self.resistances):
             force = float(np.linalg.norm(resistance.apply()))
             self.largest_tool_forces[number] = max(
                 self.largest_tool_forces[number], force
             )
-        data = self.fruit.data
-        mujoco.mj_step(self.fruit.model, data)
+        self.simulation.step()
         if self.fruit.break_adhesions():
-            self.show_model()
+            self.show_changes()
         self.fruit.record_bruises()
-        if data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
-            raise UnstableSimulation(simulation_time=data.time)
-        self.simulated_time += self.fruit.model.opt.timestep
+        self.simulated_time += self.simulation.time_step
         if self.simulated_time - self.world_updated_at >= self.world_update_interval:
             self.update_fruit_world()
         if self.viewer is not None:
-            self.viewer.sync()
+            self.viewer.draw()
         elif not self.paced:
             return
         shown_at = self.playback_start + self.simulated_time / self.playback_speed
@@ -732,7 +604,7 @@ class SolidAvocadoDemonstration(ABC):
         """
         :param duration: How long to simulate, in seconds.
         """
-        for _ in range(round(duration / self.fruit.model.opt.timestep)):
+        for _ in range(round(duration / self.simulation.time_step)):
             self.step()
 
     # %% cutting
@@ -741,12 +613,13 @@ class SolidAvocadoDemonstration(ABC):
         """
         :return: How far in metres the knife moves in one simulation step.
         """
-        return self.stroke_speed * self.fruit.model.opt.timestep
+        return self.stroke_speed * self.simulation.time_step
 
     def cut_along(self, *, stroke: KnifeStroke) -> list[CutOff]:
         """
-        Make a stroke with the knife. It cuts each piece once: what it has cut off may
-        shift against the blade without being cut again.
+        Make a stroke with the knife.
+
+        It cuts each piece once: what it has cut off may shift against the blade without being cut again.
 
         :param stroke: The stroke, given in the frame of :attr:`whole_fruit`.
         :return: The pieces the stroke made that are still whole.
@@ -759,7 +632,7 @@ class SolidAvocadoDemonstration(ABC):
         for blade_pose in stroke.blade_path(
             demonstration=self, fruit_pose=self.whole_fruit
         ):
-            self.move_mocap(
+            self.simulation.move_led_body(
                 body_name=SceneName.KNIFE,
                 position=blade_pose.edge,
                 quaternion=blade_pose.quaternion(),
@@ -781,13 +654,13 @@ class SolidAvocadoDemonstration(ABC):
                         on_normal_side=on_normal_side,
                     )
                 )
-            self.show_model()
+            self.show_changes()
         return [entry for entry in cut_off if entry.piece in fruit.pieces]
 
     def halve(self) -> FruitPiece:
         """
-        Halve the avocado round the pit, put the knife away, lay the upper half aside cut
-        face up and take the pit out.
+        Halve the avocado round the pit, put the knife away, lay the upper half aside
+        cut face up and take the pit out.
 
         :return: The lower half, which the pit has left.
         :raises FruitNotCut: If the stroke leaves the avocado whole.
@@ -810,10 +683,11 @@ class SolidAvocadoDemonstration(ABC):
             piece=fruit.piece_with(material=FruitMaterial.PIT),
             material=FruitMaterial.PIT,
         )
-        self.show_model()
+        self.show_changes()
         self.lay_aside(
             piece=pit,
-            offset=self.pit_place - self.centre_of_mass(piece=pit),
+            offset=self.pit_place
+            - self.simulation.centre_of_mass(body_name=pit.body_name),
             face_normal=None,
         )
         self.simulate(duration=self.rest_duration)
@@ -826,13 +700,6 @@ class SolidAvocadoDemonstration(ABC):
         )
 
     # %% laying pieces aside
-
-    def centre_of_mass(self, *, piece: FruitPiece) -> np.ndarray:
-        """
-        :param piece: A piece of the avocado.
-        :return: Its centre of mass in the world, in metres.
-        """
-        return self.fruit.data.xipos[self.fruit.body_id(piece=piece)].copy()
 
     def lay_aside(
         self, *, piece: FruitPiece, offset: np.ndarray, face_normal: np.ndarray | None
@@ -858,7 +725,9 @@ class SolidAvocadoDemonstration(ABC):
         relative = (piece.outline.vertices - piece.mass_distribution().centre) @ (
             turn.as_matrix() @ pose.rotation()
         ).T
-        end = self.centre_of_mass(piece=piece) + np.array([offset[0], offset[1], 0.0])
+        end = self.simulation.centre_of_mass(body_name=piece.body_name) + np.array(
+            [offset[0], offset[1], 0.0]
+        )
         end[2] = self.board_size[2] + self.drop_height - relative[:, 2].min()
         self.carry(
             piece=piece,
@@ -882,33 +751,31 @@ class SolidAvocadoDemonstration(ABC):
         fruit = self.fruit
         if fruit.is_held(piece=piece):
             fruit.release(pieces=[piece])
-            self.show_model()
+            self.show_changes()
         start_rotation = Rotation.from_quat(
             fruit.pose_of(piece=piece).quaternion, scalar_first=True
         )
-        start = self.centre_of_mass(piece=piece)
+        start = self.simulation.centre_of_mass(body_name=piece.body_name)
         turn = (
             Rotation.from_quat(quaternion, scalar_first=True) * start_rotation.inv()
         ).as_rotvec()
         body_centre = piece.mass_distribution().centre
         reach = np.linalg.norm(piece.outline.vertices - body_centre, axis=1).max()
         carried = max(start[2], centre[2]) + max(self.lift_height, reach)
-        steps = round(self.lay_aside_duration / fruit.model.opt.timestep)
+        steps = round(self.lay_aside_duration / self.simulation.time_step)
         for step in range(1, steps + 1):
             position, across = self.carried_position(
                 start=start, end=centre, carried=carried, progress=step / steps
             )
             turned = Rotation.from_rotvec(across * turn) * start_rotation
-            joint = fruit.model.body_jntadr[fruit.body_id(piece=piece)]
-            first_position = fruit.model.jnt_qposadr[joint]
-            first_dof = fruit.model.jnt_dofadr[joint]
-            fruit.data.qpos[first_position : first_position + 3] = (
-                position - turned.as_matrix() @ body_centre
+            self.simulation.put_free_body(
+                body_name=piece.body_name,
+                pose=BodyPose(
+                    position=position - turned.as_matrix() @ body_centre,
+                    quaternion=turned.as_quat(scalar_first=True),
+                    velocity=np.zeros(6),
+                ),
             )
-            fruit.data.qpos[first_position + 3 : first_position + 7] = turned.as_quat(
-                scalar_first=True
-            )
-            fruit.data.qvel[first_dof : first_dof + 6] = 0.0
             self.step()
 
     @staticmethod

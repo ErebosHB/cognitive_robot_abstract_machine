@@ -9,13 +9,11 @@ from abc import ABC
 from dataclasses import dataclass
 
 import manifold3d
-import mujoco
 import numpy as np
+from fruit.cutting import BodyPose
 
-from demos.solid_avocado_demonstration import (
-    SolidAvocadoDemonstration,
-    StudioMaterial,
-)
+from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.studio import StudioCapsule, StudioMaterial, StudioShape
 
 # %% the held avocado
 
@@ -59,22 +57,33 @@ class HeldAvocadoDemonstration(SolidAvocadoDemonstration, ABC):
     The point the viewer's camera looks at, in metres: the held avocado.
     """
 
-    def place_avocado(self, *, avocado: mujoco.MjsBody) -> None:
-        avocado.pos = [-self.fruit_length / 2, 0, self.board_size[2] + self.axis_height]
-        avocado.quat = [np.sqrt(0.5), 0, np.sqrt(0.5), 0]
+    def avocado_placement(self) -> BodyPose:
+        return BodyPose(
+            position=np.array(
+                [-self.fruit_length / 2, 0.0, self.board_size[2] + self.axis_height]
+            ),
+            quaternion=np.array([np.sqrt(0.5), 0.0, np.sqrt(0.5), 0.0]),
+            velocity=np.zeros(6),
+        )
 
-    def add_equipment(self, *, spec: mujoco.MjSpec) -> None:
+    def fixed_shapes(self) -> list[StudioShape]:
         """
-        Add the poles, standing on the board.
+        :return: The shapes of :meth:`SolidAvocadoDemonstration.fixed_shapes`, and the
+            poles standing on the board.
         """
-        for start, end in self.pole_ends():
-            spec.worldbody.add_geom(
-                type=mujoco.mjtGeom.mjGEOM_CAPSULE,
-                fromto=[*start, *end],
-                size=[self.pole_radius, 0, 0],
-                material=StudioMaterial.STEEL,
-                friction=[0.6, 0.01, 0.001],
-            )
+        return [
+            *super().fixed_shapes(),
+            *(
+                StudioCapsule(
+                    start=start,
+                    end=end,
+                    radius=self.pole_radius,
+                    material=StudioMaterial.STEEL,
+                    friction=(0.6, 0.01, 0.001),
+                )
+                for start, end in self.pole_ends()
+            ),
+        ]
 
     def holders(self) -> list[manifold3d.Manifold]:
         """

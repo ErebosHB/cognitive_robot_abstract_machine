@@ -87,7 +87,7 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
                 piece=fruit.piece_with(material=FruitMaterial.FLESH),
                 material=FruitMaterial.SKIN,
             )
-            self.show_model()
+            self.show_changes()
             loose = sorted(
                 (
                     piece
@@ -97,7 +97,9 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
                         piece=piece, pose=fruit.pose_of(piece=piece)
                     )
                 ),
-                key=lambda piece: -self.centre_of_mass(piece=piece)[2],
+                key=lambda piece: (
+                    -self.simulation.centre_of_mass(body_name=piece.body_name)[2]
+                ),
             )
             peeled = loose[: self.peeled_strips]
             for number, strip in enumerate(peeled):
@@ -132,11 +134,11 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
             ],
         )
         self.fruit.grip(pieces=segments)
-        self.show_model()
+        self.show_changes()
         hinged = HingedStrip.from_segments(fruit=self.fruit, segments=segments)
         hinge_count = len(hinged.flat_angles)
         from_stem = hinge_count - 1 - np.arange(hinge_count)
-        steps = round(self.peel_duration / self.fruit.model.opt.timestep)
+        steps = round(self.peel_duration / self.simulation.time_step)
         for step in range(1, steps + 1):
             straightened = np.clip(
                 (step / steps * hinge_count - from_stem) / 2, 0.0, 1.0
@@ -178,7 +180,7 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
         )
         turn = Rotation.from_matrix(rotation).as_rotvec()
         carried = max(centre[2], end[2]) + self.lift_height
-        steps = round(self.lay_aside_duration / self.fruit.model.opt.timestep)
+        steps = round(self.lay_aside_duration / self.simulation.time_step)
         for step in range(1, steps + 1):
             position, across = self.carried_position(
                 start=centre, end=end, carried=carried, progress=step / steps
@@ -194,7 +196,7 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
             )
             self.step()
         self.fruit.release(pieces=segments)
-        self.show_model()
+        self.show_changes()
         self.simulate(duration=self.rest_duration)
 
     def move_segments(
@@ -219,7 +221,7 @@ class SkinPeelingDemonstration(HeldAvocadoDemonstration):
         for segment, (turned, moved) in zip(
             hinged.segments, hinged.placements(straightened=straightened)
         ):
-            self.move_mocap(
+            self.simulation.move_led_body(
                 body_name=segment.body_name,
                 position=rotation @ (turned @ start.position + moved) + translation,
                 quaternion=Rotation.from_matrix(

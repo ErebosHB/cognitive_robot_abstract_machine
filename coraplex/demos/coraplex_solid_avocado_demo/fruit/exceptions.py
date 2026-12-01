@@ -1,5 +1,6 @@
 """
-The errors the solid fruit model raises when a part, mesh, hinge or pit is invalid.
+The errors the solid fruit model raises when a part, mesh, hinge or pit is invalid, or
+its simulation becomes unstable.
 """
 
 from __future__ import annotations
@@ -14,16 +15,16 @@ from krrood.exceptions import DataclassException
 @dataclass(kw_only=True)
 class FruitPartNotFound(DataclassException):
     """
-    Raised when a part of the fruit is missing from the MuJoCo model.
+    Raised when a part of the fruit is missing from its simulation's scene.
     """
 
     part_name: str
     """
-    The full MuJoCo name of the missing part, prefix included.
+    The full name of the missing part in the scene, prefix included.
     """
 
     def error_message(self) -> str:
-        return f"The MuJoCo model has no part named {self.part_name}."
+        return f"The scene has no part named {self.part_name}."
 
     def suggest_correction(self) -> str:
         return "Name the fruit's body and its parts as the fruit's model does, with the prefix it was attached with."
@@ -108,3 +109,24 @@ class PitDoesNotFit(DataclassException):
 
     def suggest_correction(self) -> str:
         return "Narrow the pit's size range and shifts, or lower the flesh margin."
+
+
+# %% the simulation
+
+
+@dataclass(kw_only=True)
+class UnstableSimulation(DataclassException):
+    """
+    Raised when the simulation reports diverging accelerations.
+    """
+
+    simulation_time: float
+    """
+    The simulated time in seconds at which the instability was detected.
+    """
+
+    def error_message(self) -> str:
+        return f"The simulation became unstable at {self.simulation_time:.3f} s."
+
+    def suggest_correction(self) -> str:
+        return "Lower the time step, or move tools and pieces in smaller steps."

@@ -151,8 +151,7 @@ class DownwardStroke(KnifeStroke):
         while edge[2] > bottom - demonstration.stroke_overshoot:
             yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
             room = demonstration.blade.room_ahead(
-                model=fruit.model,
-                data=fruit.data,
+                simulation=fruit.simulation,
                 points=fruit.section_outline(plane=plane, materials=fruit.uncuttable),
             )
             if room < step_length:

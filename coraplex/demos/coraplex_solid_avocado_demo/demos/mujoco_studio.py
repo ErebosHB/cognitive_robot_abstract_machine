@@ -1,0 +1,144 @@
+"""
+The solid avocado demonstrations' scene built in MuJoCo: the avocado's model, attached
+to the studio's sky, floor and lights, with the board, poles and tools added.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+import mujoco
+from fruit.mujoco_simulation import MuJoCoFruitSimulation
+from krrood.patterns.path_enumeration import PathEnumeration
+
+from demos.exceptions import StudioShapeNotBuilt
+from demos.studio import (
+    SceneName,
+    Studio,
+    StudioBox,
+    StudioCapsule,
+    StudioEllipsoid,
+    StudioScene,
+    StudioShape,
+)
+
+# %% files and names
+
+
+class SceneFile(PathEnumeration):
+    """
+    The MuJoCo files the scene is built from, in this repository.
+    """
+
+    SOLID_AVOCADO = (
+        Path(__file__).resolve().parents[3]
+        / "resources"
+        / "objects"
+        / "solid_avocado"
+        / "model.xml"
+    )
+    """
+    The avocado of three solid parts.
+    """
+
+    STUDIO = Path(__file__).resolve().parents[1] / "resources" / "studio.xml"
+    """
+    The sky, floor, lights and materials the scene is shown with.
+    """
+
+
+class StudioFileName(StrEnum):
+    """
+    The names :attr:`SceneFile.STUDIO` gives and is attached with.
+    """
+
+    SCENERY = "scenery"
+    """
+    The body of the studio that holds its floor and lights.
+    """
+
+    PREFIX = "studio_"
+    """
+    What the names of the studio's parts begin with in the scene.
+    """
+
+
+# %% the studio
+
+
+@dataclass(kw_only=True)
+class MuJoCoStudio(Studio):
+    """
+    Builds the scene as a MuJoCo specification and compiles it, with sleeping bodies
+    enabled so that pieces at rest cost nothing to simulate.
+    """
+
+    def build(self, *, scene: StudioScene) -> MuJoCoFruitSimulation:
+        spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))
+        if scene.random_pit is not None:
+            scene.random_pit.apply_to(
+                spec=spec, body_name=SceneName.AVOCADO, seed=scene.pit_seed
+            )
+        spec.option.enableflags |= mujoco.mjtEnableBit.mjENBL_SLEEP
+        studio = mujoco.MjSpec.from_file(str(SceneFile.STUDIO))
+        spec.worldbody.add_frame().attach_body(
+            studio.body(StudioFileName.SCENERY), StudioFileName.PREFIX, ""
+        )
+        for shape in scene.shapes:
+            self.add_shape(body=spec.worldbody, shape=shape)
+        avocado = spec.body(SceneName.AVOCADO)
+        avocado.pos = scene.avocado_pose.position
+        avocado.quat = scene.avocado_pose.quaternion
+        for tool in scene.tools:
+            body = spec.worldbody.add_body(
+                name=tool.name, mocap=True, pos=list(tool.position)
+            )
+            for site_name in tool.site_names:
+                body.add_site(name=site_name)
+            for shape in tool.shapes:
+                self.add_shape(body=body, shape=shape)
+        model = spec.compile()
+        return MuJoCoFruitSimulation(spec=spec, model=model, data=mujoco.MjData(model))
+
+    def add_shape(self, *, body: mujoco.MjsBody, shape: StudioShape) -> None:
+        """
+        :param body: The body to give a geom.
+        :param shape: The shape of the geom, in the body's frame.
+        :raises StudioShapeNotBuilt: For a kind of shape MuJoCo has no geom for here.
+        """
+        options = {"material": shape.material}
+        if shape.name is not None:
+            options["name"] = shape.name
+        if not shape.collides:
+            options.update(contype=0, conaffinity=0)
+        if shape.friction is not None:
+            options["friction"] = list(shape.friction)
+        match shape:
+            case StudioBox():
+                body.add_geom(
+                    type=mujoco.mjtGeom.mjGEOM_BOX,
+                    size=list(shape.half_size),
+                    pos=list(shape.centre),
+                    **options,
+                )
+            case StudioEllipsoid():
+                body.add_geom(
+                    type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
+                    size=list(shape.half_size),
+                    pos=list(shape.centre),
+                    **options,
+                )
+            case StudioCapsule():
+                body.add_geom(
+                    type=mujoco.mjtGeom.mjGEOM_CAPSULE,
+                    fromto=[*shape.start, *shape.end],
+                    size=[shape.radius, 0, 0],
+                    **options,
+                )
+            case _:
+                raise StudioShapeNotBuilt(
+                    shape_kind=type(shape).__name__,
+                    studio_kind=type(self).__name__,
+                )
