@@ -46,6 +46,8 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "demos.studio",
             "integrations.isaac_studio",
             "integrations.fruit_prims",
+            "semantic_digital_twin.adapters.usd.parser",
+            "semantic_digital_twin.semantic_annotations.usd_semantics",
             "pxr.Kind",
             "pxr.Usd",
             "pxr.UsdShade",
@@ -147,6 +149,45 @@ def test_cut_puts_a_body_for_each_piece_in_place_of_the_whole(
         )
 
 
+def test_pieces_carry_on_from_the_pose_and_velocity_of_the_whole(
+    cutting_scene, demo_modules
+):
+    """
+    The pieces of a cut start where the whole was, moving as it moved, each weighing
+    what it weighs.
+    """
+    cutting = demo_modules["fruit.cutting"]
+    fruit = cutting_scene.fruit
+    simulation = cutting_scene.simulation
+    (whole,) = fruit.pieces
+    resting = fruit.pose_of(piece=whole)
+    velocity = np.array([0.1, -0.2, 0.3, 0.5, -0.4, 0.2])
+    simulation.put_free_body(
+        body_name=whole.body_name,
+        pose=cutting.BodyPose(
+            position=resting.position + np.array([0.0, 0.0, 0.2]),
+            quaternion=resting.quaternion,
+            velocity=velocity,
+        ),
+    )
+    before = fruit.pose_of(piece=whole)
+    made = fruit.cut(
+        plane=cutting.CuttingPlane(
+            point=before.to_world(points=np.array([[0.0, 0.0, 0.085]]))[0],
+            normal=before.rotation() @ np.array([1.0, 0.3, 0.4]),
+        )
+    )
+    assert len(made) == 2
+    for piece in made:
+        after = fruit.pose_of(piece=piece)
+        assert after.position == pytest.approx(before.position, abs=1e-5)
+        assert after.quaternion == pytest.approx(before.quaternion, abs=1e-5)
+        assert after.velocity == pytest.approx(velocity, abs=1e-5)
+        assert simulation.body_mass(body_name=piece.body_name) == pytest.approx(
+            piece.mass_distribution().mass
+        )
+
+
 def test_weld_of_the_pit_tears_when_the_pit_is_carried_away(
     cutting_scene, demo_modules
 ):
@@ -197,6 +238,65 @@ def test_hinged_segments_keep_the_ends_of_their_hinge(cutting_scene, demo_module
     assert len(ends) == 2
     for end in ends:
         assert (end - pose.position) @ axis == pytest.approx(0.06, abs=1e-4)
+
+
+# %% bruising
+
+
+def bruises_under_a_press(
+    demo_modules: dict[str, ModuleType], isaac_app: Any, force: float
+) -> tuple[Any, list[Any]]:
+    """
+    :param demo_modules: The demos' modules.
+    :param isaac_app: Isaac Sim.
+    :param force: How hard the avocado is pressed down onto the board, in newtons.
+    :return: The cutting demonstration with an overripe avocado that has come to rest on
+        the board and then been pressed onto it for 0.2 s, and the bruises it has then.
+    """
+    demonstration = (
+        demo_modules["demos.demonstrations"]
+        .Demonstration("cutting")
+        .create(
+            headless=True,
+            pit_seed=7,
+            firmness=8.0,
+            studio=demo_modules["integrations.isaac_studio"].IsaacStudio(app=isaac_app),
+        )
+    )
+    (whole,) = demonstration.fruit.pieces
+    demonstration.simulate(duration=0.2)
+    demonstration.simulation.apply_wrench(
+        body_name=whole.body_name,
+        force=np.array([0.0, 0.0, -force]),
+        torque=np.zeros(3),
+    )
+    demonstration.simulate(duration=0.2)
+    return demonstration, demonstration.fruit.bruises
+
+
+def test_light_press_leaves_an_overripe_avocado_whole(demo_modules, isaac_app):
+    """
+    An overripe avocado pressed onto the board with 100 N is not bruised.
+    """
+    _, bruises = bruises_under_a_press(demo_modules, isaac_app, 100.0)
+    assert bruises == []
+
+
+def test_heavy_press_bruises_an_overripe_avocado_where_the_board_pushes_back(
+    demo_modules, isaac_app
+):
+    """
+    An overripe avocado pressed onto the board with 800 N is bruised harder than its
+    flesh bears, below its centre, where it lies on the board, and stays on the board.
+    """
+    demonstration, bruises = bruises_under_a_press(demo_modules, isaac_app, 800.0)
+    fruit = demonstration.fruit
+    pose = fruit.pose_of(piece=fruit.pieces[0])
+    assert pose.position[2] > demonstration.board_size[2]
+    assert bruises
+    assert min(bruise.pressure for bruise in bruises) > fruit.texture.bruising_pressure
+    heights = pose.to_world(points=np.array([bruise.point for bruise in bruises]))[:, 2]
+    assert heights.max() < pose.position[2]
 
 
 # %% writing the stage
@@ -280,15 +380,60 @@ def test_written_stage_labels_each_piece_and_part_as_the_world_annotates_them(
             assert part_prim.GetAttribute(class_attribute).Get() == type(part).__name__
 
 
+def test_semantic_digital_twin_reads_the_stage_a_cutting_run_leaves(
+    demo_modules, isaac_app, tmp_path
+):
+    """
+    The semantic digital twin's USD parser reads the stage written after the cutting
+    demonstration into one body per piece, labelled as an avocado piece.
+    """
+    parser = demo_modules["semantic_digital_twin.adapters.usd.parser"]
+    labels = demo_modules["semantic_digital_twin.semantic_annotations.usd_semantics"]
+    studio = demo_modules["integrations.isaac_studio"].IsaacStudio(
+        app=isaac_app,
+        paintings_folder=tmp_path / "cut_paintings",
+        stage_folder=tmp_path,
+    )
+    demonstration = (
+        demo_modules["demos.demonstrations"]
+        .Demonstration("cutting")
+        .create(headless=True, pit_seed=7, studio=studio)
+    )
+    demonstration.run()
+    demonstration.update_fruit_world()
+    output = tmp_path / "cut.usda"
+    studio.write_stage(path=output, fruit_world=demonstration.fruit_world)
+    world = parser.USDComponentParser(
+        stage=demo_modules["pxr.Usd"].Stage.Open(str(output)), prefix="read"
+    ).create_world()
+    labelled = {
+        annotation.root.name.name: annotation.labels
+        for annotation in world.semantic_annotations
+        if isinstance(annotation, labels.USDSemanticLabels)
+    }
+    assert labelled == {
+        str(piece.body_name): ["avocado_piece"] for piece in demonstration.fruit.pieces
+    }
+
+
 # %% a whole demonstration
 
 
-def test_cutting_demonstration_halves_the_avocado_and_lays_the_pit_aside(
-    demo_modules, isaac_app
+@pytest.mark.parametrize(
+    "demonstration_name", ["cutting", "peeling", "slicing", "scooping"]
+)
+def test_demonstration_ends_with_the_pieces_it_ends_with_in_mujoco(
+    demo_modules, isaac_app, demonstration_name
 ):
     """
-    The cutting demonstration runs to its end in Isaac Sim: two halves and the pit.
+    Each demonstration runs to its end in Isaac Sim, headless, leaving the avocado in as
+    many pieces as the same demonstration, with the same seed, leaves it in MuJoCo.
     """
-    demonstration = demonstration_in_isaac(demo_modules, isaac_app, "cutting")
-    demonstration.run()
-    assert len(demonstration.fruit.pieces) == 3
+    demonstrations = demo_modules["demos.demonstrations"]
+    in_mujoco = demonstrations.Demonstration(demonstration_name).create(
+        headless=True, pit_seed=7
+    )
+    in_mujoco.run()
+    in_isaac = demonstration_in_isaac(demo_modules, isaac_app, demonstration_name)
+    in_isaac.run()
+    assert len(in_isaac.fruit.pieces) == len(in_mujoco.fruit.pieces)

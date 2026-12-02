@@ -2431,6 +2431,7 @@ def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fr
     is critically damped for the piece's mass.
     """
     pxr = pytest.importorskip("pxr")
+    piece_prim_name = importlib.import_module("integrations.fruit_prims").PiecePrimName
     fruit = stage_of_painted_fruit.fruit
     texture_of_fruit = fruit.texture
     stiffness = texture_of_fruit.firmness / texture_of_fruit.texture.press_depth
@@ -2442,6 +2443,7 @@ def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fr
                 f"/World/{piece.body_name}"
             ).GetAllChildren()
             if prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+            and prim.GetName().startswith(f"{piece_prim_name.COLLISION}_")
         ]
         assert len(colliders) == len(body.collision.shapes)
         for collider in colliders:
@@ -2467,6 +2469,57 @@ def test_pieces_collide_as_slippery_and_as_soft_as_the_fruit(stage_of_painted_fr
             ).Get() == pytest.approx(
                 2.0 * np.sqrt(stiffness * body.inertial.mass), rel=1e-6
             )
+
+
+def test_cores_of_the_convex_shapes_collide_more_stiffly(stage_of_painted_fruit):
+    """
+    Each core on the stage lies inside the convex shape of its number and is bound to a
+    physics material as many times stiffer as the stage's prims make it, critically
+    damped for the piece's mass.
+    """
+    pxr = pytest.importorskip("pxr")
+    fruit_prims = importlib.import_module("integrations.fruit_prims")
+    piece_prim_name = fruit_prims.PiecePrimName
+    core_stiffening = fruit_prims.FruitPrims(
+        stage=stage_of_painted_fruit.stage, paintings_folder=Path()
+    ).core_stiffening
+    fruit = stage_of_painted_fruit.fruit
+    texture_of_fruit = fruit.texture
+    stiffness = texture_of_fruit.firmness / texture_of_fruit.texture.press_depth
+    cores = 0
+    for piece in fruit.pieces:
+        body = stage_of_painted_fruit.mirror.body_of(piece=piece)
+        piece_prim = stage_of_painted_fruit.stage.GetPrimAtPath(
+            f"/World/{piece.body_name}"
+        )
+        for prim in piece_prim.GetAllChildren():
+            if not (
+                prim.HasAPI(pxr.UsdPhysics.CollisionAPI)
+                and prim.GetName().startswith(f"{piece_prim_name.CORE}_")
+            ):
+                continue
+            cores += 1
+            number = prim.GetName().removeprefix(f"{piece_prim_name.CORE}_")
+            shape = pxr.UsdGeom.Mesh(
+                piece_prim.GetChild(f"{piece_prim_name.COLLISION}_{number}")
+            )
+            core_extent = np.array(pxr.UsdGeom.Mesh(prim).GetExtentAttr().Get())
+            shape_extent = np.array(shape.GetExtentAttr().Get())
+            assert np.all(core_extent[0] > shape_extent[0])
+            assert np.all(core_extent[1] < shape_extent[1])
+            material, _ = pxr.UsdShade.MaterialBindingAPI(prim).ComputeBoundMaterial(
+                "physics"
+            )
+            assert material.GetPrim().GetAttribute(
+                "physxMaterial:compliantContactStiffness"
+            ).Get() == pytest.approx(core_stiffening * stiffness, rel=1e-6)
+            assert material.GetPrim().GetAttribute(
+                "physxMaterial:compliantContactDamping"
+            ).Get() == pytest.approx(
+                2.0 * np.sqrt(core_stiffening * stiffness * body.inertial.mass),
+                rel=1e-6,
+            )
+    assert cores > 0
 
 
 def test_halves_stuck_together_are_joined_until_pulled_apart(stage_of_painted_fruit):
@@ -2561,6 +2614,22 @@ def test_semantic_digital_twin_reads_the_painted_pieces_back(
             if isinstance(shape.mesh.visual, trimesh.visual.TextureVisuals)
         ]
         assert len(painted) == len(piece.parts)
+
+
+def test_core_of_a_convex_shape_lies_the_given_depth_inside_it(cutting, tmp_path):
+    """
+    The core of a box of 40 mm is the box of 20 mm in its middle, 10 mm inside each
+    face, and a slab thinner than twice the depth has none.
+    """
+    usd = pytest.importorskip("pxr.Usd")
+    trimesh = pytest.importorskip("trimesh")
+    prims = importlib.import_module("integrations.fruit_prims").FruitPrims(
+        stage=usd.Stage.CreateInMemory(), paintings_folder=tmp_path
+    )
+    core = prims.core_of(surface=trimesh.creation.box(extents=[0.04] * 3), depth=0.01)
+    assert core.bounds == pytest.approx(np.array([[-0.01] * 3, [0.01] * 3]), abs=1e-9)
+    slab = trimesh.creation.box(extents=[0.04, 0.04, 0.015])
+    assert prims.core_of(surface=slab, depth=0.01) is None
 
 
 # %% every stage of ripeness side by side on a stage

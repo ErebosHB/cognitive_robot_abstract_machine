@@ -31,6 +31,8 @@ from pxr import (
     UsdUtils,
     Vt,
 )
+from scipy.optimize import linprog
+from scipy.spatial import ConvexHull, HalfspaceIntersection
 from scipy.spatial.transform import Rotation
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MaterialElasticity,
@@ -162,6 +164,17 @@ class PiecePrimName(StrEnum):
     What the names of its convex shapes begin with, followed by their numbers.
     """
 
+    CORE_PHYSICS_MATERIAL = "core_physics_material"
+    """
+    The physics material the cores of its convex shapes are bound to.
+    """
+
+    CORE = "core"
+    """
+    What the names of the cores of its convex shapes begin with, followed by the numbers
+    of their shapes.
+    """
+
 
 class LabelTaxonomy(StrEnum):
     """
@@ -216,6 +229,24 @@ class SemanticAttributeName(StrEnum):
 
 
 @dataclass(kw_only=True)
+class PieceCollider:
+    """
+    A convex shape a piece collides through, and its core.
+    """
+
+    shape: UsdGeom.Mesh
+    """
+    The convex shape.
+    """
+
+    core: UsdGeom.Mesh | None = None
+    """
+    The shape shrunk inward by the fruit's press depth, colliding more stiffly than the
+    shape; None where the contacts are rigid or the shape is too thin to have a core.
+    """
+
+
+@dataclass(kw_only=True)
 class FruitPrims:
     """
     Writes the prims of a fruit's pieces into a stage in metres with z up.
@@ -240,6 +271,17 @@ class FruitPrims:
     restitution: float = 0.0
     """
     Share of its speed a piece keeps when it bounces.
+    """
+
+    core_stiffening: float = 10.0
+    """
+    How many times stiffer than its convex shape's compliant contact the contact of the
+    shape's core is.
+    """
+
+    thinnest_core: float = 0.0005
+    """
+    The radius of the largest ball a core has to hold for it to be added, in metres.
     """
 
     # %% looks
@@ -438,66 +480,180 @@ class FruitPrims:
         friction: float | None,
         texture: FruitTexture | None,
         mass: float,
-    ) -> list[UsdGeom.Mesh]:
+    ) -> list[PieceCollider]:
         """
         Add the convex shapes a piece collides through, unseen, bound to a physics
-        material as slippery as :paramref:`friction`, if given. Where the fruit has a
-        texture, the material's compliant contacts sink in as far per newton as its
-        standard press, critically damped for the piece's mass.
+        material as slippery as :paramref:`friction`, if given, and soft as
+        :meth:`soften_colliders` makes them where the fruit has a texture too.
 
         :param path: Where the piece's rigid body lies on the stage.
         :param meshes: The convex shapes, in the frame of the piece's body.
         :param friction: How hard they resist sliding; None for Isaac Sim's default.
         :param texture: How firm the fruit is; None for rigid contacts.
         :param mass: The piece's mass, in kilograms.
-        :return: The collision meshes.
+        :return: The collision meshes, with their cores.
         """
-        physics_material = None
-        if friction is not None:
-            physics_material = UsdShade.Material.Define(
-                self.stage, f"{path}/{PiecePrimName.PHYSICS_MATERIAL}"
+        physics_material = (
+            None
+            if friction is None
+            else self.add_physics_material(
+                path=f"{path}/{PiecePrimName.PHYSICS_MATERIAL}", friction=friction
             )
-            physics = UsdPhysics.MaterialAPI.Apply(physics_material.GetPrim())
-            physics.CreateStaticFrictionAttr(friction)
-            physics.CreateDynamicFrictionAttr(friction)
-            physics.CreateRestitutionAttr(self.restitution)
-        if texture is not None and physics_material is not None:
-            self.soften(physics_material=physics_material, texture=texture, mass=mass)
-        colliders = []
-        for number, surface in enumerate(meshes):
-            mesh = self.add_mesh(
-                path=f"{path}/{PiecePrimName.COLLISION}_{number}",
-                vertices=np.asarray(surface.vertices),
-                triangles=np.asarray(surface.faces),
+        )
+        colliders = [
+            PieceCollider(
+                shape=self.add_collider(
+                    path=f"{path}/{PiecePrimName.COLLISION}_{number}",
+                    surface=surface,
+                    physics_material=physics_material,
+                )
             )
-            mesh.CreatePurposeAttr(UsdGeom.Tokens.guide)
-            UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
-            UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr(
-                UsdPhysics.Tokens.convexHull
+            for number, surface in enumerate(meshes)
+        ]
+        if texture is not None and friction is not None:
+            self.soften_colliders(
+                path=path,
+                colliders=colliders,
+                meshes=meshes,
+                friction=friction,
+                texture=texture,
+                mass=mass,
             )
-            colliders.append(mesh)
-            if physics_material is None:
+        return colliders
+
+    def soften_colliders(
+        self,
+        *,
+        path: str,
+        colliders: list[PieceCollider],
+        meshes: list[trimesh.Trimesh],
+        friction: float,
+        texture: FruitTexture,
+        mass: float,
+    ) -> None:
+        """
+        Let the compliant contacts of a piece's convex shapes sink in as far per newton
+        as the fruit's standard press, critically damped for the piece's mass, and give
+        each shape a core :attr:`core_stiffening` times stiffer, so a press deeper than
+        the standard press meets a stiffer fruit.
+
+        :param path: Where the piece's rigid body lies on the stage, with the physics
+            material of :meth:`add_colliders`.
+        :param colliders: Its convex shapes, given the cores they have room for.
+        :param meshes: The surfaces of the shapes, in the frame of the piece's body.
+        :param friction: How hard the cores resist sliding.
+        :param texture: How firm the fruit is.
+        :param mass: The piece's mass, in kilograms.
+        """
+        stiffness = texture.firmness / texture.texture.press_depth
+        self.soften(
+            physics_material=UsdShade.Material(
+                self.stage.GetPrimAtPath(f"{path}/{PiecePrimName.PHYSICS_MATERIAL}")
+            ),
+            stiffness=stiffness,
+            mass=mass,
+        )
+        core_material = self.add_physics_material(
+            path=f"{path}/{PiecePrimName.CORE_PHYSICS_MATERIAL}", friction=friction
+        )
+        self.soften(
+            physics_material=core_material,
+            stiffness=self.core_stiffening * stiffness,
+            mass=mass,
+        )
+        for number, (collider, surface) in enumerate(zip(colliders, meshes)):
+            core = self.core_of(surface=surface, depth=texture.texture.press_depth)
+            if core is None:
                 continue
+            collider.core = self.add_collider(
+                path=f"{path}/{PiecePrimName.CORE}_{number}",
+                surface=core,
+                physics_material=core_material,
+            )
+
+    def add_physics_material(self, *, path: str, friction: float) -> UsdShade.Material:
+        """
+        :param path: Where on the stage the material goes.
+        :param friction: How hard what is bound to it resists sliding.
+        :return: A physics material as slippery as :paramref:`friction`, bouncing back
+            :attr:`restitution` of the speed.
+        """
+        material = UsdShade.Material.Define(self.stage, path)
+        physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())
+        physics.CreateStaticFrictionAttr(friction)
+        physics.CreateDynamicFrictionAttr(friction)
+        physics.CreateRestitutionAttr(self.restitution)
+        return material
+
+    def add_collider(
+        self,
+        *,
+        path: str,
+        surface: trimesh.Trimesh,
+        physics_material: UsdShade.Material | None,
+    ) -> UsdGeom.Mesh:
+        """
+        :param path: Where on the stage the collider goes.
+        :param surface: Its convex shape, in the frame of the piece's body.
+        :param physics_material: The material it is bound to; None for Isaac Sim's
+            default.
+        :return: An unseen mesh colliding as its convex hull.
+        """
+        mesh = self.add_mesh(
+            path=path,
+            vertices=np.asarray(surface.vertices),
+            triangles=np.asarray(surface.faces),
+        )
+        mesh.CreatePurposeAttr(UsdGeom.Tokens.guide)
+        UsdPhysics.CollisionAPI.Apply(mesh.GetPrim())
+        UsdPhysics.MeshCollisionAPI.Apply(mesh.GetPrim()).CreateApproximationAttr(
+            UsdPhysics.Tokens.convexHull
+        )
+        if physics_material is not None:
             UsdShade.MaterialBindingAPI.Apply(mesh.GetPrim()).Bind(
                 physics_material,
                 UsdShade.Tokens.weakerThanDescendants,
                 MaterialPurpose.PHYSICS,
             )
-        return colliders
+        return mesh
+
+    def core_of(
+        self, *, surface: trimesh.Trimesh, depth: float
+    ) -> trimesh.Trimesh | None:
+        """
+        :param surface: A convex shape.
+        :param depth: How far inward to shrink it, in metres.
+        :return: The points of the shape at least :paramref:`depth` inside it, as a
+            convex shape; None where they hold no ball of radius :attr:`thinnest_core`.
+        """
+        equations = ConvexHull(np.asarray(surface.vertices)).equations
+        normals, offsets = equations[:, :3], equations[:, 3] + depth
+        centre = linprog(
+            c=[0.0, 0.0, 0.0, -1.0],
+            A_ub=np.column_stack([normals, np.linalg.norm(normals, axis=1)]),
+            b_ub=-offsets,
+            bounds=[(None, None)] * 3 + [(0.0, None)],
+        )
+        if not centre.success or centre.x[3] < self.thinnest_core:
+            return None
+        corners = HalfspaceIntersection(
+            np.column_stack([normals, offsets]), centre.x[:3]
+        ).intersections
+        return trimesh.convex.convex_hull(corners)
 
     @staticmethod
     def soften(
-        *, physics_material: UsdShade.Material, texture: FruitTexture, mass: float
+        *, physics_material: UsdShade.Material, stiffness: float, mass: float
     ) -> None:
         """
-        Let the compliant contacts of a piece's physics material sink in as far per
-        newton as the fruit's standard press, critically damped for the piece's mass.
+        Give a piece's physics material compliant contacts, critically damped for the
+        piece's mass.
 
-        :param physics_material: The material the piece's convex shapes are bound to.
-        :param texture: How firm the fruit is.
+        :param physics_material: The material.
+        :param stiffness: How hard the contacts push back per metre they sink in, in
+            newtons per metre.
         :param mass: The piece's mass, in kilograms.
         """
-        stiffness = texture.firmness / texture.texture.press_depth
         prim = physics_material.GetPrim()
         prim.AddAppliedSchema(PhysxMaterialName.API)
         prim.CreateAttribute(PhysxMaterialName.STIFFNESS, Sdf.ValueTypeNames.Float).Set(

@@ -33,7 +33,7 @@ from omni.physx.bindings._physx import ContactEventType
 from pxr import Gf, PhysicsSchemaTools, PhysxSchema, Sdf, Usd, UsdPhysics, UsdShade
 from typing_extensions import TYPE_CHECKING
 
-from integrations.fruit_prims import FruitPrims, PiecePrimName, StagePath
+from integrations.fruit_prims import FruitPrims, PieceCollider, StagePath
 
 if TYPE_CHECKING:
     from fruit.adhesion import Adhesion
@@ -144,6 +144,11 @@ class IsaacBody:
     The shapes it collides through, in its frame.
     """
 
+    colliders: list[PieceCollider] = field(default_factory=list)
+    """
+    The prims of :attr:`collision_meshes`, in the same order, with their cores.
+    """
+
 
 @dataclass(kw_only=True)
 class Hinge:
@@ -250,6 +255,12 @@ class IsaacFruitSimulation(FruitSimulation):
     The painted material of each of the fruit's materials, once painted.
     """
 
+    shapes_of_cores: dict[int, int] = field(init=False, default_factory=dict)
+    """
+    The convex shape each core of a piece belongs to, both by PhysX's number of their
+    prim paths.
+    """
+
     patches: list[ContactPatch] = field(init=False, default_factory=list)
     """
     The contact patches of the last step.
@@ -330,7 +341,12 @@ class IsaacFruitSimulation(FruitSimulation):
         for header in headers:
             if header.type == ContactEventType.CONTACT_LOST:
                 continue
-            key = tuple(sorted((int(header.collider0), int(header.collider1))))
+            key = tuple(
+                sorted(
+                    self.shapes_of_cores.get(int(collider), int(collider))
+                    for collider in (header.collider0, header.collider1)
+                )
+            )
             if key not in sums:
                 sums[key] = [0.0, 0.0, 0.0, 0.0]
                 names[key] = frozenset(
@@ -396,15 +412,19 @@ class IsaacFruitSimulation(FruitSimulation):
         self, *, body_name: str, mass: float, texture: FruitTexture
     ) -> None:
         """
-        Make the compliant contacts of the fruit's physics material as soft as its
-        texture; see :meth:`FruitSimulation.soften_fruit`.
+        Make the compliant contacts of the fruit's convex shapes as soft as its texture,
+        with stiffer cores; see :meth:`FruitSimulation.soften_fruit`.
         """
-        path = f"{self.bodies[body_name].path}/{PiecePrimName.PHYSICS_MATERIAL}"
-        self.prims.soften(
-            physics_material=UsdShade.Material(self.stage.GetPrimAtPath(path)),
+        body = self.bodies[body_name]
+        self.prims.soften_colliders(
+            path=body.path,
+            colliders=body.colliders,
+            meshes=body.collision_meshes,
+            friction=self.fruit_friction,
             texture=texture,
             mass=mass,
         )
+        self.track_colliders(colliders=body.colliders)
 
     @property
     def sliding_friction(self) -> float:
@@ -580,23 +600,42 @@ class IsaacFruitSimulation(FruitSimulation):
             trimesh.Trimesh(surface.vertices, surface.triangles, process=False)
             for surface in surfaces
         ]
-        for collider in self.prims.add_colliders(
+        colliders = self.prims.add_colliders(
             path=path,
             meshes=meshes,
             friction=self.fruit_friction,
             texture=body.texture,
             mass=distribution.mass,
-        ):
-            PhysxSchema.PhysxConvexHullCollisionAPI.Apply(
-                collider.GetPrim()
-            ).CreateHullVertexLimitAttr(self.convex_hull_vertex_limit)
+        )
+        self.track_colliders(colliders=colliders)
         self.bodies[body.name] = IsaacBody(
             path=path,
             mass=distribution.mass,
             centre=np.asarray(distribution.centre, dtype=float),
             kinematic=body.held,
             collision_meshes=meshes,
+            colliders=colliders,
         )
+
+    def track_colliders(self, *, colliders: list[PieceCollider]) -> None:
+        """
+        Let PhysX build each collider's convex hull from as many vertices as
+        :attr:`convex_hull_vertex_limit` allows, and count the contacts of each core as
+        those of its shape.
+
+        :param colliders: Convex shapes of a piece, with their cores.
+        """
+        for collider in colliders:
+            for mesh in (collider.shape, collider.core):
+                if mesh is None:
+                    continue
+                PhysxSchema.PhysxConvexHullCollisionAPI.Apply(
+                    mesh.GetPrim()
+                ).CreateHullVertexLimitAttr(self.convex_hull_vertex_limit)
+            if collider.core is not None:
+                self.shapes_of_cores[
+                    PhysicsSchemaTools.sdfPathToInt(collider.core.GetPath())
+                ] = PhysicsSchemaTools.sdfPathToInt(collider.shape.GetPath())
 
     def add_led_body(self, *, body_name: str, path: str, pose: BodyPose) -> None:
         """

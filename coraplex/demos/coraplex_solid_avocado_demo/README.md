@@ -661,7 +661,10 @@ rigid body with its mass, centre of mass and inertia:
   so they collide but are not drawn. They are bound to a physics material as slippery as
   the avocado, whose PhysX compliant contact sinks in as far per newton as the standard
   press does into the avocado (stiffness = firmness ÷ 10 mm), critically damped for the
-  piece's mass.
+  piece's mass. Each convex shape has a core, the shape shrunk inward by those 10 mm,
+  bound to a material ten times stiffer: a press that sinks in deeper meets a stiffer
+  fruit, as MuJoCo's contacts stiffen past the press depth, instead of pushing the piece
+  through what it lies on.
 - **Sticking:** pieces stuck together, such as halves round the pit, are joined by a
   fixed joint (`/World/adhesions`) that breaks under the force and the torque they stick
   with.
@@ -771,6 +774,10 @@ How it differs from MuJoCo:
   PhysX reports no joint's load.
 - **Hinges:** a peeled strip's segments are joined by revolute joints, as stiff as PhysX
   makes them.
+- **Contacts:** PhysX's compliant contacts are linear, so each convex shape of a piece
+  has a stiffer core 10 mm inside it, as in the USD export. An overripe avocado pressed
+  onto the board with 800 N sinks about 27 mm in Isaac Sim, against 13 mm in MuJoCo, and
+  is bruised in both.
 - **Speed:** the demonstrations run three to five times slower than in MuJoCo, headless:
   cutting about 38 s, scooping 63 s, slicing 88 s, peeling 165 s.
 
