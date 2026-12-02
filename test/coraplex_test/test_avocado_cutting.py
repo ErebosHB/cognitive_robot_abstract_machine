@@ -1324,6 +1324,89 @@ def test_piece_bodies_weigh_what_the_pieces_weigh(fruit_world, fruit, slanted_pl
         assert inertial.inertia.data == pytest.approx(distribution.inertia)
 
 
+# %% the scene's equipment in a semantic digital twin
+
+
+@pytest.fixture
+def mirrored_scooping(scooping_demo: ModuleType) -> Any:
+    """
+    The scooping demonstration, its world keeping the board, the poles and the tools as
+    well as the pieces, brought up to date once.
+    """
+    demonstration = scooping_demo.AvocadoScoopingDemonstration(
+        headless=True, random_pit=None
+    )
+    demonstration.fruit_world.equipment = importlib.import_module(
+        "integrations.mirrored_equipment"
+    ).MirroredEquipment(scene=demonstration.scene)
+    demonstration.update_fruit_world()
+    return demonstration
+
+
+def test_world_holds_a_body_for_each_fixed_shape_and_tool(mirrored_scooping):
+    """
+    The world holds one body for each shape fixed in the scene and one for each tool, a
+    named shape's body and a tool's body called as they are.
+    """
+    equipment = mirrored_scooping.fruit_world.equipment
+    scene = mirrored_scooping.scene
+    assert len(equipment.fixed_shape_bodies) == len(scene.shapes)
+    assert list(equipment.tool_connections) == [tool.name for tool in scene.tools]
+    for shape, body in zip(scene.shapes, equipment.fixed_shape_bodies):
+        if shape.name is not None:
+            assert body.name.name == shape.name
+    world = mirrored_scooping.fruit_world.world
+    for body in equipment.fixed_shape_bodies:
+        assert body in world.bodies
+
+
+def test_tool_bodies_follow_the_tools(mirrored_scooping):
+    """
+    After an update, each tool's body is where the simulation has led the tool.
+    """
+    simulation = mirrored_scooping.simulation
+    for number, tool in enumerate(mirrored_scooping.scene.tools):
+        quaternion = np.array([1.0, 0.1 * number, -0.2, 0.3])
+        simulation.move_led_body(
+            body_name=tool.name,
+            position=np.array([0.1 * number, -0.2, 0.3]),
+            quaternion=quaternion / np.linalg.norm(quaternion),
+        )
+    simulation.step()
+    mirrored_scooping.update_fruit_world()
+    mirror = mirrored_scooping.fruit_world
+    for name, connection in mirror.equipment.tool_connections.items():
+        pose = simulation.led_body_pose(body_name=name)
+        transform = mirror.world.compute_forward_kinematics_np(
+            mirror.world.root, connection.child
+        )
+        assert transform[:3, 3] == pytest.approx(pose.position, abs=1e-9)
+        assert transform[:3, :3] == pytest.approx(pose.rotation(), abs=1e-9)
+
+
+def test_fixed_shapes_keep_their_place_size_and_colour(mirrored_scooping):
+    """
+    Each fixed shape's body, drawn in the world's frame, fills the box around the shape
+    and has its material's colour.
+    """
+    studio = importlib.import_module("demos.studio")
+    mirror = mirrored_scooping.fruit_world
+    shapes = mirrored_scooping.scene.shapes
+    for shape, body in zip(shapes, mirror.equipment.fixed_shape_bodies):
+        (drawn,) = body.visual.shapes
+        assert drawn.color.to_rgba() == pytest.approx(shape.material.colour)
+        bounds = drawn.mesh_in_frame(target_frame=mirror.world.root).bounds
+        match shape:
+            case studio.StudioBox():
+                lower = np.array(shape.centre) - shape.half_size
+                upper = np.array(shape.centre) + shape.half_size
+            case studio.StudioCapsule():
+                lower = np.minimum(shape.start, shape.end) - shape.radius
+                upper = np.maximum(shape.start, shape.end) + shape.radius
+        assert bounds[0] == pytest.approx(lower, abs=1e-6)
+        assert bounds[1] == pytest.approx(upper, abs=1e-6)
+
+
 # %% what the pieces are
 
 

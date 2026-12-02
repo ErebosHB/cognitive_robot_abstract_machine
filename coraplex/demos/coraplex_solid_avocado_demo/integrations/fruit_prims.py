@@ -7,6 +7,7 @@ convex shapes it collides through, and the joints of pieces that stick together.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -18,11 +19,38 @@ from fruit.appearance import PartSurface, TissueLook
 from fruit.fruit_material import FruitMaterial
 from fruit.texture import FruitTexture
 from PIL import Image
-from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade, UsdUtils, Vt
+from pxr import (
+    Gf,
+    Kind,
+    Sdf,
+    Usd,
+    UsdGeom,
+    UsdPhysics,
+    UsdSemantics,
+    UsdShade,
+    UsdUtils,
+    Vt,
+)
 from scipy.spatial.transform import Rotation
+from semantic_digital_twin.semantic_annotations.qualities.quality import (
+    MaterialElasticity,
+    PhysicalQuantity,
+    Ripeness,
+)
+from semantic_digital_twin.semantic_annotations.qualities.relationship import (
+    HasQualities,
+)
 from semantic_digital_twin.world_description.inertial_properties import (
     InertiaTensor,
 )
+from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
+from typing_extensions import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+        Avocado,
+        AvocadoPiece,
+    )
 
 # %% names on the stage
 
@@ -132,6 +160,55 @@ class PiecePrimName(StrEnum):
     COLLISION = "collision"
     """
     What the names of its convex shapes begin with, followed by their numbers.
+    """
+
+
+class LabelTaxonomy(StrEnum):
+    """
+    The taxonomies of semantic labels the stage labels its prims under.
+    """
+
+    CLASS = "class"
+    """
+    What a prim is, as Isaac Sim's synthetic data names the segments of its images.
+    """
+
+
+class SemanticNamespace(StrEnum):
+    """
+    The namespaces of the attributes that say what a prim is and what qualities it has.
+    """
+
+    SEMANTIC_DIGITAL_TWIN = "sdt"
+    """
+    The semantic digital twin's, as cramera reads it.
+    """
+
+
+class SemanticAttributeName(StrEnum):
+    """
+    The names in :attr:`SemanticNamespace.SEMANTIC_DIGITAL_TWIN` of the attributes that
+    are not named after a quality.
+    """
+
+    CLASS = "class"
+    """
+    The name of the class of the prim's annotation.
+    """
+
+    RIPENESS_STAGE = "ripenessStage"
+    """
+    The stage of ripeness of a prim's ripeness, in lower case.
+    """
+
+    YOUNGS_MODULUS = "youngsModulus"
+    """
+    The Young's modulus of a prim's material elasticity, in pascals.
+    """
+
+    POISSONS_RATIO = "poissonsRatio"
+    """
+    The Poisson's ratio of a prim's material elasticity.
     """
 
 
@@ -480,3 +557,76 @@ class FruitPrims:
         )
         mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
         return mesh
+
+    # %% labels
+
+    def describe_piece(self, *, path: str, annotation: Avocado | AvocadoPiece) -> None:
+        """
+        Make a piece's rigid body a component of the stage, and label it and each of its
+        parts with what their annotations say they are; see :meth:`label`.
+
+        :param path: Where the piece's rigid body lies, its parts below it by the names
+            of their bodies.
+        :param annotation: The piece's annotation.
+        """
+        piece = self.stage.GetPrimAtPath(path)
+        Usd.ModelAPI(piece).SetKind(Kind.Tokens.component)
+        self.label(prim=piece, annotation=annotation)
+        for part in annotation.parts:
+            self.label(
+                prim=self.stage.GetPrimAtPath(f"{path}/{part.root.name.name}"),
+                annotation=part,
+            )
+
+    @staticmethod
+    def label(*, prim: Usd.Prim, annotation: SemanticAnnotation) -> None:
+        """
+        Label a prim with what its annotation says it is, as Isaac Sim's synthetic data
+        reads it, and give it, in the semantic digital twin's namespace as cramera reads
+        it, the annotation's class, each quantity of its qualities known as one number,
+        named after the quality in lower camel case, and the stage of its ripeness.
+
+        :param prim: The prim.
+        :param annotation: Its annotation.
+        """
+        class_name = type(annotation).__name__
+        UsdSemantics.LabelsAPI.Apply(prim, LabelTaxonomy.CLASS).CreateLabelsAttr().Set(
+            [re.sub(r"(?<!^)(?=[A-Z])", "_", class_name).lower()]
+        )
+        values: dict[str, str | float] = {SemanticAttributeName.CLASS: class_name}
+        qualities = annotation.qualities if isinstance(annotation, HasQualities) else []
+        for quality in qualities:
+            match quality:
+                case MaterialElasticity():
+                    intervals = {
+                        SemanticAttributeName.YOUNGS_MODULUS: quality.youngs_modulus,
+                        SemanticAttributeName.POISSONS_RATIO: quality.poissons_ratio,
+                    }
+                case PhysicalQuantity() | Ripeness():
+                    quality_name = type(quality).__name__
+                    intervals = {
+                        quality_name[0].lower() + quality_name[1:]: quality.value
+                    }
+                case _:
+                    intervals = {}
+            values.update(
+                {
+                    name: interval.lower
+                    for name, interval in intervals.items()
+                    if interval.is_singleton()
+                }
+            )
+            if isinstance(quality, Ripeness):
+                values[SemanticAttributeName.RIPENESS_STAGE] = (
+                    quality.stage.name.lower()
+                )
+        for name, value in values.items():
+            prim.CreateAttribute(
+                Sdf.Path.JoinIdentifier(SemanticNamespace.SEMANTIC_DIGITAL_TWIN, name),
+                (
+                    Sdf.ValueTypeNames.String
+                    if isinstance(value, str)
+                    else Sdf.ValueTypeNames.Double
+                ),
+                custom=True,
+            ).Set(value)

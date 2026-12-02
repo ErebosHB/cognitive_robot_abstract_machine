@@ -506,10 +506,12 @@ CRAMERA_SCENE_RUNS=~/.virtualenvs/cramera/cramera_runs.json cramera
 The catalog names this Python and this folder, so write it again after moving either.
 
 The tools come from `MirroredEquipment`, which a `FruitWorld` keeps in step with the
-pieces when it is given one: every visible geom of the scene outside the fruit becomes a
-body of its own, so each keeps its colour. Planes, such as the studio's floor, are left
-out, as cramera brings a floor of its own. Without it the world holds the pieces alone,
-as for ROS 2 and KnowRob. Each part's mesh carries its painting, bumps and roughness as
+pieces when it is given one. It reads the demonstration's scene, not the simulator, so
+it works for MuJoCo and Isaac Sim alike: each shape fixed in the scene (the board, each
+pole) becomes a body of its own, and each tool (the knife, the spoon) one body moved
+where the simulation leads it, every shape in its studio material's colour. The studio's
+floor is left out, as cramera brings a floor of its own. Without it the world holds the
+pieces alone, as for ROS 2 and KnowRob. Each part's mesh carries its painting, bumps and roughness as
 glTF, so it looks the same in any viewer that reads its file.
 
 A replay shows every piece at the moments it existed, the whole fruit before the first
@@ -678,6 +680,12 @@ FruitStage(
 Without `fruit`, the parts get one plain colour each and the stage has no physics
 materials and no joints.
 
+cramera's `cramera-import` reads such a stage, adhesions included. The semantic digital
+twin's `USDComponentParser` reads it only while no pieces stick together: it rejects a
+stage with a physics joint outside every component, and an adhesion joins two pieces,
+each a component of its own. A stage saved from Isaac Sim with `--save-usd` holds the
+tools, and the hinges and adhesions left at the end of a run, so the same applies.
+
 Only the pieces go into the file: the knife, the poles and the spoon do not, so pieces
 the poles held fall onto the floor once the simulation plays, and the segments of a
 peeled strip are no longer joined by hinges.
@@ -714,13 +722,21 @@ python -m integrations.run_in_isaac_sim cutting --seed 7
 python -m integrations.run_in_isaac_sim slicing --headless
 python -m integrations.run_in_isaac_sim slicing --headless --save-usd slicing.usda
 python -m integrations.run_in_isaac_sim peeling --ros    # source ROS 2 first
+python -m integrations.run_in_isaac_sim cutting --cramera
 ```
 
 - `--save-usd` writes Isaac Sim's stage as the run leaves it, the board, the knife, the
   poles and the spoon with the pieces, and the paintings into a folder named after it
   next to it (`slicing_paintings/`). Isaac Sim opens and simulates it as it is.
+  Each piece is a component labelled with what it is, its parts too, as the USD export
+  labels them, so cramera's `cramera-import` reads it with its `sdt:` attributes.
 - `--ros` publishes the world of the pieces on ROS 2 while the demonstration runs, as
   `publish_on_ros.py` does, and keeps publishing it until Enter is pressed.
+- `--cramera` serves the pieces, the board and the tools to cramera while the
+  demonstration runs, as `publish_on_cramera.py` does, until Enter is pressed. It needs
+  cramera-bridge in Isaac Sim's environment too (`pip install --no-deps -e` cramera's
+  `packages/protocol`, `packages/viewer` and `packages/bridge`, and the workspace's
+  `segmind`).
 
 It needs a Python environment with both Isaac Sim and the workspace's packages. Keep it
 apart from the workspace's `.venv` and from a plain Isaac Sim environment: the workspace
@@ -838,6 +854,7 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `integrations/fruit_world_publisher.py`   | The pieces' world published on ROS 2.                    |
 | `integrations/publish_on_ros.py`          | Run a demonstration and publish its pieces on ROS 2.     |
 | `integrations/mirrored_equipment.py`      | The board and the tools as bodies of the pieces' world.  |
+| `integrations/exceptions.py`              | The errors of handing the scene to other systems.        |
 | `integrations/publish_on_cramera.py`      | Run a demonstration and show it in cramera.              |
 | `integrations/cramera_runs.py`            | The demonstrations as runs of cramera's Runs tab.        |
 | `integrations/ask_knowrob.py`             | Join the published world and ask KnowRob about it.       |

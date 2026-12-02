@@ -45,6 +45,8 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "demos.demonstrations",
             "demos.studio",
             "integrations.isaac_studio",
+            "integrations.fruit_prims",
+            "pxr.Kind",
             "pxr.Usd",
             "pxr.UsdShade",
         ]
@@ -220,7 +222,7 @@ def test_written_stage_holds_the_scene_and_refers_to_its_paintings(
         .Demonstration("cutting")
         .create(headless=True, pit_seed=7, studio=studio)
     )
-    studio.write_stage(path=output)
+    studio.write_stage(path=output, fruit_world=demonstration.fruit_world)
     stage = usd.Stage.Open(str(output))
     names = {prim.GetName() for prim in stage.Traverse()}
     scene_name = demo_modules["demos.studio"].SceneName
@@ -237,6 +239,45 @@ def test_written_stage_holds_the_scene_and_refers_to_its_paintings(
     for file in files:
         assert file.startswith("./cutting_paintings/")
         assert (tmp_path / file).is_file()
+
+
+def test_written_stage_labels_each_piece_and_part_as_the_world_annotates_them(
+    demo_modules, isaac_app, tmp_path
+):
+    """
+    The stage written once the pit is taken out makes each piece a component and gives
+    it and each of its parts the class of its annotation in the world of the pieces.
+    """
+    usd, kind = demo_modules["pxr.Usd"], demo_modules["pxr.Kind"]
+    fruit_prims = demo_modules["integrations.fruit_prims"]
+    studio = demo_modules["integrations.isaac_studio"].IsaacStudio(app=isaac_app)
+    demonstration = (
+        demo_modules["demos.demonstrations"]
+        .Demonstration("cutting")
+        .create(headless=True, pit_seed=7, studio=studio)
+    )
+    fruit = demonstration.fruit
+    fruit.separate(
+        piece=fruit.pieces[0],
+        material=demo_modules["fruit.fruit_material"].FruitMaterial.PIT,
+    )
+    demonstration.update_fruit_world()
+    output = tmp_path / "halved.usda"
+    studio.write_stage(path=output, fruit_world=demonstration.fruit_world)
+    stage = usd.Stage.Open(str(output))
+    class_attribute = f"{fruit_prims.SemanticNamespace.SEMANTIC_DIGITAL_TWIN}:" + (
+        fruit_prims.SemanticAttributeName.CLASS
+    )
+    annotations = demonstration.fruit_world.annotations
+    assert len(annotations) == len(demonstration.fruit.pieces)
+    for piece, annotation in annotations.items():
+        path = f"{fruit_prims.StagePath.WORLD}/{piece.body_name}"
+        prim = stage.GetPrimAtPath(path)
+        assert usd.ModelAPI(prim).GetKind() == kind.Tokens.component
+        assert prim.GetAttribute(class_attribute).Get() == type(annotation).__name__
+        for part in annotation.parts:
+            part_prim = stage.GetPrimAtPath(f"{path}/{part.root.name.name}")
+            assert part_prim.GetAttribute(class_attribute).Get() == type(part).__name__
 
 
 # %% a whole demonstration

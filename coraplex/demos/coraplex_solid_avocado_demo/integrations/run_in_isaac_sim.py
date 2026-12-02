@@ -20,7 +20,7 @@ from isaacsim import SimulationApp
 class DeferredModuleName(StrEnum):
     """
     The modules imported only once they are needed: Isaac Sim's once it runs, and ROS's
-    only for a run published on ROS 2.
+    and cramera's only for a run published on them.
     """
 
     STUDIO = "integrations.isaac_studio"
@@ -31,6 +31,11 @@ class DeferredModuleName(StrEnum):
     ROS_PUBLISHING = "integrations.publish_on_ros"
     """
     Runs a demonstration while its world of pieces is published on ROS 2.
+    """
+
+    CRAMERA_PUBLISHING = "integrations.publish_on_cramera"
+    """
+    Runs a demonstration while the cramera viewer follows its pieces and tools.
     """
 
 
@@ -78,11 +83,18 @@ def main() -> None:
         help="write the stage as the run leaves it to this USD file, its paintings "
         "into a folder named after it next to it",
     )
-    parser.add_argument(
+    publishing = parser.add_mutually_exclusive_group()
+    publishing.add_argument(
         "--ros",
         action="store_true",
         help="publish the world of the pieces on ROS 2 while running, and until Enter "
         "is pressed",
+    )
+    publishing.add_argument(
+        "--cramera",
+        action="store_true",
+        help="serve the pieces, the board and the tools to the cramera viewer while "
+        "running, and until Enter is pressed",
     )
     arguments = parser.parse_args()
     app = SimulationApp({"headless": arguments.headless})
@@ -97,7 +109,18 @@ def main() -> None:
             stage_folder=output.parent,
         )
     )
-    if arguments.ros:
+    if arguments.cramera:
+        demonstration = importlib.import_module(
+            DeferredModuleName.CRAMERA_PUBLISHING
+        ).main(
+            arguments.demonstration,
+            not arguments.headless,
+            arguments.speed,
+            arguments.seed,
+            arguments.firmness,
+            studio=studio,
+        )
+    elif arguments.ros:
         demonstration = importlib.import_module(DeferredModuleName.ROS_PUBLISHING).main(
             arguments.demonstration,
             arguments.headless,
@@ -118,7 +141,8 @@ def main() -> None:
     print(f"The avocado came from seed {demonstration.pit_seed}.")
     print(demonstration.texture_report())
     if output is not None:
-        studio.write_stage(path=output)
+        demonstration.update_fruit_world()
+        studio.write_stage(path=output, fruit_world=demonstration.fruit_world)
         print(f"Wrote the stage to {output}.")
     app.close()
 

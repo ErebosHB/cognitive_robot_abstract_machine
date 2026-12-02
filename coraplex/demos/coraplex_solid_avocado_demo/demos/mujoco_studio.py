@@ -20,6 +20,7 @@ from demos.studio import (
     StudioBox,
     StudioCapsule,
     StudioEllipsoid,
+    StudioMaterial,
     StudioScene,
     StudioShape,
 )
@@ -86,6 +87,8 @@ class MuJoCoStudio(Studio):
         spec.worldbody.add_frame().attach_body(
             studio.body(StudioFileName.SCENERY), StudioFileName.PREFIX, ""
         )
+        for material in StudioMaterial:
+            spec.material(material).rgba = material.colour
         for shape in scene.shapes:
             self.add_shape(body=spec.worldbody, shape=shape)
         avocado = spec.body(SceneName.AVOCADO)

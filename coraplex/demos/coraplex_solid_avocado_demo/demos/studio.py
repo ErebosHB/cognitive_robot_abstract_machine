@@ -74,6 +74,18 @@ class StudioMaterial(StrEnum):
     The knife's handle's.
     """
 
+    @property
+    def colour(self) -> tuple[float, float, float, float]:
+        """
+        :return: The colour the material is shown in, as red, green, blue and opacity
+            from 0 to 1.
+        """
+        return {
+            StudioMaterial.WOOD: (0.78, 0.6, 0.4, 1.0),
+            StudioMaterial.STEEL: (0.82, 0.84, 0.87, 1.0),
+            StudioMaterial.HANDLE: (0.13, 0.1, 0.08, 1.0),
+        }[self]
+
 
 # %% shapes
 

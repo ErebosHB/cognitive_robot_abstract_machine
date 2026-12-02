@@ -6,9 +6,7 @@ slippery and as soft as the fruit is, and joined to the pieces it sticks to.
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass, field
-from enum import StrEnum
 from pathlib import Path
 
 import numpy as np
@@ -17,81 +15,20 @@ from fruit.cutting import CuttableFruit, FruitPiece
 from fruit.fruit_material import FruitMaterial
 from pxr import (
     Gf,
-    Kind,
-    Sdf,
     Usd,
     UsdGeom,
     UsdLux,
     UsdPhysics,
-    UsdSemantics,
     UsdShade,
 )
 from scipy.spatial.transform import Rotation
-from semantic_digital_twin.semantic_annotations.qualities.quality import (
-    MaterialElasticity,
-    PhysicalQuantity,
-    Ripeness,
-)
-from semantic_digital_twin.semantic_annotations.qualities.relationship import (
-    HasQualities,
-)
 from semantic_digital_twin.world import Body
 from semantic_digital_twin.world_description.geometry import Color
-from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 
 from integrations.fruit_prims import FruitPrims, StagePath
 from integrations.fruit_world import FruitWorld
 
 # %% names on the stage
-
-
-class LabelTaxonomy(StrEnum):
-    """
-    The taxonomies of semantic labels the stage labels its prims under.
-    """
-
-    CLASS = "class"
-    """
-    What a prim is, as Isaac Sim's synthetic data names the segments of its images.
-    """
-
-
-class SemanticNamespace(StrEnum):
-    """
-    The namespaces of the attributes that say what a prim is and what qualities it has.
-    """
-
-    SEMANTIC_DIGITAL_TWIN = "sdt"
-    """
-    The semantic digital twin's, as cramera reads it.
-    """
-
-
-class SemanticAttributeName(StrEnum):
-    """
-    The names in :attr:`SemanticNamespace.SEMANTIC_DIGITAL_TWIN` of the attributes that
-    are not named after a quality.
-    """
-
-    CLASS = "class"
-    """
-    The name of the class of the prim's annotation.
-    """
-
-    RIPENESS_STAGE = "ripenessStage"
-    """
-    The stage of ripeness of a prim's ripeness, in lower case.
-    """
-
-    YOUNGS_MODULUS = "youngsModulus"
-    """
-    The Young's modulus of a prim's material elasticity, in pascals.
-    """
-
-    POISSONS_RATIO = "poissonsRatio"
-    """
-    The Poisson's ratio of a prim's material elasticity.
-    """
 
 
 # %% the stage
@@ -101,8 +38,10 @@ class SemanticAttributeName(StrEnum):
 class FruitStage:
     """
     A USD stage, in metres with z up, holding each piece of a :class:`FruitWorld` as a
-    rigid body where it is now, weighing what it weighs. Its parts are meshes that are
-    only seen, and the convex shapes it collides through are meshes only collided with.
+    rigid body where it is now, weighing what it weighs.
+
+    Its parts are meshes that are only seen, and the convex shapes it collides through
+    are meshes only collided with.
     """
 
     fruit_world: FruitWorld
@@ -167,8 +106,8 @@ class FruitStage:
         from all round and, casting shadows, from one direction, and has a static floor
         at :attr:`floor_height` if one is given.
 
-        :param path: The file; its extension, such as ``.usda`` or ``.usd``, chooses
-            the format.
+        :param path: The file; its extension, such as ``.usda`` or ``.usd``, chooses the
+            format.
         """
         stage = Usd.Stage.CreateInMemory()
         prims = FruitPrims(
@@ -235,8 +174,8 @@ class FruitStage:
         looks: dict[FruitMaterial, UsdShade.Material],
     ) -> None:
         """
-        Add a piece's rigid body, its parts and its collision shapes to a stage, each
-        labelled with what it is.
+        Add a piece's rigid body, its parts and its collision shapes to a stage, the
+        body and the parts labelled with what they are.
 
         :param prims: Writes the prims into the stage.
         :param piece: The piece.
@@ -247,7 +186,7 @@ class FruitStage:
         path = f"{StagePath.WORLD}/{body.name.name}"
         transform = world.compute_forward_kinematics_np(world.root, body)
         inertial = body.inertial
-        prim = prims.add_rigid_body(
+        prims.add_rigid_body(
             path=path,
             position=transform[:3, 3],
             quaternion=Rotation.from_matrix(transform[:3, :3]).as_quat(
@@ -257,10 +196,6 @@ class FruitStage:
             centre=inertial.center_of_mass.to_np(),
             inertia=inertial.inertia.data,
         )
-        Usd.ModelAPI(prim.GetPrim()).SetKind(Kind.Tokens.component)
-        annotation = self.fruit_world.annotations[piece]
-        self.label(prim=prim.GetPrim(), annotation=annotation)
-        part_annotations = {part.root.name: part for part in annotation.parts}
         parts = {f"{piece.body_name}_{part.material}": part for part in piece.parts}
         for part_body in body.child_kinematic_structure_entities:
             part = parts[part_body.name.name]
@@ -273,13 +208,12 @@ class FruitStage:
                     material=part.material, solid=part.solid
                 )
             )
-            mesh = prims.add_part_mesh(
+            prims.add_part_mesh(
                 path=f"{path}/{part_body.name.name}",
                 surface=surface,
                 look=look,
                 colour=shape.color.to_rgb(),
             )
-            self.label(prim=mesh.GetPrim(), annotation=part_annotations[part_body.name])
         prims.add_colliders(
             path=path,
             meshes=[shape.mesh_in_frame(body) for shape in body.collision.shapes],
@@ -289,57 +223,4 @@ class FruitStage:
             texture=None if self.fruit is None else self.fruit.texture,
             mass=inertial.mass,
         )
-
-    # %% labels
-
-    def label(self, *, prim: Usd.Prim, annotation: SemanticAnnotation) -> None:
-        """
-        Label a prim with what its annotation says it is, as Isaac Sim's synthetic data
-        reads it, and give it, in the semantic digital twin's namespace as cramera reads
-        it, the annotation's class, each quantity of its qualities known as one number,
-        named after the quality in lower camel case, and the stage of its ripeness.
-
-        :param prim: The prim.
-        :param annotation: Its annotation in :attr:`fruit_world`.
-        """
-        class_name = type(annotation).__name__
-        UsdSemantics.LabelsAPI.Apply(prim, LabelTaxonomy.CLASS).CreateLabelsAttr().Set(
-            [re.sub(r"(?<!^)(?=[A-Z])", "_", class_name).lower()]
-        )
-        values: dict[str, str | float] = {SemanticAttributeName.CLASS: class_name}
-        qualities = annotation.qualities if isinstance(annotation, HasQualities) else []
-        for quality in qualities:
-            match quality:
-                case MaterialElasticity():
-                    intervals = {
-                        SemanticAttributeName.YOUNGS_MODULUS: quality.youngs_modulus,
-                        SemanticAttributeName.POISSONS_RATIO: quality.poissons_ratio,
-                    }
-                case PhysicalQuantity() | Ripeness():
-                    quality_name = type(quality).__name__
-                    intervals = {
-                        quality_name[0].lower() + quality_name[1:]: quality.value
-                    }
-                case _:
-                    intervals = {}
-            values.update(
-                {
-                    name: interval.lower
-                    for name, interval in intervals.items()
-                    if interval.is_singleton()
-                }
-            )
-            if isinstance(quality, Ripeness):
-                values[SemanticAttributeName.RIPENESS_STAGE] = (
-                    quality.stage.name.lower()
-                )
-        for name, value in values.items():
-            prim.CreateAttribute(
-                Sdf.Path.JoinIdentifier(SemanticNamespace.SEMANTIC_DIGITAL_TWIN, name),
-                (
-                    Sdf.ValueTypeNames.String
-                    if isinstance(value, str)
-                    else Sdf.ValueTypeNames.Double
-                ),
-                custom=True,
-            ).Set(value)
+        prims.describe_piece(path=path, annotation=self.fruit_world.annotations[piece])

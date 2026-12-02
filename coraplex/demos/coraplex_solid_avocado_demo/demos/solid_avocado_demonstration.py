@@ -238,6 +238,11 @@ class SolidAvocadoDemonstration(ABC):
     The point the viewer's camera looks at, in metres.
     """
 
+    scene: StudioScene = field(init=False)
+    """
+    The scene, as the studio built it.
+    """
+
     simulation: FruitSimulation = field(init=False)
     """
     The simulation of the scene.
@@ -296,15 +301,14 @@ class SolidAvocadoDemonstration(ABC):
         """
         if self.pit_seed is None:
             self.pit_seed = int(np.random.default_rng().integers(2**31))
-        self.simulation = self.studio.build(
-            scene=StudioScene(
-                avocado_pose=self.avocado_placement(),
-                shapes=self.fixed_shapes(),
-                tools=self.led_tools(),
-                pit_seed=self.pit_seed,
-                random_pit=self.random_pit,
-            )
+        self.scene = StudioScene(
+            avocado_pose=self.avocado_placement(),
+            shapes=self.fixed_shapes(),
+            tools=self.led_tools(),
+            pit_seed=self.pit_seed,
+            random_pit=self.random_pit,
         )
+        self.simulation = self.studio.build(scene=self.scene)
         self.fruit = CuttableFruit(
             simulation=self.simulation,
             body_name=SceneName.AVOCADO,

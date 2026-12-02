@@ -28,7 +28,6 @@ from demos.studio import (
     StudioBox,
     StudioCapsule,
     StudioEllipsoid,
-    StudioMaterial,
     StudioScene,
     StudioShape,
 )
@@ -40,6 +39,7 @@ from isaacsim import SimulationApp
 from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from integrations.fruit_prims import FruitPrims, MaterialPurpose, StagePath
+from integrations.fruit_world import FruitWorld
 from integrations.isaac_simulation import IsaacFruitSimulation
 
 # %% names
@@ -86,18 +86,6 @@ class IsaacStudio(Studio):
     gravity: float = 9.81
     """
     The acceleration of gravity, pointing down, in metres per second squared.
-    """
-
-    material_colours: dict[StudioMaterial, tuple[float, float, float]] = field(
-        default_factory=lambda: {
-            StudioMaterial.WOOD: (0.78, 0.6, 0.4),
-            StudioMaterial.STEEL: (0.82, 0.84, 0.87),
-            StudioMaterial.HANDLE: (0.13, 0.1, 0.08),
-        }
-    )
-    """
-    The colour of each studio material, as red, green and blue from 0 to 1, as
-    :attr:`SceneFile.STUDIO` gives them.
     """
 
     floor_size: float = 6.0
@@ -207,16 +195,27 @@ class IsaacStudio(Studio):
         simulation.start()
         return simulation
 
-    @staticmethod
-    def write_stage(*, path: Path) -> None:
+    def write_stage(self, *, path: Path, fruit_world: FruitWorld) -> None:
         """
         Write the stage Isaac Sim has open, as the simulation has left it, to a file
-        that Isaac Sim can open and simulate.
+        that Isaac Sim can open and simulate, each piece and its parts labelled with
+        what they are, as :class:`integrations.fruit_stage.FruitStage` labels them.
 
         :param path: The file; its extension, such as ``.usda`` or ``.usd``, chooses
             the format.
+        :param fruit_world: The world of the pieces, up to date with the simulation.
         """
-        omni.usd.get_context().get_stage().Export(str(path))
+        stage = omni.usd.get_context().get_stage()
+        prims = FruitPrims(
+            stage=stage,
+            paintings_folder=self.paintings_folder,
+            stage_folder=self.stage_folder,
+        )
+        for piece, annotation in fruit_world.annotations.items():
+            prims.describe_piece(
+                path=f"{StagePath.WORLD}/{piece.body_name}", annotation=annotation
+            )
+        stage.Export(str(path))
 
     def read_avocado(self, *, scene: StudioScene) -> MuJoCoFruitSimulation:
         """
@@ -349,9 +348,7 @@ class IsaacStudio(Studio):
                     shape_kind=type(shape).__name__,
                     studio_kind=type(self).__name__,
                 )
-        geometry.CreateDisplayColorAttr(
-            [Gf.Vec3f(*self.material_colours[shape.material])]
-        )
+        geometry.CreateDisplayColorAttr([Gf.Vec3f(*shape.material.colour[:3])])
         if not shape.collides:
             return
         UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())

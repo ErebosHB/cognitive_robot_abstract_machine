@@ -14,7 +14,8 @@ from cramera_bridge.visualization import LiveVisualization
 from cramera_protocol.live_messages import RecordingSaveRequest, SceneDestination
 
 from demos.demonstrations import Demonstration
-from integrations.fruit_world import FruitWorld
+from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.studio import Studio
 from integrations.mirrored_equipment import MirroredEquipment
 
 ENVIRONMENT_NAME = "Solid avocado"
@@ -27,20 +28,21 @@ The environment a recording of a demonstration is listed under in cramera.
 
 def main(
     demonstration: Demonstration,
-    mujoco_viewer: bool,
+    simulator_viewer: bool,
     playback_speed: float,
     pit_seed: int | None,
     firmness: float | None = None,
     wait: bool = True,
     name: str | None = None,
-) -> None:
+    studio: Studio | None = None,
+) -> SolidAvocadoDemonstration:
     """
     Run a demonstration while the cramera viewer follows its world of pieces, the board
     and the tools, filled before the recording starts so its first frame shows them.
 
     :param demonstration: The demonstration.
-    :param mujoco_viewer: Whether to show the run in MuJoCo's viewer as well; without it
-        the run still keeps to the playback speed, for cramera to follow.
+    :param simulator_viewer: Whether to show the run in the simulator's viewer as well;
+        without it the run still keeps to the playback speed, for cramera to follow.
     :param playback_speed: Simulated seconds shown per second.
     :param pit_seed: The seed of the avocado's random pit; None draws one.
     :param firmness: How firm the avocado is, in newtons; None draws a firmness from the
@@ -48,15 +50,18 @@ def main(
     :param wait: Whether to keep serving the pieces until Enter is pressed.
     :param name: The name to save the recording under, listed as the demonstration with
         its seed; None leaves it to be saved from the viewer.
+    :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
+    :return: The demonstration, run.
     """
     running = demonstration.create(
-        headless=not mujoco_viewer,
+        headless=not simulator_viewer,
         paced=True,
         playback_speed=playback_speed,
         pit_seed=pit_seed,
         firmness=firmness,
-        fruit_world=FruitWorld(equipment=MirroredEquipment()),
+        studio=studio,
     )
+    running.fruit_world.equipment = MirroredEquipment(scene=running.scene)
     running.update_fruit_world()
     # The demonstrations publish no markers or images on ROS, and cramera-bridge's
     # threads reading them can deadlock with a change of the world's model.
@@ -86,6 +91,7 @@ def main(
             )
     finally:
         visualization.stop()
+    return running
 
 
 def save(visualization: LiveVisualization, *, name: str, task: str) -> None:

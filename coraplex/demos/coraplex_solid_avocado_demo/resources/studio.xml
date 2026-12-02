@@ -3,9 +3,9 @@
     <texture name="sky" type="skybox" builtin="gradient" rgb1="0.82 0.89 0.96" rgb2="0.34 0.42 0.52" width="512" height="3072" />
     <texture name="floor" type="2d" builtin="checker" rgb1="0.86 0.86 0.84" rgb2="0.78 0.78 0.76" width="512" height="512" />
     <material name="floor" texture="floor" texrepeat="12 12" reflectance="0.05" />
-    <material name="wood" rgba="0.78 0.6 0.4 1" specular="0.15" shininess="0.25" />
-    <material name="steel" rgba="0.82 0.84 0.87 1" specular="0.9" shininess="0.95" reflectance="0.25" />
-    <material name="handle" rgba="0.13 0.1 0.08 1" specular="0.25" shininess="0.4" />
+    <material name="wood" specular="0.15" shininess="0.25" />
+    <material name="steel" specular="0.9" shininess="0.95" reflectance="0.25" />
+    <material name="handle" specular="0.25" shininess="0.4" />
   </asset>
   <worldbody>
     <body name="scenery">
