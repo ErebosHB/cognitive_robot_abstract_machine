@@ -125,6 +125,12 @@ class IsaacStudio(Studio):
     Rotation of the light from one direction about x, then y, then z, in degrees.
     """
 
+    stage_folder: Path | None = None
+    """
+    The folder of the file the stage will be written to, which it refers to the
+    paintings from; None for a stage that refers to them by their absolute paths.
+    """
+
     def build(self, *, scene: StudioScene) -> IsaacFruitSimulation:
         avocado = self.read_avocado(scene=scene)
         parts = avocado.fruit_parts(body_name=SceneName.AVOCADO)
@@ -149,7 +155,11 @@ class IsaacStudio(Studio):
         sun = UsdLux.DistantLight.Define(stage, StagePath.SUN)
         sun.CreateIntensityAttr(self.sun_intensity)
         sun.AddRotateXYZOp().Set(Gf.Vec3f(*self.sun_rotation))
-        prims = FruitPrims(stage=stage, paintings_folder=self.paintings_folder)
+        prims = FruitPrims(
+            stage=stage,
+            paintings_folder=self.paintings_folder,
+            stage_folder=self.stage_folder,
+        )
         self.add_floor(prims=prims)
         for number, shape in enumerate(scene.shapes):
             self.add_shape(
@@ -196,6 +206,17 @@ class IsaacStudio(Studio):
             self.add_tool(simulation=simulation, tool=tool)
         simulation.start()
         return simulation
+
+    @staticmethod
+    def write_stage(*, path: Path) -> None:
+        """
+        Write the stage Isaac Sim has open, as the simulation has left it, to a file
+        that Isaac Sim can open and simulate.
+
+        :param path: The file; its extension, such as ``.usda`` or ``.usd``, chooses
+            the format.
+        """
+        omni.usd.get_context().get_stage().Export(str(path))
 
     def read_avocado(self, *, scene: StudioScene) -> MuJoCoFruitSimulation:
         """

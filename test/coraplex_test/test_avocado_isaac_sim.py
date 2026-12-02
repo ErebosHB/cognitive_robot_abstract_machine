@@ -34,8 +34,8 @@ def isaac_app() -> Any:
 @pytest.fixture(scope="module")
 def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
     """
-    The avocado demos' modules this file uses, by name, imported from their folder once
-    Isaac Sim runs.
+    The modules this file uses, by name: the avocado demos', imported from their folder,
+    and USD's, as Isaac Sim brings it; all imported once Isaac Sim runs.
     """
     with pytest.MonkeyPatch.context() as patch:
         patch.syspath_prepend(str(DemoPaths().demo_directory()))
@@ -45,6 +45,8 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "demos.demonstrations",
             "demos.studio",
             "integrations.isaac_studio",
+            "pxr.Usd",
+            "pxr.UsdShade",
         ]
         yield {name: importlib.import_module(name) for name in names}
         for name in list(sys.modules):
@@ -193,6 +195,48 @@ def test_hinged_segments_keep_the_ends_of_their_hinge(cutting_scene, demo_module
     assert len(ends) == 2
     for end in ends:
         assert (end - pose.position) @ axis == pytest.approx(0.06, abs=1e-4)
+
+
+# %% writing the stage
+
+
+def test_written_stage_holds_the_scene_and_refers_to_its_paintings(
+    demo_modules, isaac_app, tmp_path
+):
+    """
+    The stage written after a run holds the board, the knife and every piece, and refers
+    to the paintings, written next to it, by their paths relative to it.
+    """
+    usd, usd_shade = demo_modules["pxr.Usd"], demo_modules["pxr.UsdShade"]
+    isaac_studio = demo_modules["integrations.isaac_studio"]
+    output = tmp_path / "cutting.usda"
+    studio = isaac_studio.IsaacStudio(
+        app=isaac_app,
+        paintings_folder=tmp_path / "cutting_paintings",
+        stage_folder=tmp_path,
+    )
+    demonstration = (
+        demo_modules["demos.demonstrations"]
+        .Demonstration("cutting")
+        .create(headless=True, pit_seed=7, studio=studio)
+    )
+    studio.write_stage(path=output)
+    stage = usd.Stage.Open(str(output))
+    names = {prim.GetName() for prim in stage.Traverse()}
+    scene_name = demo_modules["demos.studio"].SceneName
+    expected = {scene_name.BOARD, scene_name.KNIFE} | {
+        piece.body_name for piece in demonstration.fruit.pieces
+    }
+    assert expected <= names
+    files = {
+        shader.GetInput("file").Get().path
+        for prim in stage.Traverse()
+        if (shader := usd_shade.Shader(prim)) and shader.GetInput("file")
+    }
+    assert files
+    for file in files:
+        assert file.startswith("./cutting_paintings/")
+        assert (tmp_path / file).is_file()
 
 
 # %% a whole demonstration

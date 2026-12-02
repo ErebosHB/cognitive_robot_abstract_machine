@@ -712,7 +712,15 @@ source ~/env_isaacsim_avocado/bin/activate
 export OMNI_KIT_ACCEPT_EULA=YES
 python -m integrations.run_in_isaac_sim cutting --seed 7
 python -m integrations.run_in_isaac_sim slicing --headless
+python -m integrations.run_in_isaac_sim slicing --headless --save-usd slicing.usda
+python -m integrations.run_in_isaac_sim peeling --ros    # source ROS 2 first
 ```
+
+- `--save-usd` writes Isaac Sim's stage as the run leaves it, the board, the knife, the
+  poles and the spoon with the pieces, and the paintings into a folder named after it
+  next to it (`slicing_paintings/`). Isaac Sim opens and simulates it as it is.
+- `--ros` publishes the world of the pieces on ROS 2 while the demonstration runs, as
+  `publish_on_ros.py` does, and keeps publishing it until Enter is pressed.
 
 It needs a Python environment with both Isaac Sim and the workspace's packages. Keep it
 apart from the workspace's `.venv` and from a plain Isaac Sim environment: the workspace

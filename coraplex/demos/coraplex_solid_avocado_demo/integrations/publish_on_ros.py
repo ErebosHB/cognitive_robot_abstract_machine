@@ -9,6 +9,8 @@ from __future__ import annotations
 import argparse
 
 from demos.demonstrations import Demonstration
+from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
+from demos.studio import Studio
 from semantic_digital_twin.adapters.ros.background_node import (
     get_node,
     init_node,
@@ -28,7 +30,8 @@ def main(
     pit_seed: int | None,
     firmness: float | None = None,
     node_name: str = "solid_avocado",
-) -> None:
+    studio: Studio | None = None,
+) -> SolidAvocadoDemonstration:
     """
     Run a demonstration while its world of pieces is published on ROS 2.
 
@@ -39,6 +42,8 @@ def main(
     :param firmness: How firm the avocado is, in newtons; None draws a firmness from the
         seed.
     :param node_name: The name of the ROS 2 node the world is published on.
+    :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
+    :return: The demonstration, run.
     """
     init_node(node_name)
     running = demonstration.create(
@@ -46,6 +51,7 @@ def main(
         playback_speed=playback_speed,
         pit_seed=pit_seed,
         firmness=firmness,
+        studio=studio,
     )
     publisher = FruitWorldPublisher(fruit_world=running.fruit_world, node=get_node())
     print(
@@ -60,6 +66,7 @@ def main(
         f"{len(running.fruit.pieces)} pieces. Press Enter to stop publishing them."
     )
     shutdown()
+    return running
 
 
 if __name__ == "__main__":
