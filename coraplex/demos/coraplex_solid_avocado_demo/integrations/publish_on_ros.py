@@ -31,6 +31,7 @@ def main(
     firmness: float | None = None,
     node_name: str = "solid_avocado",
     studio: Studio | None = None,
+    prepares_cuts: bool = False,
 ) -> SolidAvocadoDemonstration:
     """
     Run a demonstration while its world of pieces is published on ROS 2.
@@ -43,6 +44,8 @@ def main(
         seed.
     :param node_name: The name of the ROS 2 node the world is published on.
     :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
+    :param prepares_cuts: Whether begun cuts are worked out in another process while the
+        blade goes on.
     :return: The demonstration, run.
     """
     init_node(node_name)
@@ -52,6 +55,7 @@ def main(
         pit_seed=pit_seed,
         firmness=firmness,
         studio=studio,
+        prepares_cuts=prepares_cuts,
     )
     publisher = FruitWorldPublisher(fruit_world=running.fruit_world, node=get_node())
     print(

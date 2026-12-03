@@ -38,6 +38,7 @@ class Demonstration(StrEnum):
         fruit_world: FruitWorld | None = None,
         paced: bool = False,
         studio: Studio | None = None,
+        prepares_cuts: bool = False,
     ) -> SolidAvocadoDemonstration:
         """
         :param headless: Whether to run without a viewer.
@@ -49,6 +50,8 @@ class Demonstration(StrEnum):
             pieces alone.
         :param paced: Whether a run without a viewer keeps to the playback speed too.
         :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
+        :param prepares_cuts: Whether begun cuts are worked out in another process while
+            the blade goes on.
         :return: The demonstration, set up but not run yet.
         """
         match self:
@@ -68,4 +71,5 @@ class Demonstration(StrEnum):
             fruit_world=FruitWorld() if fruit_world is None else fruit_world,
             paced=paced,
             studio=MuJoCoStudio() if studio is None else studio,
+            prepares_cuts=prepares_cuts,
         )

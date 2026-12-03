@@ -7,7 +7,10 @@ segments joined by hinges.
 
 from __future__ import annotations
 
+import multiprocessing
+from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 import manifold3d
 import numpy as np
@@ -610,6 +613,25 @@ class FruitPart:
             if region.volume() > negligible_volume
         ]
 
+    def __getstate__(self) -> tuple[SolidMesh, dict[str, object]]:
+        """
+        :return: The solid as its mesh, which can be sent to another process, and the
+            other fields.
+        """
+        return SolidMesh.from_solid(solid=self.solid), {
+            name: value
+            for name, value in self.__dict__.items()
+            if value is not self.solid
+        }
+
+    def __setstate__(self, state: tuple[SolidMesh, dict[str, object]]) -> None:
+        """
+        :param state: What :meth:`__getstate__` returned, the solid rebuilt from its mesh.
+        """
+        solid, others = state
+        self.__dict__.update(others)
+        self.solid = solid.to_solid()
+
     def within(self, *, region: manifold3d.Manifold) -> FruitPart:
         """
         :param region: A solid in the frame of the part's piece.
@@ -764,6 +786,487 @@ class FruitPiece:
         if min(heights.max(), -heights.min()) < self.surface_tolerance:
             return None
         return PlaneSection.through(solids=solids, plane=plane)
+
+
+# %% the shapes a cut makes
+
+
+class SolidMeshField(StrEnum):
+    """
+    The arrays of a solid's triangle mesh in double precision, as manifold3d names them.
+    """
+
+    VERTICES = "vert_properties"
+    TRIANGLES = "tri_verts"
+    MERGED_FROM = "merge_from_vert"
+    MERGED_TO = "merge_to_vert"
+    RUN_STARTS = "run_index"
+    RUN_ORIGINAL_IDS = "run_original_id"
+    RUN_TRANSFORMS = "run_transform"
+    RUN_FLAGS = "run_flags"
+    FACE_IDS = "face_id"
+    HALFEDGE_TANGENTS = "halfedge_tangent"
+
+
+@dataclass(kw_only=True)
+class SolidMesh:
+    """
+    A solid as the arrays of its triangle mesh, which, unlike the solid, can be sent to
+    another process and turned back into the very same solid there.
+    """
+
+    arrays: dict[SolidMeshField, np.ndarray]
+    """
+    The mesh's arrays; an empty one where the solid has none of that kind.
+    """
+
+    @classmethod
+    def from_solid(cls, *, solid: manifold3d.Manifold) -> SolidMesh:
+        """
+        :param solid: A solid.
+        :return: Its mesh, holding everything it is made of.
+        """
+        mesh = solid.to_mesh64()
+        return cls(
+            arrays={
+                array_field: np.array(getattr(mesh, array_field))
+                for array_field in SolidMeshField
+            }
+        )
+
+    def to_solid(self) -> manifold3d.Manifold:
+        """
+        :return: The solid the mesh was taken from.
+        """
+        return manifold3d.Manifold(
+            manifold3d.Mesh64(
+                **{
+                    array_field.value: (array if array.size else None)
+                    for array_field, array in self.arrays.items()
+                }
+            )
+        )
+
+
+@dataclass(kw_only=True)
+class CutGeometry:
+    """
+    The shapes a fruit's pieces are cut into and collide through, worked out from the
+    pieces' parts and the whole fruit alone, so that another process can work them out
+    ahead of a cut.
+    """
+
+    material: manifold3d.Manifold
+    """
+    Everything the whole fruit is made of, in the fruit's frame, which every piece
+    keeps.
+    """
+
+    core: np.ndarray
+    """
+    The point in the fruit's frame the regions of collision shapes spread out from.
+    """
+
+    reach: float
+    """
+    A distance in metres from :attr:`core` beyond which there is no fruit.
+    """
+
+    refinements: int
+    """
+    Most times the region of a collision shape is divided again.
+    """
+
+    negligible_volume: float
+    """
+    Volume below which a solid counts as empty, in cubic metres.
+    """
+
+    smallest_piece_volume: float
+    """
+    Volume a cut has to cut off for it to make a piece, in cubic metres.
+    """
+
+    def __getstate__(self) -> tuple[SolidMesh, dict[str, object]]:
+        """
+        :return: The solid as its mesh, which can be sent to another process, and the
+            other fields.
+        """
+        return SolidMesh.from_solid(solid=self.material), {
+            name: value
+            for name, value in self.__dict__.items()
+            if value is not self.material
+        }
+
+    def __setstate__(self, state: tuple[SolidMesh, dict[str, object]]) -> None:
+        """
+        :param state: What :meth:`__getstate__` returned, the solid rebuilt from its mesh.
+        """
+        material, others = state
+        self.__dict__.update(others)
+        self.material = material.to_solid()
+
+    def split_groups(
+        self,
+        *,
+        parts: list[FruitPart],
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+    ) -> list[list[FruitPart]]:
+        """
+        :param parts: The parts of a piece of the fruit.
+        :param plane: A plane in the frame of the piece's body.
+        :param materials: The materials to cut; the parts of others stay whole and
+            together, in the group on the side of the plane holding most of them.
+        :return: The parts of each piece the plane cuts the piece into, each in one
+            piece of material; none if it leaves the piece whole or cuts off less than
+            :attr:`smallest_piece_volume`.
+        """
+        offset = float(plane.point @ plane.normal)
+        sides: tuple[list[FruitPart], list[FruitPart]] = ([], [])
+        uncut = [part for part in parts if part.material not in materials]
+        if uncut:
+            halves = manifold3d.Manifold.compose(
+                [part.solid for part in uncut]
+            ).split_by_plane(plane.normal.tolist(), offset)
+            larger = int(halves[1].volume() > halves[0].volume())
+            sides[larger].extend(part.moved_whole() for part in uncut)
+        for part in parts:
+            if part.material not in materials:
+                continue
+            halves = part.solid.split_by_plane(plane.normal.tolist(), offset)
+            for side, half in zip(sides, halves):
+                if half.volume() > self.negligible_volume:
+                    side.append(part.within(region=half))
+        if not (sides[0] and sides[1]):
+            return []
+        groups = [
+            group
+            for side in sides
+            for group in self.connected_groups(parts=side, materials=materials)
+        ]
+        if any(
+            sum(part.solid.volume() for part in group) < self.smallest_piece_volume
+            for group in groups
+        ):
+            return []
+        return groups
+
+    def collision_shapes(self, *, parts: list[FruitPart]) -> list[trimesh.Trimesh]:
+        """
+        :param parts: The parts of a piece of the fruit.
+        :return: Convex shapes that together fill the parts that do not collide as they
+            are, in the frame of the piece's body, and that stay out of the material of
+            other pieces.
+        """
+        shaped = [part for part in parts if not part.collides_as_is]
+        if not shaped:
+            return []
+        solid = manifold3d.Manifold.compose(
+            FruitPart.touching_regions(
+                parts=shaped, negligible_volume=self.negligible_volume
+            )
+        )
+        others = manifold3d.Manifold.compose(
+            [part.solid for part in parts if part.collides_as_is]
+        )
+        foreign = self.material - solid - others
+        return [
+            FruitPart.triangle_mesh_of(solid=shape)
+            for shape in self.convex_cover(
+                solid=solid,
+                foreign=foreign,
+                directions=None,
+                refinements=self.refinements,
+            )
+        ]
+
+    def connected_groups(
+        self, *, parts: list[FruitPart], materials: frozenset[FruitMaterial]
+    ) -> list[list[FruitPart]]:
+        """
+        :param parts: Parts in one frame.
+        :param materials: The materials being cut.
+        :return: The parts grouped into those that hang together: a part of a material
+            being cut is divided among the groups it reaches into, and the others go
+            whole, together, to the group that surrounds most of them.
+        """
+        cut = [part for part in parts if part.material in materials]
+        uncut = [part for part in parts if part.material not in materials]
+        regions = FruitPart.touching_regions(
+            parts=cut, negligible_volume=self.negligible_volume
+        )
+        if len(regions) <= 1:
+            return [parts]
+        groups = [
+            [
+                share
+                for share in (part.within(region=region) for part in cut)
+                if share.solid.volume() > self.negligible_volume
+            ]
+            for region in regions
+        ]
+        if not uncut:
+            return groups
+        enclosed = manifold3d.Manifold.compose([part.solid for part in uncut])
+        surrounded = [(enclosed ^ region.hull()).volume() for region in regions]
+        groups[int(np.argmax(surrounded))].extend(part.moved_whole() for part in uncut)
+        return groups
+
+    def convex_cover(
+        self,
+        *,
+        solid: manifold3d.Manifold,
+        foreign: manifold3d.Manifold,
+        directions: np.ndarray | None,
+        refinements: int,
+    ) -> list[manifold3d.Manifold]:
+        """
+        :param solid: A solid in the fruit's frame.
+        :param foreign: The material the cover has to stay out of.
+        :param directions: The three unit vectors from :attr:`core` that bound the
+            region holding *solid*, one row each; None if it is not bounded.
+        :param refinements: How many times the region may still be divided.
+        :return: Convex shapes that cover *solid*: its convex hull where that stays out
+            of *foreign*, else the covers of what lies in each part of the region.
+        """
+        hull = solid.hull()
+        if not refinements or (hull ^ foreign).volume() <= self.negligible_volume:
+            return [hull]
+        if directions is None:
+            icosahedron = trimesh.creation.icosahedron()
+            regions = icosahedron.vertices[icosahedron.faces]
+            regions /= np.linalg.norm(regions, axis=-1, keepdims=True)
+        else:
+            middles = directions + np.roll(directions, -1, axis=0)
+            middles /= np.linalg.norm(middles, axis=-1, keepdims=True)
+            regions = np.array(
+                [
+                    [directions[0], middles[0], middles[2]],
+                    [directions[1], middles[1], middles[0]],
+                    [directions[2], middles[2], middles[1]],
+                    middles,
+                ]
+            )
+        cover = []
+        for region in regions:
+            cone = manifold3d.Manifold.hull_points(
+                np.vstack([self.core, self.core + self.reach * region])
+            )
+            inside = solid ^ cone
+            if inside.volume() > self.negligible_volume:
+                cover.extend(
+                    self.convex_cover(
+                        solid=inside,
+                        foreign=foreign ^ cone,
+                        directions=region,
+                        refinements=refinements - 1,
+                    )
+                )
+        return cover
+
+    def prepare_cut(
+        self,
+        *,
+        parts: list[FruitPart],
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+        first_id: int,
+    ) -> PreparedCut:
+        """
+        Work out, in a process of its own, what a cut along a plane makes of a piece.
+
+        :param parts: The parts of the piece.
+        :param plane: The plane, in the frame of the piece's body.
+        :param materials: The materials to cut.
+        :param first_id: The first of the ids of new surfaces the process has to give
+            out, which the process asking keeps for it.
+        :return: The parts of each piece the cut makes, with its convex shapes.
+        """
+        next_id = manifold3d.Manifold.reserve_ids(1)
+        if next_id < first_id - 1:
+            manifold3d.Manifold.reserve_ids(first_id - 1 - next_id)
+        groups = self.split_groups(parts=parts, plane=plane, materials=materials)
+        return PreparedCut(
+            plane=plane,
+            materials=materials,
+            groups=groups,
+            collision_shapes=[self.collision_shapes(parts=group) for group in groups],
+            last_id=manifold3d.Manifold.reserve_ids(1),
+        )
+
+
+@dataclass(kw_only=True)
+class PreparedCut:
+    """
+    What a cut along a plane makes of a piece, worked out ahead of the cut.
+    """
+
+    plane: CuttingPlane
+    """
+    The plane, in the frame of the piece's body.
+    """
+
+    materials: frozenset[FruitMaterial]
+    """
+    The materials cut.
+    """
+
+    groups: list[list[FruitPart]]
+    """
+    The parts of each piece the cut makes; none if it leaves the piece whole.
+    """
+
+    collision_shapes: list[list[trimesh.Trimesh]]
+    """
+    The convex shapes of each of those pieces.
+    """
+
+    last_id: int
+    """
+    The last id of a surface the work gave out.
+    """
+
+
+@dataclass(kw_only=True)
+class PendingCut:
+    """
+    A cut being worked out in another process.
+    """
+
+    plane: CuttingPlane
+    """
+    The plane, in the frame of the piece's body.
+    """
+
+    materials: frozenset[FruitMaterial]
+    """
+    The materials cut.
+    """
+
+    first_id: int
+    """
+    The first id of a surface the work may give out.
+    """
+
+    result: Future[PreparedCut]
+    """
+    What the work comes to.
+    """
+
+
+@dataclass(kw_only=True)
+class CutPreparation:
+    """
+    Works out in another process what a begun cut will make of a piece, while the blade
+    goes on through it, so that the cut itself takes only adding the pieces' bodies.
+    """
+
+    ids_per_cut: int = 1 << 16
+    """
+    How many ids of new surfaces the other process may give out for one cut.
+    """
+
+    plane_tolerance: float = 1e-6
+    """
+    How far, in metres and in radians, the plane of a cut may lie from the plane it was
+    worked out for and still use what was worked out.
+    """
+
+    worker: ProcessPoolExecutor = field(
+        init=False,
+        default_factory=lambda: ProcessPoolExecutor(
+            max_workers=1, mp_context=multiprocessing.get_context("spawn")
+        ),
+    )
+    """
+    The other process.
+    """
+
+    pending: dict[str, PendingCut] = field(init=False, default_factory=dict)
+    """
+    The cut being worked out for each piece, by the name of the piece's body.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Start the other process right away, so that it is ready by the first cut.
+        """
+        self.worker.submit(CutPreparation.ready)
+
+    @staticmethod
+    def ready() -> bool:
+        """
+        :return: That the process running it has started and imported this module.
+        """
+        return True
+
+    def begin(
+        self,
+        *,
+        geometry: CutGeometry,
+        piece: FruitPiece,
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+    ) -> None:
+        """
+        Start working out a cut of a piece, in place of any begun for it before.
+
+        :param geometry: Works out the shapes.
+        :param piece: The piece.
+        :param plane: The plane of the cut, in the frame of the piece's body.
+        :param materials: The materials cut.
+        """
+        earlier = self.pending.pop(piece.body_name, None)
+        if earlier is not None:
+            earlier.result.cancel()
+        first_id = manifold3d.Manifold.reserve_ids(self.ids_per_cut)
+        self.pending[piece.body_name] = PendingCut(
+            plane=plane,
+            materials=materials,
+            first_id=first_id,
+            result=self.worker.submit(
+                geometry.prepare_cut,
+                parts=piece.parts,
+                plane=plane,
+                materials=materials,
+                first_id=first_id,
+            ),
+        )
+
+    def take(
+        self,
+        *,
+        piece: FruitPiece,
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+    ) -> PreparedCut | None:
+        """
+        :param piece: A piece being cut.
+        :param plane: The plane of the cut, in the frame of the piece's body.
+        :param materials: The materials cut.
+        :return: What the cut makes, worked out ahead, waiting for the work to end if it
+            has not; None if no cut along that plane through those materials was begun
+            for the piece.
+        """
+        pending = self.pending.pop(piece.body_name, None)
+        if pending is None:
+            return None
+        if pending.materials != materials or not pending.plane.lies_near(
+            other=plane, tolerance=self.plane_tolerance
+        ):
+            pending.result.cancel()
+            return None
+        prepared = pending.result.result()
+        if prepared.last_id >= pending.first_id + self.ids_per_cut:
+            return None
+        return prepared
+
+    def close(self) -> None:
+        """
+        Stop the other process, dropping the work not begun yet.
+        """
+        self.worker.shutdown(wait=False, cancel_futures=True)
 
 
 # %% the fruit in a simulation
@@ -937,10 +1440,34 @@ class CuttableFruit:
     How many pieces cuts have made so far, which numbers the next one.
     """
 
+    prepares_cuts: bool = False
+    """
+    Whether what a begun cut will make is worked out in another process while the blade
+    goes on through the piece.
+    """
+
     look: FruitLook | None = field(init=False, default=None)
     """
     How this fruit looks, painted for its seed and ripeness, if it has an
     :attr:`appearance`.
+    """
+
+    geometry: CutGeometry = field(init=False)
+    """
+    Works out the shapes cuts make of the pieces.
+    """
+
+    cut_preparation: CutPreparation | None = field(init=False, default=None)
+    """
+    Works out begun cuts in another process, if :attr:`prepares_cuts`.
+    """
+
+    prepared_collision_shapes: dict[str, list[trimesh.Trimesh]] = field(
+        init=False, default_factory=dict
+    )
+    """
+    The convex shapes worked out ahead for each piece a cut has just made, by the name
+    of the piece's body, until its body is added.
     """
 
     def __post_init__(self) -> None:
@@ -972,6 +1499,16 @@ class CuttableFruit:
         ] or [np.array([lowest, highest])]
         self.core = np.mean(core_bounds, axis=(0, 1))
         self.reach = 2 * float(np.linalg.norm(highest - lowest))
+        self.geometry = CutGeometry(
+            material=self.material,
+            core=self.core,
+            reach=self.reach,
+            refinements=self.refinements,
+            negligible_volume=self.negligible_volume,
+            smallest_piece_volume=self.smallest_piece_volume,
+        )
+        if self.prepares_cuts:
+            self.cut_preparation = CutPreparation()
         if self.appearance is not None:
             self.paint(appearance=self.appearance)
         if self.reaches_holder(piece=whole, pose=self.pose_of(piece=whole)):
@@ -1099,7 +1636,7 @@ class CuttableFruit:
         pieces_made: list[FruitPiece] = []
         for piece in list(self.pieces if pieces is None else pieces):
             pose = self.pose_of(piece=piece)
-            successors = self.split(
+            successors = self.successors(
                 piece=piece, plane=plane.seen_from(pose=pose), materials=materials
             )
             if successors:
@@ -1125,6 +1662,42 @@ class CuttableFruit:
         if made:
             self.simulation.commit_changes(placed=made)
         return pieces_made
+
+    def successors(
+        self,
+        *,
+        piece: FruitPiece,
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+    ) -> list[FruitPiece]:
+        """
+        :param piece: A piece of this fruit.
+        :param plane: A plane in the frame of the piece's body.
+        :param materials: The materials to cut.
+        :return: The pieces the plane cuts *piece* into, as :meth:`split` makes them,
+            from what :attr:`cut_preparation` worked out ahead where it did, their
+            convex shapes kept for their bodies.
+        """
+        prepared = (
+            None
+            if self.cut_preparation is None
+            else self.cut_preparation.take(
+                piece=piece, plane=plane, materials=materials
+            )
+        )
+        if prepared is None:
+            return self.split(piece=piece, plane=plane, materials=materials)
+        successors = [self.new_piece(parts=group) for group in prepared.groups]
+        for successor, shapes in zip(successors, prepared.collision_shapes):
+            self.prepared_collision_shapes[successor.body_name] = shapes
+        return successors
+
+    def close(self) -> None:
+        """
+        Stop working out cuts in another process, if :attr:`prepares_cuts`.
+        """
+        if self.cut_preparation is not None:
+            self.cut_preparation.close()
 
     def cut_with(
         self,
@@ -1202,6 +1775,10 @@ class CuttableFruit:
             ),
         )
         self.incisions[piece.body_name] = incision
+        if self.cut_preparation is not None:
+            self.cut_preparation.begin(
+                geometry=self.geometry, piece=piece, plane=plane, materials=materials
+            )
         return incision
 
     def reachable(
@@ -1439,7 +2016,7 @@ class CuttableFruit:
         ]
         rest = [
             self.new_piece(parts=group)
-            for group in self.connected_groups(
+            for group in self.geometry.connected_groups(
                 parts=[
                     part
                     for part in left
@@ -1551,67 +2128,12 @@ class CuttableFruit:
             none if it leaves the piece whole or cuts off less than
             :attr:`smallest_piece_volume`.
         """
-        offset = float(plane.point @ plane.normal)
-        sides: tuple[list[FruitPart], list[FruitPart]] = ([], [])
-        uncut = [part for part in piece.parts if part.material not in materials]
-        if uncut:
-            halves = manifold3d.Manifold.compose(
-                [part.solid for part in uncut]
-            ).split_by_plane(plane.normal.tolist(), offset)
-            larger = int(halves[1].volume() > halves[0].volume())
-            sides[larger].extend(part.moved_whole() for part in uncut)
-        for part in piece.parts:
-            if part.material not in materials:
-                continue
-            halves = part.solid.split_by_plane(plane.normal.tolist(), offset)
-            for side, half in zip(sides, halves):
-                if half.volume() > self.negligible_volume:
-                    side.append(part.within(region=half))
-        if not (sides[0] and sides[1]):
-            return []
-        groups = [
-            group
-            for side in sides
-            for group in self.connected_groups(parts=side, materials=materials)
+        return [
+            self.new_piece(parts=group)
+            for group in self.geometry.split_groups(
+                parts=piece.parts, plane=plane, materials=materials
+            )
         ]
-        if any(
-            sum(part.solid.volume() for part in group) < self.smallest_piece_volume
-            for group in groups
-        ):
-            return []
-        return [self.new_piece(parts=group) for group in groups]
-
-    def connected_groups(
-        self, *, parts: list[FruitPart], materials: frozenset[FruitMaterial]
-    ) -> list[list[FruitPart]]:
-        """
-        :param parts: Parts in one frame.
-        :param materials: The materials being cut.
-        :return: The parts grouped into those that hang together: a part of a material
-            being cut is divided among the groups it reaches into, and the others go
-            whole, together, to the group that surrounds most of them.
-        """
-        cut = [part for part in parts if part.material in materials]
-        uncut = [part for part in parts if part.material not in materials]
-        regions = FruitPart.touching_regions(
-            parts=cut, negligible_volume=self.negligible_volume
-        )
-        if len(regions) <= 1:
-            return [parts]
-        groups = [
-            [
-                share
-                for share in (part.within(region=region) for part in cut)
-                if share.solid.volume() > self.negligible_volume
-            ]
-            for region in regions
-        ]
-        if not uncut:
-            return groups
-        enclosed = manifold3d.Manifold.compose([part.solid for part in uncut])
-        surrounded = [(enclosed ^ region.hull()).volume() for region in regions]
-        groups[int(np.argmax(surrounded))].extend(part.moved_whole() for part in uncut)
-        return groups
 
     def new_piece(self, *, parts: list[FruitPart]) -> FruitPiece:
         """
@@ -1931,81 +2453,12 @@ class CuttableFruit:
         :param piece: A piece of this fruit.
         :return: Convex shapes that together fill the parts of the piece that do not
             collide as they are, in the frame of the piece's body, and that stay out of
-            the material of other pieces.
+            the material of other pieces; those worked out ahead of the cut if they were.
         """
-        shaped = [part for part in piece.parts if not part.collides_as_is]
-        if not shaped:
-            return []
-        solid = manifold3d.Manifold.compose(
-            FruitPart.touching_regions(
-                parts=shaped, negligible_volume=self.negligible_volume
-            )
-        )
-        others = manifold3d.Manifold.compose(
-            [part.solid for part in piece.parts if part.collides_as_is]
-        )
-        foreign = self.material - solid - others
-        return [
-            FruitPart.triangle_mesh_of(solid=shape)
-            for shape in self.convex_cover(
-                solid=solid,
-                foreign=foreign,
-                directions=None,
-                refinements=self.refinements,
-            )
-        ]
-
-    def convex_cover(
-        self,
-        *,
-        solid: manifold3d.Manifold,
-        foreign: manifold3d.Manifold,
-        directions: np.ndarray | None,
-        refinements: int,
-    ) -> list[manifold3d.Manifold]:
-        """
-        :param solid: A solid in the fruit's frame.
-        :param foreign: The material the cover has to stay out of.
-        :param directions: The three unit vectors from :attr:`core` that bound the
-            region holding *solid*, one row each; None if it is not bounded.
-        :param refinements: How many times the region may still be divided.
-        :return: Convex shapes that cover *solid*: its convex hull where that stays out
-            of *foreign*, else the covers of what lies in each part of the region.
-        """
-        hull = solid.hull()
-        if not refinements or (hull ^ foreign).volume() <= self.negligible_volume:
-            return [hull]
-        if directions is None:
-            icosahedron = trimesh.creation.icosahedron()
-            regions = icosahedron.vertices[icosahedron.faces]
-            regions /= np.linalg.norm(regions, axis=-1, keepdims=True)
-        else:
-            middles = directions + np.roll(directions, -1, axis=0)
-            middles /= np.linalg.norm(middles, axis=-1, keepdims=True)
-            regions = np.array(
-                [
-                    [directions[0], middles[0], middles[2]],
-                    [directions[1], middles[1], middles[0]],
-                    [directions[2], middles[2], middles[1]],
-                    middles,
-                ]
-            )
-        cover = []
-        for region in regions:
-            cone = manifold3d.Manifold.hull_points(
-                np.vstack([self.core, self.core + self.reach * region])
-            )
-            inside = solid ^ cone
-            if inside.volume() > self.negligible_volume:
-                cover.extend(
-                    self.convex_cover(
-                        solid=inside,
-                        foreign=foreign ^ cone,
-                        directions=region,
-                        refinements=refinements - 1,
-                    )
-                )
-        return cover
+        prepared = self.prepared_collision_shapes.pop(piece.body_name, None)
+        if prepared is not None:
+            return prepared
+        return self.geometry.collision_shapes(parts=piece.parts)
 
     def release(self, *, pieces: list[FruitPiece]) -> None:
         """

@@ -8,6 +8,7 @@ bodies, joints and changes of pose while it simulates, so changes take effect at
 
 from __future__ import annotations
 
+import dataclasses
 import math
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -30,7 +31,16 @@ from isaacsim import SimulationApp
 from isaacsim.core.utils.viewports import set_camera_view
 from omni.physx import get_physx_interface, get_physx_simulation_interface
 from omni.physx.bindings._physx import ContactEventType
-from pxr import Gf, PhysicsSchemaTools, PhysxSchema, Sdf, Usd, UsdPhysics, UsdShade
+from pxr import (
+    Gf,
+    PhysicsSchemaTools,
+    PhysxSchema,
+    Sdf,
+    Usd,
+    UsdGeom,
+    UsdPhysics,
+    UsdShade,
+)
 from typing_extensions import TYPE_CHECKING
 
 from integrations.fruit_prims import FruitPrims, PieceCollider, StagePath
@@ -589,11 +599,14 @@ class IsaacFruitSimulation(FruitSimulation):
         """
         Add a rigid body with a mesh for each part, colliding through its convex shapes
         and the parts that collide as they are, and reporting its contacts; see
-        :meth:`FruitSimulation.add_piece_body`.
+        :meth:`FruitSimulation.add_piece_body`. The body is written on a stage of its
+        own and copied onto the live stage at once, so PhysX takes it in one change.
         """
         path = f"{StagePath.WORLD}/{body.name}"
         distribution = body.distribution
-        prim = self.prims.add_rigid_body(
+        draft = Usd.Stage.CreateInMemory()
+        prims = dataclasses.replace(self.prims, stage=draft)
+        prim = prims.add_rigid_body(
             path=path,
             position=body.pose.position,
             quaternion=body.pose.quaternion,
@@ -604,7 +617,7 @@ class IsaacFruitSimulation(FruitSimulation):
         UsdPhysics.RigidBodyAPI(prim.GetPrim()).CreateKinematicEnabledAttr(body.held)
         PhysxSchema.PhysxContactReportAPI.Apply(prim.GetPrim()).CreateThresholdAttr(0.0)
         for painted in body.parts:
-            self.prims.add_part_mesh(
+            prims.add_part_mesh(
                 path=f"{path}/{body.name}_{painted.part.material}",
                 surface=painted.surface,
                 look=self.looks.get(painted.part.material),
@@ -617,21 +630,43 @@ class IsaacFruitSimulation(FruitSimulation):
             trimesh.Trimesh(surface.vertices, surface.triangles, process=False)
             for surface in surfaces
         ]
-        colliders = self.prims.add_colliders(
+        drafted = prims.add_colliders(
             path=path,
             meshes=meshes,
             friction=self.fruit_friction,
             texture=body.texture,
             mass=distribution.mass,
         )
-        self.track_colliders(colliders=colliders)
+        self.track_colliders(colliders=drafted)
+        with Sdf.ChangeBlock():
+            Sdf.CopySpec(
+                draft.GetRootLayer(),
+                path,
+                self.stage.GetEditTarget().GetLayer(),
+                path,
+            )
+        get_physx_simulation_interface().flush_changes()
         self.bodies[body.name] = IsaacBody(
             path=path,
             mass=distribution.mass,
             centre=np.asarray(distribution.centre, dtype=float),
             kinematic=body.held,
             collision_meshes=meshes,
-            colliders=colliders,
+            colliders=[
+                PieceCollider(
+                    shape=UsdGeom.Mesh(
+                        self.stage.GetPrimAtPath(collider.shape.GetPath())
+                    ),
+                    core=(
+                        None
+                        if collider.core is None
+                        else UsdGeom.Mesh(
+                            self.stage.GetPrimAtPath(collider.core.GetPath())
+                        )
+                    ),
+                )
+                for collider in drafted
+            ],
         )
 
     def track_colliders(self, *, colliders: list[PieceCollider]) -> None:
@@ -679,6 +714,9 @@ class IsaacFruitSimulation(FruitSimulation):
                     self.remove_joint(path=hinge.joint_path)
                     del joined[second]
         self.stage.RemovePrim(body.path)
+        # PhysX takes a removal or an added body together with later changes far more
+        # slowly than each on its own.
+        get_physx_simulation_interface().flush_changes()
 
     def set_kinematic(self, *, body_names: list[str], kinematic: bool) -> None:
         """
@@ -739,32 +777,19 @@ class IsaacFruitSimulation(FruitSimulation):
             self.led_poses.pop(body_name, None)
         self.set_kinematic(body_names=body_names, kinematic=False)
 
-    def filter_collisions(self, *, first: str, second: str, filtered: bool) -> None:
-        """
-        :param first: The name of a body.
-        :param second: The name of another.
-        :param filtered: Whether the two are to stop touching, instead of touch again.
-        """
-        prim = self.stage.GetPrimAtPath(self.bodies[first].path)
-        pairs = UsdPhysics.FilteredPairsAPI.Apply(prim).CreateFilteredPairsRel()
-        target = Sdf.Path(self.bodies[second].path)
-        if filtered:
-            pairs.AddTarget(target)
-            return
-        pairs.RemoveTarget(target)
-
     def add_adhesion(self, *, adhesion: Adhesion) -> None:
         """
         Join the two bodies by a soft weld: a joint free along and about every axis,
         whose drives pull the bodies back together as fast as the adhesion's time
-        constant, so it stretches under a load as MuJoCo's weld does; see
-        :meth:`FruitSimulation.add_adhesion`.
+        constant, so it stretches under a load as MuJoCo's weld does, and keeps the two
+        from touching while it holds; see :meth:`FruitSimulation.add_adhesion`.
         """
         joint = UsdPhysics.Joint.Define(
             self.stage, f"{StagePath.ADHESIONS}/{adhesion.name}"
         )
         joint.CreateBody0Rel().SetTargets([Sdf.Path(self.bodies[adhesion.held].path)])
         joint.CreateBody1Rel().SetTargets([Sdf.Path(self.bodies[adhesion.holder].path)])
+        joint.CreateCollisionEnabledAttr(False)
         anchor = Gf.Vec3f(*adhesion.anchor)
         joint.CreateLocalPos0Attr(anchor)
         joint.CreateLocalPos1Attr(anchor)
@@ -788,16 +813,9 @@ class IsaacFruitSimulation(FruitSimulation):
         self.wait_for_a_free_body(
             joint=joint, first=adhesion.held, second=adhesion.holder
         )
-        self.filter_collisions(
-            first=adhesion.held, second=adhesion.holder, filtered=True
-        )
 
     def remove_adhesion(self, *, adhesion: Adhesion) -> None:
         self.remove_joint(path=self.adhesion_joints.pop(adhesion.name))
-        if adhesion.held in self.bodies and adhesion.holder in self.bodies:
-            self.filter_collisions(
-                first=adhesion.held, second=adhesion.holder, filtered=False
-            )
 
     def adhesion_load(self, *, adhesion: Adhesion) -> Wrench:
         """
@@ -834,7 +852,8 @@ class IsaacFruitSimulation(FruitSimulation):
     ) -> None:
         """
         Join the bodies by one revolute joint about the line between the anchors, as
-        stiff as PhysX makes it, whatever the time constant; see
+        stiff as PhysX makes it, whatever the time constant, which keeps them from
+        touching; see
         :meth:`FruitSimulation.add_hinge`.
         """
         start, end = (np.asarray(anchor, dtype=float) for anchor in anchors)
@@ -846,6 +865,7 @@ class IsaacFruitSimulation(FruitSimulation):
         )
         joint.CreateBody0Rel().SetTargets([Sdf.Path(self.bodies[first].path)])
         joint.CreateBody1Rel().SetTargets([Sdf.Path(self.bodies[second].path)])
+        joint.CreateCollisionEnabledAttr(False)
         joint.CreateAxisAttr(UsdPhysics.Tokens.x)
         for position, rotation in (
             (joint.CreateLocalPos0Attr(), joint.CreateLocalRot0Attr()),
@@ -857,7 +877,6 @@ class IsaacFruitSimulation(FruitSimulation):
             joint_path=str(joint.GetPath()), anchors=[start, end]
         )
         self.wait_for_a_free_body(joint=joint, first=first, second=second)
-        self.filter_collisions(first=first, second=second, filtered=True)
 
     def hinge_anchors(self, *, first: str, second: str) -> list[np.ndarray]:
         hinge = self.hinges.get(first, {}).get(second)

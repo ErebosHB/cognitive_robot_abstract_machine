@@ -91,6 +91,12 @@ def main() -> None:
         help="record the run to this USD file, which Isaac Sim plays back smoothly on "
         "its timeline, its paintings into a folder named after it next to it",
     )
+    parser.add_argument(
+        "--prepare-cuts",
+        action="store_true",
+        help="work out what a begun cut will make in another process while the blade "
+        "goes on, so a cut pauses the run only for adding the pieces' bodies",
+    )
     publishing = parser.add_mutually_exclusive_group()
     publishing.add_argument(
         "--ros",
@@ -137,6 +143,7 @@ def main() -> None:
             arguments.firmness,
             name=arguments.name,
             studio=studio,
+            prepares_cuts=arguments.prepare_cuts,
         )
     elif arguments.ros:
         demonstration = importlib.import_module(DeferredModuleName.ROS_PUBLISHING).main(
@@ -146,6 +153,7 @@ def main() -> None:
             arguments.seed,
             arguments.firmness,
             studio=studio,
+            prepares_cuts=arguments.prepare_cuts,
         )
     else:
         demonstration = arguments.demonstration.create(
@@ -154,6 +162,7 @@ def main() -> None:
             pit_seed=arguments.seed,
             firmness=arguments.firmness,
             studio=studio,
+            prepares_cuts=arguments.prepare_cuts,
         )
         demonstration.run()
     print(f"The avocado came from seed {demonstration.pit_seed}.")

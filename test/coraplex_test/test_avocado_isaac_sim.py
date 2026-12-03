@@ -602,3 +602,34 @@ def test_demonstration_ends_with_the_pieces_it_ends_with_in_mujoco(
     in_isaac = demonstration_in_isaac(demo_modules, isaac_app, demonstration_name)
     in_isaac.run()
     assert len(in_isaac.fruit.pieces) == len(in_mujoco.fruit.pieces)
+
+
+def test_slicing_with_its_cuts_worked_out_ahead_ends_with_the_same_pieces(
+    demo_modules, isaac_app
+):
+    """
+    Slicing in Isaac Sim with each cut worked out in another process while the knife
+    goes through ends with the pieces of the same run without, by name, and by volume up
+    to the few nanometres the plane a cut was worked out for lies from the blade.
+    """
+    demonstrations = demo_modules["demos.demonstrations"]
+    runs = []
+    for prepares_cuts in (False, True):
+        demonstration = demonstrations.Demonstration("slicing").create(
+            headless=True,
+            pit_seed=7,
+            studio=demo_modules["integrations.isaac_studio"].IsaacStudio(app=isaac_app),
+            prepares_cuts=prepares_cuts,
+        )
+        demonstration.run()
+        runs.append(
+            {
+                piece.body_name: sum(part.solid.volume() for part in piece.parts)
+                for piece in demonstration.fruit.pieces
+            }
+        )
+    plain, prepared = runs
+    assert prepared.keys() == plain.keys()
+    assert [prepared[name] for name in plain] == pytest.approx(
+        list(plain.values()), rel=1e-4
+    )

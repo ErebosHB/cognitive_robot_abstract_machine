@@ -92,6 +92,12 @@ class SolidAvocadoDemonstration(ABC):
     following it from elsewhere, such as cramera.
     """
 
+    prepares_cuts: bool = False
+    """
+    Whether what a begun cut will make is worked out in another process while the blade
+    goes on, so a cut pauses the run only for adding the pieces' bodies.
+    """
+
     board_size: tuple[float, float, float] = (0.40, 0.28, 0.02)
     """
     Length, width and thickness of the cutting board, in metres.
@@ -315,6 +321,7 @@ class SolidAvocadoDemonstration(ABC):
             holders=self.holders(),
             texture=self.fruit_texture(),
             appearance=self.appearance,
+            prepares_cuts=self.prepares_cuts,
         )
         self.blade = KnifeBlade(
             site_name=SceneName.BLADE_EDGE, edge_length=self.blade_size[0]
@@ -377,6 +384,7 @@ class SolidAvocadoDemonstration(ABC):
         """
         with ExitStack() as closing:
             closing.callback(self.close_viewer)
+            closing.callback(self.fruit.close)
             if not self.headless:
                 self.viewer = self.simulation.open_viewer(
                     camera_target=np.array(self.camera_target)

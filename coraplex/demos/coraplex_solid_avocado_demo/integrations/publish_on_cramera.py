@@ -35,6 +35,7 @@ def main(
     wait: bool = True,
     name: str | None = None,
     studio: Studio | None = None,
+    prepares_cuts: bool = False,
 ) -> SolidAvocadoDemonstration:
     """
     Run a demonstration while the cramera viewer follows its world of pieces, the board
@@ -52,6 +53,8 @@ def main(
         its seed and the simulator it ran in; None leaves it to be saved from the
         viewer.
     :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
+    :param prepares_cuts: Whether begun cuts are worked out in another process while the
+        blade goes on.
     :return: The demonstration, run.
     """
     running = demonstration.create(
@@ -61,6 +64,7 @@ def main(
         pit_seed=pit_seed,
         firmness=firmness,
         studio=studio,
+        prepares_cuts=prepares_cuts,
     )
     running.fruit_world.equipment = MirroredEquipment(scene=running.scene)
     running.update_fruit_world()

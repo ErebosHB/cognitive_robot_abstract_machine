@@ -2104,6 +2104,61 @@ def test_piece_keeps_the_painting_of_where_it_lay_in_the_fruit(
     assert compared > 0
 
 
+def test_a_cut_worked_out_in_another_process_makes_what_a_cut_here_makes(
+    cutting, painted_fruit, slanted_plane
+):
+    """
+    What another process works out ahead for a cut is what the cut makes here: the same
+    parts with the same convex shapes, their cut faces painted as cut faces rather than
+    as the fruit's own surface.
+    """
+    whole = painted_fruit.pieces[0]
+    materials = painted_fruit.materials_cut(materials=None)
+    plane = slanted_plane.seen_from(pose=painted_fruit.pose_of(piece=whole))
+    preparation = cutting.CutPreparation()
+    try:
+        preparation.begin(
+            geometry=painted_fruit.geometry,
+            piece=whole,
+            plane=plane,
+            materials=materials,
+        )
+        prepared = preparation.take(piece=whole, plane=plane, materials=materials)
+    finally:
+        preparation.close()
+    here = painted_fruit.geometry.split_groups(
+        parts=whole.parts, plane=plane, materials=materials
+    )
+
+    def surfaces(groups: list[list[Any]]) -> list[list[Any]]:
+        return [
+            [painted_fruit.part_surface(part=part) for part in group]
+            for group in groups
+        ]
+
+    assert [[part.material for part in group] for group in prepared.groups] == [
+        [part.material for part in group] for group in here
+    ]
+    for made_there, made_here in zip(
+        sum(surfaces(prepared.groups), []), sum(surfaces(here), [])
+    ):
+        assert np.array_equal(made_there.vertices, made_here.vertices)
+        assert np.array_equal(made_there.triangles, made_here.triangles)
+        assert np.array_equal(
+            made_there.texture_coordinates, made_here.texture_coordinates
+        )
+    shapes_here = [
+        painted_fruit.geometry.collision_shapes(parts=group) for group in here
+    ]
+    assert [len(shapes) for shapes in prepared.collision_shapes] == [
+        len(shapes) for shapes in shapes_here
+    ]
+    for shapes_there, shapes_made_here in zip(prepared.collision_shapes, shapes_here):
+        assert [shape.volume for shape in shapes_there] == pytest.approx(
+            [shape.volume for shape in shapes_made_here], rel=1e-6
+        )
+
+
 def test_painted_mesh_saves_its_paintings_smaller_at_a_higher_compression_level(
     painted_fruit, tmp_path
 ):
