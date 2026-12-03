@@ -1,0 +1,64 @@
+[Master Index](../../../../../README.md) / [Package Guide (`robokudo`)](../../../../README.md)
+
+# Module `robokudo.descriptors.camera_configs.config_filereader_playback`
+
+- **Source:** [`robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py`](../../../../../../../robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py) (82 lines)
+- **Package / Subpackage:** `robokudo`
+- **Definitions:** 1 classes, 0 top-level functions, 1 total functions/methods (1 active, 0 test-only, 0 unreferenced)
+
+## Overview
+
+Defines `FileReaderCameraConfig` (registered as `filereader`) combining `BaseCameraConfig` and `StaticCameraTransformComponent` for replaying recorded RGB-D image/JSON datasets from `target_dir` or `target_ros_package` with configurable `loop`, `filename_prefix='rk_'`, and `color_to_depth_ratio`.
+
+> **Module docstring:** The camera configuration that plays back recorded images read from files.
+
+## Contents
+
+- **Classes:** [`FileReaderCameraConfig`](#class-filereadercameraconfig) (1 methods)
+
+## Classes
+
+### Class `FileReaderCameraConfig`
+
+**Source:** [`robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py:L20-L82`](../../../../../../../robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py#L20-L82) | **Bases:** `BaseCameraConfig`, `StaticCameraTransformComponent` | **Decorators:** `@dataclass(slots=True, kw_only=True)` | **Class references:** 2 prod, 9 test
+
+Configuration class for file-based camera data playback.
+
+This class defines the configuration parameters for reading camera data from files,
+typically used for offline processing or testing. It supports reading from both
+ROS package directories and regular filesystem paths.
+
+> **Note:**
+    If target_ros_package is None, target_dir is used as an absolute or relative
+    path. Otherwise, target_dir is appended to the ROS package path.
+
+#### Fields
+
+| Field | Type | Default | Description |
+|---|---|---|---|
+| `interface_type` | `str` | `'FileReader'` |  |
+| `lookup_viewpoint` | `bool` | `False` | File reader does not support live TF lookup; use static_camera_transform_enabled instead. |
+| `tf_from` | `str` | `'camera'` | Camera frame name accepted for compatibility with transform-aware configs. |
+| `tf_to` | `str` | `'map'` | World frame name accepted for compatibility with transform-aware configs. |
+| `loop` | `bool` | `True` | Shall we loop after iterating over a directory? |
+| `target_ros_package` | `str \| None` | `None` | Files for the FileReaderInterface should be in a ROS package If you don't want that, leave target_ros_package to None and define target_dir either absolute or relative to your executable. |
+| `target_dir` | `str` | `'/tmp'` | If target_ros_package is None, try to load target_dir directly.  Otherwise, append target_dir to target_ros_package and load the files from there. |
+| `color_to_depth_ratio` | `ColorToDepthRatio \| None` | `field(default_factory=lambda: ColorToDepthRatio(horizontal=0.5, vertical=0.5))` | Size of the recorded depth image relative to the recorded color image, or None without depth data. |
+| `filename_prefix` | `str` | `'rk_'` | Define the prefix of all the files that shall be loaded into the FileReaderInterface. |
+
+#### `FileReaderCameraConfig.registry_name`
+
+- **Kind:** `classproperty` | **Usage:** 🟢 Active (Intra-Package) | **Source:** [`robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py:L34-L38`](../../../../../../../robokudo/src/robokudo/descriptors/camera_configs/config_filereader_playback.py#L34-L38) (5 LOC)
+
+```python
+@classproperty
+def registry_name(cls) -> str
+```
+
+**Explanation:** Identifier selecting this camera configuration.
+
+**Returns:** `str` — Returns `'file_reader'`.
+
+**Usage & Call Sites:**
+- Status: **🟢 Active (Intra-Package)** — Directly called/accessed within robokudo (1 sites) (cross-pkg: 0, intra-pkg: 1, dynamic: 7, tests: 0)
+- Intra-package callers: `robokudo/src/robokudo/descriptors/factories/cr_descriptor_factory.py:78 (CollectionReaderDescriptorFactory._camera_interface_types)`
