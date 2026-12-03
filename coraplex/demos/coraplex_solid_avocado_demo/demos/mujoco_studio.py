@@ -11,11 +11,13 @@ from pathlib import Path
 
 import mujoco
 from fruit.mujoco_simulation import MuJoCoFruitSimulation
+from krrood.patterns.classproperty import classproperty
 from krrood.patterns.path_enumeration import PathEnumeration
 
 from demos.exceptions import StudioShapeNotBuilt
 from demos.studio import (
     SceneName,
+    SimulatorName,
     Studio,
     StudioBox,
     StudioCapsule,
@@ -75,6 +77,10 @@ class MuJoCoStudio(Studio):
     Builds the scene as a MuJoCo specification and compiles it, with sleeping bodies
     enabled so that pieces at rest cost nothing to simulate.
     """
+
+    @classproperty
+    def simulator_name(cls) -> SimulatorName:
+        return SimulatorName.MUJOCO
 
     def build(self, *, scene: StudioScene) -> MuJoCoFruitSimulation:
         spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))

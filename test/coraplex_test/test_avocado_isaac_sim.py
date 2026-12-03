@@ -103,6 +103,16 @@ def test_whole_avocado_starts_where_the_scene_puts_it(cutting_scene):
     ) == pytest.approx(whole.mass_distribution().mass)
 
 
+def test_demonstration_built_by_the_isaac_studio_says_it_runs_in_isaac_sim(
+    cutting_scene, demo_modules
+):
+    """
+    A demonstration built by the Isaac Sim studio names Isaac Sim as its simulator.
+    """
+    simulator_name = demo_modules["demos.studio"].SimulatorName
+    assert cutting_scene.studio.simulator_name == simulator_name.ISAAC_SIM
+
+
 def test_whole_avocado_presses_the_board_with_its_weight(cutting_scene, demo_modules):
     """
     The avocado at rest on the board presses it, over their contact patches, with its

@@ -49,7 +49,8 @@ def main(
         seed.
     :param wait: Whether to keep serving the pieces until Enter is pressed.
     :param name: The name to save the recording under, listed as the demonstration with
-        its seed; None leaves it to be saved from the viewer.
+        its seed and the simulator it ran in; None leaves it to be saved from the
+        viewer.
     :param studio: Builds the scene in the simulator to run in; None for MuJoCo.
     :return: The demonstration, run.
     """
@@ -87,7 +88,10 @@ def main(
             save(
                 visualization,
                 name=name,
-                task=f"{demonstration.capitalize()}, seed {running.pit_seed}",
+                task=(
+                    f"{demonstration.capitalize()}, seed {running.pit_seed}, "
+                    f"{running.studio.simulator_name}"
+                ),
             )
     finally:
         visualization.stop()
@@ -155,7 +159,8 @@ if __name__ == "__main__":
     parser.add_argument(
         "--name",
         default=None,
-        help="save the recording under this name, listed as the demonstration and seed",
+        help="save the recording under this name, listed as the demonstration, seed and "
+        "simulator",
     )
     arguments = parser.parse_args()
     main(

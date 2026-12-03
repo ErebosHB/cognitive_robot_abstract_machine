@@ -1273,6 +1273,17 @@ def test_piece_bodies_collide_as_the_pieces_do_in_mujoco(
         assert volumes == pytest.approx(expected, rel=1e-6)
 
 
+def test_demonstration_runs_in_mujoco_by_default(scooping_demo):
+    """
+    A demonstration given no studio builds its scene in MuJoCo, and says so.
+    """
+    studio = importlib.import_module("demos.studio")
+    demonstration = scooping_demo.AvocadoScoopingDemonstration(
+        headless=True, random_pit=None
+    )
+    assert demonstration.studio.simulator_name == studio.SimulatorName.MUJOCO
+
+
 def test_demonstration_keeps_its_world_in_step_with_the_simulation(scooping_demo):
     """
     Once the update interval has passed, a demonstration's world has a body where each

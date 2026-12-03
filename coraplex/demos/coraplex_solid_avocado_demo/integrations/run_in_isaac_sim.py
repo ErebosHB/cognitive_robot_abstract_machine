@@ -96,7 +96,15 @@ def main() -> None:
         help="serve the pieces, the board and the tools to the cramera viewer while "
         "running, and until Enter is pressed",
     )
+    parser.add_argument(
+        "--name",
+        default=None,
+        help="with --cramera, save the recording under this name once Enter is pressed, "
+        "listed as the demonstration, seed and simulator",
+    )
     arguments = parser.parse_args()
+    if arguments.name is not None and not arguments.cramera:
+        parser.error("--name saves a cramera recording, so it needs --cramera")
     app = SimulationApp({"headless": arguments.headless})
     studio_module = importlib.import_module(DeferredModuleName.STUDIO)
     output = arguments.save_usd
@@ -118,6 +126,7 @@ def main() -> None:
             arguments.speed,
             arguments.seed,
             arguments.firmness,
+            name=arguments.name,
             studio=studio,
         )
     elif arguments.ros:

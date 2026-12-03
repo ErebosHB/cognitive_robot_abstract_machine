@@ -486,7 +486,8 @@ It needs cramera-bridge in the environment the demonstration runs in; cramera's
 `scripts/install_stack.py` installs it beside this workspace. The run keeps to real time
 (`--speed` as for the demos) without MuJoCo's viewer; `--mujoco` opens that as well.
 `--no-wait` saves the recording as soon as the demonstration ends, and `--name NAME`
-saves it under that name, listed as "Solid avocado" and the demonstration with its seed;
+saves it under that name, listed as "Solid avocado" and the demonstration with its seed
+and simulator (such as "Cutting, seed 0, MuJoCo");
 without it, save it with the viewer's "Save this run…". One viewer serves any number of
 runs, one at a time, as each serves on port 8765: press Enter to end one before starting
 the next, and the open page follows each.
@@ -736,10 +737,11 @@ python -m integrations.run_in_isaac_sim cutting --cramera
 - `--ros` publishes the world of the pieces on ROS 2 while the demonstration runs, as
   `publish_on_ros.py` does, and keeps publishing it until Enter is pressed.
 - `--cramera` serves the pieces, the board and the tools to cramera while the
-  demonstration runs, as `publish_on_cramera.py` does, until Enter is pressed. It needs
-  cramera-bridge in Isaac Sim's environment too (`pip install --no-deps -e` cramera's
-  `packages/protocol`, `packages/viewer` and `packages/bridge`, and the workspace's
-  `segmind`).
+  demonstration runs, as `publish_on_cramera.py` does, until Enter is pressed;
+  `--name NAME` then saves the recording under that name, listed as, for example,
+  "Cutting, seed 7, Isaac Sim". It needs cramera-bridge in Isaac Sim's environment too
+  (`pip install --no-deps -e` cramera's `packages/protocol`, `packages/viewer` and
+  `packages/bridge`, and the workspace's `segmind`).
 
 It needs a Python environment with both Isaac Sim and the workspace's packages. Keep it
 apart from the workspace's `.venv` and from a plain Isaac Sim environment: the workspace

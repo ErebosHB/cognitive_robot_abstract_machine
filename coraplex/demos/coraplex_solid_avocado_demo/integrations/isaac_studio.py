@@ -24,6 +24,7 @@ from demos.mujoco_studio import SceneFile
 from demos.studio import (
     LedTool,
     SceneName,
+    SimulatorName,
     Studio,
     StudioBox,
     StudioCapsule,
@@ -36,6 +37,7 @@ from fruit.cutting import BodyPose, FruitPart, FruitPiece
 from fruit.mujoco_simulation import MuJoCoFruitSimulation
 from fruit.simulation import PaintedPart, PieceBody
 from isaacsim import SimulationApp
+from krrood.patterns.classproperty import classproperty
 from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from integrations.fruit_prims import FruitPrims, MaterialPurpose, StagePath
@@ -118,6 +120,10 @@ class IsaacStudio(Studio):
     The folder of the file the stage will be written to, which it refers to the
     paintings from; None for a stage that refers to them by their absolute paths.
     """
+
+    @classproperty
+    def simulator_name(cls) -> SimulatorName:
+        return SimulatorName.ISAAC_SIM
 
     def build(self, *, scene: StudioScene) -> IsaacFruitSimulation:
         avocado = self.read_avocado(scene=scene)

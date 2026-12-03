@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 import numpy as np
+from krrood.patterns.classproperty import classproperty
 from fruit.cutting import BodyPose
 from fruit.random_pit import RandomPit
 from fruit.simulation import FruitSimulation
@@ -52,6 +53,15 @@ class SceneName(StrEnum):
     """
     The shape of the cutting board.
     """
+
+
+class SimulatorName(StrEnum):
+    """
+    The simulators a studio builds the scene in, as their makers write their names.
+    """
+
+    MUJOCO = "MuJoCo"
+    ISAAC_SIM = "Isaac Sim"
 
 
 class StudioMaterial(StrEnum):
@@ -245,6 +255,13 @@ class Studio(ABC):
     """
     A simulator's way of building a demonstration's scene.
     """
+
+    @classproperty
+    @abstractmethod
+    def simulator_name(cls) -> SimulatorName:
+        """
+        :return: The simulator the studio builds the scene in.
+        """
 
     @abstractmethod
     def build(self, *, scene: StudioScene) -> FruitSimulation:
