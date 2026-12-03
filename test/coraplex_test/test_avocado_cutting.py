@@ -2157,6 +2157,12 @@ def test_a_cut_worked_out_in_another_process_makes_what_a_cut_here_makes(
         assert [shape.volume for shape in shapes_there] == pytest.approx(
             [shape.volume for shape in shapes_made_here], rel=1e-6
         )
+    for group, shapes, files in zip(here, shapes_here, prepared.mesh_files):
+        assert sorted(files.parts) == sorted(part.material for part in group)
+        assert len(files.collision) == len(shapes) + sum(
+            part.collides_as_is for part in group
+        )
+        assert all(path.is_file() for path in [*files.collision, *files.parts.values()])
 
 
 def test_painted_mesh_saves_its_paintings_smaller_at_a_higher_compression_level(

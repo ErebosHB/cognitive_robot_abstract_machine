@@ -7,6 +7,7 @@ are, what sticks to what and where the flesh is bruised.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from fruit.cutting import CuttableFruit, FruitPart, FruitPiece
 from fruit.fruit_material import FruitMaterial
@@ -175,14 +176,27 @@ class FruitWorld:
             center_of_mass=Point3.from_iterable(distribution.centre),
             inertia=InertiaTensor(data=distribution.inertia),
         )
+        files = fruit.prepared_mesh_files.pop(piece.body_name, None)
         body.collision = ShapeCollection(
-            [
-                Mesh.from_trimesh(
-                    mesh.convex_hull,
-                    origin=HomogeneousTransformationMatrix(reference_frame=body),
-                )
-                for mesh in fruit.simulation.collision_meshes(body_name=piece.body_name)
-            ],
+            (
+                [
+                    Mesh.from_trimesh(
+                        mesh.convex_hull,
+                        origin=HomogeneousTransformationMatrix(reference_frame=body),
+                    )
+                    for mesh in fruit.simulation.collision_meshes(
+                        body_name=piece.body_name
+                    )
+                ]
+                if files is None
+                else [
+                    Mesh(
+                        origin=HomogeneousTransformationMatrix(reference_frame=body),
+                        filename=str(path),
+                    )
+                    for path in files.collision
+                ]
+            ),
             reference_frame=body,
         )
         self.world.add_kinematic_structure_entity(body)
@@ -191,7 +205,13 @@ class FruitWorld:
         )
         self.world.add_connection(connection)
         parts = {
-            part.material: self.add_part(piece=piece, part=part, fruit=fruit, body=body)
+            part.material: self.add_part(
+                piece=piece,
+                part=part,
+                fruit=fruit,
+                body=body,
+                mesh_file=None if files is None else files.parts[part.material],
+            )
             for part in piece.parts
         }
         ContactParameters.create_for_surface(
@@ -275,7 +295,13 @@ class FruitWorld:
                 )
 
     def add_part(
-        self, *, piece: FruitPiece, part: FruitPart, fruit: CuttableFruit, body: Body
+        self,
+        *,
+        piece: FruitPiece,
+        part: FruitPart,
+        fruit: CuttableFruit,
+        body: Body,
+        mesh_file: Path | None = None,
     ) -> Peel | Flesh | Pit:
         """
         Add the body of a piece's part to the world, fixed to the piece's body.
@@ -285,18 +311,25 @@ class FruitWorld:
         :param fruit: The fruit, whose materials colour the part, and whose look, if it
             has one, paints the part's mesh where the part lay in the fruit.
         :param body: The piece's body.
+        :param mesh_file: The part's mesh, written ahead as the fruit paints it; None to
+            write it now.
         :return: The annotation of the part's body as the peel, flesh or pit it is.
         """
         part_body = Body(name=PrefixedName(f"{piece.body_name}_{part.material}"))
-        if fruit.look is None:
-            surface = FruitPart.triangle_mesh_of(solid=part.solid)
-        else:
-            surface = fruit.part_surface(part=part).painted_mesh(
-                tissue=fruit.look.tissues[part.material]
+        origin = HomogeneousTransformationMatrix(reference_frame=part_body)
+        if mesh_file is not None:
+            shape = Mesh(origin=origin, filename=str(mesh_file))
+        elif fruit.look is None:
+            shape = Mesh.from_trimesh(
+                FruitPart.triangle_mesh_of(solid=part.solid), origin=origin
             )
-        shape = Mesh.from_trimesh(
-            surface, origin=HomogeneousTransformationMatrix(reference_frame=part_body)
-        )
+        else:
+            shape = Mesh.from_trimesh(
+                fruit.part_surface(part=part).painted_mesh(
+                    tissue=fruit.look.tissues[part.material]
+                ),
+                origin=origin,
+            )
         shape.color = Color.from_rgba(*fruit.simulation.part_colour(part=part))
         part_body.visual = ShapeCollection([shape], reference_frame=part_body)
         part_body.inertial = Inertial.negligible()

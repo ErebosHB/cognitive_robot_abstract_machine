@@ -8,9 +8,11 @@ segments joined by hinges.
 from __future__ import annotations
 
 import multiprocessing
+import tempfile
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass, field
 from enum import StrEnum
+from pathlib import Path
 
 import manifold3d
 import numpy as np
@@ -887,6 +889,12 @@ class CutGeometry:
     Volume a cut has to cut off for it to make a piece, in cubic metres.
     """
 
+    look: FruitLook | None = None
+    """
+    How the fruit looks, which paints the meshes of its pieces' parts; None for parts
+    shown as they are.
+    """
+
     def __getstate__(self) -> tuple[SolidMesh, dict[str, object]]:
         """
         :return: The solid as its mesh, which can be sent to another process, and the
@@ -1072,6 +1080,7 @@ class CutGeometry:
         plane: CuttingPlane,
         materials: frozenset[FruitMaterial],
         first_id: int,
+        folder: Path,
     ) -> PreparedCut:
         """
         Work out, in a process of its own, what a cut along a plane makes of a piece.
@@ -1081,19 +1090,104 @@ class CutGeometry:
         :param materials: The materials to cut.
         :param first_id: The first of the ids of new surfaces the process has to give
             out, which the process asking keeps for it.
-        :return: The parts of each piece the cut makes, with its convex shapes.
+        :param folder: Where to write the meshes of the pieces, a folder not there yet.
+        :return: The parts of each piece the cut makes, with its convex shapes and its
+            meshes written.
         """
         next_id = manifold3d.Manifold.reserve_ids(1)
         if next_id < first_id - 1:
             manifold3d.Manifold.reserve_ids(first_id - 1 - next_id)
         groups = self.split_groups(parts=parts, plane=plane, materials=materials)
+        last_id = manifold3d.Manifold.reserve_ids(1)
+        collision_shapes = [self.collision_shapes(parts=group) for group in groups]
         return PreparedCut(
             plane=plane,
             materials=materials,
             groups=groups,
-            collision_shapes=[self.collision_shapes(parts=group) for group in groups],
-            last_id=manifold3d.Manifold.reserve_ids(1),
+            collision_shapes=collision_shapes,
+            mesh_files=[
+                self.write_meshes(
+                    parts=group, shapes=shapes, folder=folder / str(index)
+                )
+                for index, (group, shapes) in enumerate(zip(groups, collision_shapes))
+            ],
+            last_id=last_id,
         )
+
+    def write_meshes(
+        self, *, parts: list[FruitPart], shapes: list[trimesh.Trimesh], folder: Path
+    ) -> PieceMeshFiles:
+        """
+        :param parts: The parts of a piece of the fruit.
+        :param shapes: The piece's convex shapes.
+        :param folder: Where to write the files, a folder not there yet.
+        :return: The files written: each part's surface as :attr:`look` paints it, and
+            the convex hull of each shape and of each part that collides as it is.
+        """
+        folder.mkdir(parents=True)
+        hulls = [shape.convex_hull for shape in shapes] + [
+            FruitPart.triangle_mesh_of(solid=part.solid).convex_hull
+            for part in parts
+            if part.collides_as_is
+        ]
+        files = PieceMeshFiles(
+            collision=[
+                folder / f"{MeshFileName.COLLISION}_{number}.{MeshFileName.FORMAT}"
+                for number in range(len(hulls))
+            ],
+            parts={
+                part.material: folder / f"{part.material}.{MeshFileName.FORMAT}"
+                for part in parts
+            },
+        )
+        for hull, path in zip(hulls, files.collision):
+            hull.export(str(path), file_type=MeshFileName.FORMAT)
+        for part in parts:
+            surface = (
+                FruitPart.triangle_mesh_of(solid=part.solid)
+                if self.look is None
+                else self.look.part_surface(
+                    material=part.material, solid=part.solid
+                ).painted_mesh(tissue=self.look.tissues[part.material])
+            )
+            surface.export(
+                str(files.parts[part.material]), file_type=MeshFileName.FORMAT
+            )
+        return files
+
+
+class MeshFileName(StrEnum):
+    """
+    The parts of the names of the mesh files written for a piece ahead of its cut.
+    """
+
+    COLLISION = "collision"
+    """
+    The start of the name of the convex hull of one of the piece's convex shapes.
+    """
+
+    FORMAT = "glb"
+    """
+    The format the meshes are written in, as their extension.
+    """
+
+
+@dataclass(kw_only=True)
+class PieceMeshFiles:
+    """
+    The mesh files written for a piece ahead of the cut that makes it.
+    """
+
+    collision: list[Path]
+    """
+    The convex hull of each of the piece's convex shapes, then of each part that
+    collides as it is.
+    """
+
+    parts: dict[FruitMaterial, Path]
+    """
+    The surface of each part, painted as the fruit looks, by the part's material.
+    """
 
 
 @dataclass(kw_only=True)
@@ -1122,9 +1216,14 @@ class PreparedCut:
     The convex shapes of each of those pieces.
     """
 
+    mesh_files: list[PieceMeshFiles]
+    """
+    The mesh files written for each of those pieces.
+    """
+
     last_id: int
     """
-    The last id of a surface the work gave out.
+    The last id of a surface the parts of the pieces may carry.
     """
 
 
@@ -1162,9 +1261,10 @@ class CutPreparation:
     goes on through it, so that the cut itself takes only adding the pieces' bodies.
     """
 
-    ids_per_cut: int = 1 << 16
+    ids_per_cut: int = 1 << 20
     """
-    How many ids of new surfaces the other process may give out for one cut.
+    How many ids of new surfaces the other process may give out for one cut, most of
+    them for the solids its convex shapes are worked out from.
     """
 
     plane_tolerance: float = 1e-6
@@ -1173,14 +1273,10 @@ class CutPreparation:
     worked out for and still use what was worked out.
     """
 
-    worker: ProcessPoolExecutor = field(
-        init=False,
-        default_factory=lambda: ProcessPoolExecutor(
-            max_workers=1, mp_context=multiprocessing.get_context("spawn")
-        ),
-    )
+    worker: ProcessPoolExecutor = field(init=False)
     """
-    The other process.
+    The other process, forked from a server that imported only this module, so that it
+    starts at once without importing what the program running the fruit imports.
     """
 
     pending: dict[str, PendingCut] = field(init=False, default_factory=dict)
@@ -1188,10 +1284,22 @@ class CutPreparation:
     The cut being worked out for each piece, by the name of the piece's body.
     """
 
+    mesh_folder: Path = field(
+        init=False,
+        default_factory=lambda: Path(tempfile.mkdtemp(prefix="avocado_piece_meshes_")),
+    )
+    """
+    The folder the meshes of the pieces cuts make are written into, which outlives the
+    process.
+    """
+
     def __post_init__(self) -> None:
         """
         Start the other process right away, so that it is ready by the first cut.
         """
+        context = multiprocessing.get_context("forkserver")
+        context.set_forkserver_preload([CutPreparation.__module__])
+        self.worker = ProcessPoolExecutor(max_workers=1, mp_context=context)
         self.worker.submit(CutPreparation.ready)
 
     @staticmethod
@@ -1231,6 +1339,7 @@ class CutPreparation:
                 plane=plane,
                 materials=materials,
                 first_id=first_id,
+                folder=self.mesh_folder / str(first_id),
             ),
         )
 
@@ -1470,6 +1579,14 @@ class CuttableFruit:
     of the piece's body, until its body is added.
     """
 
+    prepared_mesh_files: dict[str, PieceMeshFiles] = field(
+        init=False, default_factory=dict
+    )
+    """
+    The mesh files written ahead for each piece a cut has made, by the name of the
+    piece's body, until a world of the pieces takes them.
+    """
+
     def __post_init__(self) -> None:
         """
         Read the whole fruit, the first of :attr:`pieces`, from :attr:`simulation`,
@@ -1499,6 +1616,8 @@ class CuttableFruit:
         ] or [np.array([lowest, highest])]
         self.core = np.mean(core_bounds, axis=(0, 1))
         self.reach = 2 * float(np.linalg.norm(highest - lowest))
+        if self.appearance is not None:
+            self.paint(appearance=self.appearance)
         self.geometry = CutGeometry(
             material=self.material,
             core=self.core,
@@ -1506,11 +1625,10 @@ class CuttableFruit:
             refinements=self.refinements,
             negligible_volume=self.negligible_volume,
             smallest_piece_volume=self.smallest_piece_volume,
+            look=self.look,
         )
         if self.prepares_cuts:
             self.cut_preparation = CutPreparation()
-        if self.appearance is not None:
-            self.paint(appearance=self.appearance)
         if self.reaches_holder(piece=whole, pose=self.pose_of(piece=whole)):
             self.simulation.hold_bodies(body_names=[self.body_name])
             self.simulation.commit_changes(placed={})
@@ -1688,8 +1806,11 @@ class CuttableFruit:
         if prepared is None:
             return self.split(piece=piece, plane=plane, materials=materials)
         successors = [self.new_piece(parts=group) for group in prepared.groups]
-        for successor, shapes in zip(successors, prepared.collision_shapes):
+        for successor, shapes, files in zip(
+            successors, prepared.collision_shapes, prepared.mesh_files
+        ):
             self.prepared_collision_shapes[successor.body_name] = shapes
+            self.prepared_mesh_files[successor.body_name] = files
         return successors
 
     def close(self) -> None:
