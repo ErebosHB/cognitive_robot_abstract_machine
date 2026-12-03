@@ -248,6 +248,12 @@ class IsaacFruitSimulation(FruitSimulation):
     The hinges, by the name of the first body and then of the second.
     """
 
+    inactive_joints: dict[str, list[str]] = field(init=False, default_factory=dict)
+    """
+    The names of the two bodies each joint joins that waits inactive for either to move
+    freely, by the joint's path.
+    """
+
     looks: dict[FruitMaterial, UsdShade.Material] = field(
         init=False, default_factory=dict
     )
@@ -659,12 +665,14 @@ class IsaacFruitSimulation(FruitSimulation):
         for first, joined in list(self.hinges.items()):
             for second, hinge in list(joined.items()):
                 if body_name in (first, second):
-                    self.stage.RemovePrim(hinge.joint_path)
+                    self.remove_joint(path=hinge.joint_path)
                     del joined[second]
         self.stage.RemovePrim(body.path)
 
     def set_kinematic(self, *, body_names: list[str], kinematic: bool) -> None:
         """
+        Turn the joints waiting for one of the bodies to move freely on once it does.
+
         :param body_names: The names of bodies.
         :param kinematic: Whether they are to be moved by hand from now on.
         """
@@ -677,6 +685,35 @@ class IsaacFruitSimulation(FruitSimulation):
             ).Set(kinematic)
             body.kinematic = kinematic
             self.poses.pop(body_name, None)
+        for path, joined in list(self.inactive_joints.items()):
+            if all(self.bodies[name].kinematic for name in joined):
+                continue
+            self.stage.GetPrimAtPath(path).SetActive(True)
+            del self.inactive_joints[path]
+
+    def wait_for_a_free_body(
+        self, *, joint: UsdPhysics.Joint, first: str, second: str
+    ) -> None:
+        """
+        Leave a new joint inactive while both bodies it joins are held, as PhysX joins
+        no two bodies that both stay put and does not join them once one moves freely;
+        :meth:`set_kinematic` turns it on then.
+
+        :param joint: The joint.
+        :param first: The name of one body it joins.
+        :param second: The name of the other.
+        """
+        if not (self.bodies[first].kinematic and self.bodies[second].kinematic):
+            return
+        joint.GetPrim().SetActive(False)
+        self.inactive_joints[str(joint.GetPath())] = [first, second]
+
+    def remove_joint(self, *, path: str) -> None:
+        """
+        :param path: Where a joint lies on the stage, active or waiting.
+        """
+        self.inactive_joints.pop(path, None)
+        self.stage.RemovePrim(path)
 
     def hold_bodies(self, *, body_names: list[str]) -> None:
         self.set_kinematic(body_names=body_names, kinematic=True)
@@ -737,12 +774,15 @@ class IsaacFruitSimulation(FruitSimulation):
             drive.CreateDampingAttr(damping * (degree if angular else 1.0))
             drive.CreateTargetPositionAttr(0.0)
         self.adhesion_joints[adhesion.name] = str(joint.GetPath())
+        self.wait_for_a_free_body(
+            joint=joint, first=adhesion.held, second=adhesion.holder
+        )
         self.filter_collisions(
             first=adhesion.held, second=adhesion.holder, filtered=True
         )
 
     def remove_adhesion(self, *, adhesion: Adhesion) -> None:
-        self.stage.RemovePrim(self.adhesion_joints.pop(adhesion.name))
+        self.remove_joint(path=self.adhesion_joints.pop(adhesion.name))
         if adhesion.held in self.bodies and adhesion.holder in self.bodies:
             self.filter_collisions(
                 first=adhesion.held, second=adhesion.holder, filtered=False
@@ -805,6 +845,7 @@ class IsaacFruitSimulation(FruitSimulation):
         self.hinges.setdefault(first, {})[second] = Hinge(
             joint_path=str(joint.GetPath()), anchors=[start, end]
         )
+        self.wait_for_a_free_body(joint=joint, first=first, second=second)
         self.filter_collisions(first=first, second=second, filtered=True)
 
     def hinge_anchors(self, *, first: str, second: str) -> list[np.ndarray]:

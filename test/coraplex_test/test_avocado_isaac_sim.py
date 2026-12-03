@@ -226,6 +226,25 @@ def test_weld_of_the_pit_tears_when_the_pit_is_carried_away(
     assert broken == [adhesion]
 
 
+def test_pieces_stuck_together_while_held_stay_stuck_once_let_go(
+    cutting_scene, demo_modules
+):
+    """
+    The pit taken out of a held avocado sticks to the held flesh, and once let go it
+    hangs on the flesh instead of falling through it.
+    """
+    material = demo_modules["fruit.fruit_material"].FruitMaterial
+    fruit = cutting_scene.fruit
+    (whole,) = fruit.pieces
+    fruit.hold(pieces=[whole])
+    pit = fruit.separate(piece=whole, material=material.PIT)
+    start = fruit.pose_of(piece=pit)
+    fruit.release(pieces=[pit])
+    for _ in range(250):
+        cutting_scene.simulation.step()
+    assert fruit.pose_of(piece=pit).position == pytest.approx(start.position, abs=2e-3)
+
+
 def test_hinged_segments_keep_the_ends_of_their_hinge(cutting_scene, demo_modules):
     """
     Segments hinged together report the two ends of the line their hinge turns about.
