@@ -285,9 +285,17 @@ class IsaacFruitSimulation(FruitSimulation):
     prim paths.
     """
 
-    patches: list[ContactPatch] = field(init=False, default_factory=list)
+    contact_report: tuple[list, list] = field(
+        init=False, default_factory=lambda: ([], [])
+    )
     """
-    The contact patches of the last step.
+    The contact report PhysX gave for the last step: a header per pair of colliders that
+    touched and the contacts all headers point into.
+    """
+
+    body_names_by_id: dict[int, str] = field(init=False, default_factory=dict)
+    """
+    The name of each body a contact report named, by the id PhysX names it by.
     """
 
     poses: dict[str, BodyPose] = field(init=False, default_factory=dict)
@@ -325,8 +333,8 @@ class IsaacFruitSimulation(FruitSimulation):
 
     def step(self) -> None:
         """
-        Push the bodies with their wrenches, advance PhysX by one step, collect the
-        contacts and record the stage if :attr:`recording` asks; see
+        Push the bodies with their wrenches, advance PhysX by one step, keep its contact
+        report and record the stage if :attr:`recording` asks; see
         :meth:`FruitSimulation.step`.
         """
         simulation = get_physx_simulation_interface()
@@ -347,7 +355,7 @@ class IsaacFruitSimulation(FruitSimulation):
         simulation.fetch_results()
         self.elapsed += self.step_duration
         self.poses.clear()
-        self.patches = self.collect_contact_patches()
+        self.contact_report = get_physx_simulation_interface().get_contact_report()
         physx = get_physx_interface()
         for body in self.bodies.values():
             if body.kinematic:
@@ -357,58 +365,6 @@ class IsaacFruitSimulation(FruitSimulation):
                 raise UnstableSimulation(simulation_time=self.elapsed)
         if self.recording is not None:
             self.recording.record(time=self.elapsed)
-
-    def collect_contact_patches(self) -> list[ContactPatch]:
-        """
-        :return: One patch per pair of colliding shapes that touched in the last step.
-        """
-        headers, contacts = get_physx_simulation_interface().get_contact_report()
-        sums: dict[tuple[int, int], list[float]] = {}
-        names: dict[tuple[int, int], frozenset[str]] = {}
-        for header in headers:
-            if header.type == ContactEventType.CONTACT_LOST:
-                continue
-            key = tuple(
-                sorted(
-                    self.shapes_of_cores.get(int(collider), int(collider))
-                    for collider in (header.collider0, header.collider1)
-                )
-            )
-            if key not in sums:
-                sums[key] = [0.0, 0.0, 0.0, 0.0]
-                names[key] = frozenset(
-                    PhysicsSchemaTools.intToSdfPath(actor).name
-                    for actor in (header.actor0, header.actor1)
-                )
-            total = sums[key]
-            first = header.contact_data_offset
-            for contact in contacts[first : first + header.num_contact_data]:
-                impulse, normal, position = (
-                    contact.impulse,
-                    contact.normal,
-                    contact.position,
-                )
-                force = (
-                    abs(
-                        impulse[0] * normal[0]
-                        + impulse[1] * normal[1]
-                        + impulse[2] * normal[2]
-                    )
-                    / self.step_duration
-                )
-                total[0] += force
-                total[1] += force * position[0]
-                total[2] += force * position[1]
-                total[3] += force * position[2]
-        return [
-            ContactPatch(
-                body_names=names[key],
-                force=total[0],
-                weighted_position=np.array(total[1:]),
-            )
-            for key, total in sums.items()
-            if total[0] > 0.0
-        ]
 
     # %% the whole fruit
 
@@ -590,8 +546,72 @@ class IsaacFruitSimulation(FruitSimulation):
     def clear_wrench(self, *, body_name: str) -> None:
         self.wrenches.pop(body_name, None)
 
-    def contact_patches(self) -> list[ContactPatch]:
-        return self.patches
+    def contact_patches(self, *, ignored_bodies: frozenset[str]) -> list[ContactPatch]:
+        """
+        See :meth:`FruitSimulation.contact_patches`; one patch per pair of colliders, a
+        shape's core counted as the shape.
+        """
+        headers, contacts = self.contact_report
+        sums: dict[tuple[int, int], list[float]] = {}
+        names: dict[tuple[int, int], frozenset[str]] = {}
+        for header in headers:
+            if header.type == ContactEventType.CONTACT_LOST:
+                continue
+            body_names = frozenset(
+                self.actor_body_name(actor=int(actor))
+                for actor in (header.actor0, header.actor1)
+            )
+            if body_names <= ignored_bodies:
+                continue
+            key = tuple(
+                sorted(
+                    self.shapes_of_cores.get(int(collider), int(collider))
+                    for collider in (header.collider0, header.collider1)
+                )
+            )
+            if key not in sums:
+                sums[key] = [0.0, 0.0, 0.0, 0.0]
+                names[key] = body_names
+            total = sums[key]
+            first = header.contact_data_offset
+            for contact in contacts[first : first + header.num_contact_data]:
+                impulse, normal, position = (
+                    contact.impulse,
+                    contact.normal,
+                    contact.position,
+                )
+                force = (
+                    abs(
+                        impulse[0] * normal[0]
+                        + impulse[1] * normal[1]
+                        + impulse[2] * normal[2]
+                    )
+                    / self.step_duration
+                )
+                total[0] += force
+                total[1] += force * position[0]
+                total[2] += force * position[1]
+                total[3] += force * position[2]
+        return [
+            ContactPatch(
+                body_names=names[key],
+                force=total[0],
+                weighted_position=np.array(total[1:]),
+            )
+            for key, total in sums.items()
+            if total[0] > 0.0
+        ]
+
+    def actor_body_name(self, *, actor: int) -> str:
+        """
+        :param actor: The id PhysX names a body by in a contact report.
+        :return: The name of the body's prim.
+        """
+        name = self.body_names_by_id.get(actor)
+        if name is None:
+            name = PhysicsSchemaTools.intToSdfPath(actor).name
+            self.body_names_by_id[actor] = name
+        return name
 
     # %% changing the bodies
 

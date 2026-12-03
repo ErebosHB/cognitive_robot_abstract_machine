@@ -3308,9 +3308,10 @@ def test_pieces_of_a_fruit_pressing_on_each_other_do_not_bruise_it(
     cutting, knife, texture
 ):
     """
-    The tip cut off a fruit and pushed into the rest presses harder than the flesh
-    bears, yet the pieces do not bruise each other, as the convex shapes of a fruit's
-    pieces may overlap where they bridge a cavity.
+    The tip cut off a fruit and pushed into the rest presses on it harder than the flesh
+    bears, yet leaving the fruit's pieces out leaves no patch, and the pieces do not
+    bruise each other, as the convex shapes of a fruit's pieces may overlap where they
+    bridge a cavity.
     """
     tender = texture.FruitTexture(
         texture=texture.AvocadoTexture(
@@ -3338,9 +3339,11 @@ def test_pieces_of_a_fruit_pressing_on_each_other_do_not_bruise_it(
     mujoco.mj_step(fruit.simulation.model, fruit.simulation.data)
     pressures = [
         tender.contact_pressure(force=patch.force, radius=fruit.contact_radius)
-        for patch in fruit.simulation.contact_patches()
+        for patch in fruit.simulation.contact_patches(ignored_bodies=frozenset())
     ]
+    pieces = frozenset(piece.body_name for piece in fruit.pieces)
     assert max(pressures) > tender.bruising_pressure
+    assert fruit.simulation.contact_patches(ignored_bodies=pieces) == []
     assert fruit.record_bruises() == []
 
 

@@ -2451,10 +2451,8 @@ class CuttableFruit:
             return []
         pieces = {piece.body_name: piece for piece in self.pieces}
         recorded = []
-        for patch in self.simulation.contact_patches():
+        for patch in self.simulation.contact_patches(ignored_bodies=frozenset(pieces)):
             touched = [pieces.get(name) for name in patch.body_names]
-            if None not in touched:
-                continue
             pressure = self.texture.contact_pressure(
                 force=patch.force, radius=self.contact_radius
             )

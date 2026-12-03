@@ -308,9 +308,12 @@ class FruitSimulation(ABC):
         """
 
     @abstractmethod
-    def contact_patches(self) -> list[ContactPatch]:
+    def contact_patches(self, *, ignored_bodies: frozenset[str]) -> list[ContactPatch]:
         """
-        :return: Each patch where two shapes press together after a step.
+        :param ignored_bodies: The names of bodies whose patches with one another are
+            left out, such as the pieces of one fruit.
+        :return: Each patch where two shapes press together after a step, but for those
+            between two of the ignored bodies.
         """
 
     # %% changing the bodies

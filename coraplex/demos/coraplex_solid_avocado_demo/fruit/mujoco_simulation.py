@@ -344,7 +344,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
         if body_id >= 0:
             self.data.xfrc_applied[body_id] = 0.0
 
-    def contact_patches(self) -> list[ContactPatch]:
+    def contact_patches(self, *, ignored_bodies: frozenset[str]) -> list[ContactPatch]:
         """
         See :meth:`FruitSimulation.contact_patches`; one patch per pair of geoms,
         however many contacts MuJoCo reports between them.
@@ -353,21 +353,22 @@ class MuJoCoFruitSimulation(FruitSimulation):
         force = np.zeros(6)
         for contact_id in range(self.data.ncon):
             contact = self.data.contact[contact_id]
+            geoms = tuple(sorted(int(geom_id) for geom_id in contact.geom))
+            body_names = frozenset(
+                mujoco.mj_id2name(
+                    self.model,
+                    mujoco.mjtObj.mjOBJ_BODY,
+                    self.model.geom_bodyid[geom_id],
+                )
+                for geom_id in geoms
+            )
+            if body_names <= ignored_bodies:
+                continue
             mujoco.mj_contactForce(self.model, self.data, contact_id, force)
             if force[0] <= 0:
                 continue
-            geoms = tuple(sorted(int(geom_id) for geom_id in contact.geom))
             if geoms not in patches:
-                patches[geoms] = ContactPatch(
-                    body_names=frozenset(
-                        mujoco.mj_id2name(
-                            self.model,
-                            mujoco.mjtObj.mjOBJ_BODY,
-                            self.model.geom_bodyid[geom_id],
-                        )
-                        for geom_id in geoms
-                    )
-                )
+                patches[geoms] = ContactPatch(body_names=body_names)
             patches[geoms].add_contact(force=float(force[0]), position=contact.pos)
         return list(patches.values())
 

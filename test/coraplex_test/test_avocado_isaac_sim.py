@@ -126,7 +126,7 @@ def test_whole_avocado_presses_the_board_with_its_weight(cutting_scene, demo_mod
     board = demo_modules["demos.studio"].SceneName.BOARD
     pressing = sum(
         patch.force
-        for patch in simulation.contact_patches()
+        for patch in simulation.contact_patches(ignored_bodies=frozenset())
         if board in patch.body_names
     )
     weight = cutting_scene.fruit.pieces[0].mass_distribution().mass * 9.81
