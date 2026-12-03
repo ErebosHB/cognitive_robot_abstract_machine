@@ -30,11 +30,13 @@ the time since the start.
 
 ## In simulation
 
-Guests are blue boxes. A guest waits in front of the door, outside the room, so the
-robot keeps clear of it. When the robot asks the guest to sit down, the guest moves
-straight onto the seat, and the next guest appears at the door. The people sitting on
-the sofa from the start are red boxes. Name their seat places on the command line, as
-in the milestone 0 demos; case does not matter:
+Guests are blue boxes queuing in front of the door, outside the room, so the robot
+keeps clear of them: one for every free seat and one more, who finds the sofa full. When
+the robot asks the guest at the head of the queue to sit down, that guest moves straight
+onto the seat and the queue moves up. The guests float where they are put and nothing
+in MuJoCo collides with them, so they neither fall nor get pushed off the seat. The
+people sitting on the sofa from the start are red boxes. Name their seat places on the
+command line, as in the milestone 0 demos; case does not matter:
 
 ```bash
 python guide_guests_in_mujoco.py              # empty sofa: two guests are guided
@@ -66,24 +68,40 @@ cramera --no-browser
 # then open http://127.0.0.1:8711/?live=http://127.0.0.1:8765
 ```
 
-The viewer follows the robot, the guests appearing and sitting down, and the plan of
-each drive and scan. The robot's sentences are not shown there; they are spoken and
+The viewer follows the robot, the guests moving from the queue to the sofa, and the plan
+of each drive and scan. The robot's sentences are not shown there; they are spoken and
 printed in the terminal of `cramera-live`.
+
+### Saving a run
+
+`cramera-onboard` runs the demo and saves its run as a scene bundle in
+`~/.cramera/scenes`, which replays in the viewer without ROS, MuJoCo or Python:
+
+```bash
+cramera-onboard guide_guests_in_mujoco.py --name hsr_guide_guests_empty_sofa
+```
+
+Arguments after the options go to the demo, such as `right`. While watching with
+`cramera-live`, the **Live** tab of the viewer stops and saves the recording too; do it
+before Ctrl+C, which leaves without saving.
 
 ## The plan
 
-Each step below is a run of its own, since what follows depends on the scan:
+Each step below is a run of its own, since what follows depends on the scan. Before
+every drive the robot parks its arm and turns its base to what it looks at, so the
+head never has to turn round to a target behind it:
 
 ```
-drive to the sofa:   ParkArmsAction, LookAtAction(sofa),
+drive to the sofa:   ParkArmsAction, FaceAndLookAtAction(sofa),
                      NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
 scan:                MoveTorsoAction(high), DetectSeatsAction(each seat), MoveTorsoAction(low)
-return to the door:  LookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest)
-guide the guest:     LookAtAction(seat), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the seat)
+return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest)
+guide the guest:     ParkArmsAction, FaceAndLookAtAction(seat), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the seat)
 ```
 
 The demonstration is `GuestGuidingDemonstration` in
 `coraplex/src/coraplex/guest_guiding.py`; the scene, the drives and the scan are shared
-with the milestone 0 and 1 demos, in `coraplex/src/coraplex/sofa_demonstrations.py`.
+with the milestone 0 demos and the look-at-sofa demo, in
+`coraplex/src/coraplex/sofa_demonstrations.py`.
 
 Never run on the real robot.

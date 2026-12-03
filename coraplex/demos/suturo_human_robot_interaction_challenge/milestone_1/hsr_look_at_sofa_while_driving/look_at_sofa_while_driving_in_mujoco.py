@@ -38,18 +38,15 @@ class LookAtSofaWhileDrivingDemonstration(SofaDemonstration):
 
     def build_statechart(self, *, context: StatechartContext) -> Statechart:
         """
-        Do :meth:`departure_nodes`, look at the sofa, and drive to :meth:`scanning_pose`
-        while looking at it.
+        Drive to :meth:`scanning_pose` while looking at the sofa.
         """
         return self.build_sequence(
             context=context,
-            nodes=[
-                *self.departure_nodes(context=context),
-                *self.drive_while_looking_at(
-                    goal=self.scanning_pose(world=context.world),
-                    look_target=self.sofa_look_target(world=context.world),
-                ),
-            ],
+            nodes=self.drive_while_looking_at(
+                context=context,
+                goal=self.scanning_pose(world=context.world),
+                look_target=self.sofa_look_target(world=context.world),
+            ),
         )
 
 

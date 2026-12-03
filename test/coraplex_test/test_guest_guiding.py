@@ -17,9 +17,11 @@ from coraplex.guest_guiding import (
     ReportSentence,
     SofaLook,
 )
-from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
+from coraplex.robot_plans.actions.composite.facing import (
+    FaceAndLookAtAction,
+    NavigateAndLookAtAction,
+)
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
-from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from coraplex.sofa_demonstrations import FreeSeatSentence
 from coraplex.voice import RobotVoice
@@ -181,15 +183,22 @@ def test_one_guest_takes_six_runs():
     """
     Driving to the sofa looking at it, scanning, returning to the door, guiding the
     guest, scanning again and returning to the door are a run each.
+
+    Every drive starts with parking the arm and turning to what the robot looks at,
+    which may be behind it.
     """
     demonstration = GuidedRun.from_occupied_seats(
         occupied_seats=[SofaSeat.RIGHT]
     ).demonstration
-    driving_while_looking = [LookAtAction, NavigateAndLookAtAction]
+    driving_while_looking = [
+        ParkArmsAction,
+        FaceAndLookAtAction,
+        NavigateAndLookAtAction,
+    ]
     scanning = [MoveTorsoAction, DetectSeatsAction, MoveTorsoAction]
 
     assert demonstration.performed == [
-        [ParkArmsAction, *driving_while_looking],
+        driving_while_looking,
         scanning,
         driving_while_looking,
         driving_while_looking,
@@ -199,20 +208,57 @@ def test_one_guest_takes_six_runs():
 
 
 @requires_hsr
-def test_the_next_guest_waits_at_the_door_once_one_sits():
+def test_the_queue_holds_a_guest_per_free_seat_and_one_more():
     """
-    The guest guided to the left seat sits there, and a new guest waits at the door.
+    With one seat free, two guests queue at the door: one is guided, one finds the sofa
+    full.
     """
-    world = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT]).world
+    demonstration = GuestGuidingDemonstration(occupied_seats=[SofaSeat.RIGHT])
+    world = demonstration.build_simulated_world()
+
+    assert [
+        human.root.name.name
+        for human in world.get_semantic_annotations_by_type(Human)
+        if human.root.name.name.startswith(GuestName.NUMBERED.format(number=""))
+    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 2)]
+
+
+@requires_hsr
+def test_the_queue_moves_up_once_a_guest_sits():
+    """
+    The guest guided to the left seat sits there, and the guest behind it moves to the
+    head of the queue.
+    """
+    run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
     guests = {
         human.root.name.name: human
-        for human in world.get_semantic_annotations_by_type(Human)
+        for human in run.world.get_semantic_annotations_by_type(Human)
     }
+    second_guest = guests[GuestName.NUMBERED.format(number=2)]
 
-    assert GuestName.WAITING.format(number=1) not in guests
-    assert GuestName.WAITING.format(number=2) in guests
-    assert guests[GuestName.SEATED.format(number=1)] in Human.get_instances_in_region(
-        SofaSeat.LEFT.region_in(world)
+    assert guests[GuestName.NUMBERED.format(number=1)] in Human.get_instances_in_region(
+        SofaSeat.LEFT.region_in(run.world)
+    )
+    assert second_guest.root.global_transform.position.to_np() == pytest.approx(
+        run.demonstration.queue_place(world=run.world, index=0).position.to_np()
+    )
+
+
+@requires_hsr
+@pytest.mark.parametrize("seat", list(SofaSeat))
+def test_a_seat_is_looked_at_in_world_coordinates(seat):
+    """
+    The look target on a seat is the origin of its region, given in the frame of the
+    world's root, so a plan shows where it is.
+    """
+    demonstration = GuestGuidingDemonstration()
+    world = demonstration.build_simulated_world()
+
+    look_target = demonstration.seat_look_target(world=world, seat=seat)
+
+    assert look_target.reference_frame == world.root
+    assert look_target.position.to_np() == pytest.approx(
+        seat.region_in(world).global_transform.position.to_np()
     )
 
 

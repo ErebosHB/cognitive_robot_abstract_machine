@@ -15,8 +15,12 @@ from typing_extensions import Callable
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.pumas_navigation import PumasNavigation
-from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
+from coraplex.robot_plans.actions.composite.facing import (
+    FaceAndLookAtAction,
+    NavigateAndLookAtAction,
+)
 from coraplex.robot_plans.actions.core.navigation import (
+    FaceAtAction,
     LookAtAction,
     LookAtWhileDrivingAction,
     PathPlanningNavigateAction,
@@ -184,10 +188,11 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def sofa_look_target(*, world: World) -> Pose:
         """
         :param world: The world holding the sofa.
-        :return: The origin of the sofa, for the robot to look at.
+        :return: The origin of the sofa, for the robot to look at, in the frame of the
+            root of ``world``.
         """
         [sofa] = world.get_semantic_annotations_by_type(Sofa)
-        return Pose.from_xyz_rpy(reference_frame=sofa.root)
+        return world.transform(Pose.from_xyz_rpy(reference_frame=sofa.root), world.root)
 
     def drive_to(self, *, goal: Pose) -> PathPlanningNavigateAction:
         """
@@ -199,16 +204,21 @@ class SofaDemonstration(RobotDemonstration, ABC):
         )
 
     def drive_while_looking_at(
-        self, *, goal: Pose, look_target: Pose
+        self, *, context: StatechartContext, goal: Pose, look_target: Pose
     ) -> list[StatechartNode]:
         """
+        :param context: The context the nodes run in.
         :param goal: Where the robot's base is to stand.
         :param look_target: What the robot's camera looks at.
-        :return: Looking at ``look_target``, then driving to ``goal`` with the camera
-            kept on it.
+        :return: The :meth:`departure_nodes`, turning to ``look_target`` and looking at
+            it, then driving to ``goal`` with the camera kept on it.
         """
         return [
-            LookAtAction(look_target=look_target),
+            *self.departure_nodes(context=context),
+            FaceAndLookAtAction(
+                face_at=FaceAtAction(look_target=look_target),
+                look_at=LookAtAction(look_target=look_target),
+            ),
             NavigateAndLookAtAction(
                 navigate=self.drive_to(goal=goal),
                 look_at=LookAtWhileDrivingAction(look_target=look_target),

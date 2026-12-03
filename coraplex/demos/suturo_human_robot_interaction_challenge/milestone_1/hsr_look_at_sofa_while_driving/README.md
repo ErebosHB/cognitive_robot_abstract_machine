@@ -16,7 +16,9 @@ The plan:
 
 ```
 ParkArmsAction(all arms)
-LookAtAction(sofa)
+FaceAndLookAtAction(
+    FaceAtAction(sofa),
+    LookAtAction(sofa))
 NavigateAndLookAtAction(
     PathPlanningNavigateAction(1.5 m in front of the sofa, facing it),
     LookAtWhileDrivingAction(sofa))

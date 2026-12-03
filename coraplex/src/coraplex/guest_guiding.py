@@ -17,13 +17,18 @@ from coraplex.plans.executors import ForwardDrivingPlanExecutor, PlanExecutor
 from coraplex.sofa_demonstrations import DoorToSofaDemonstration, FreeSeatSentence
 from coraplex.voice import PrintedVoice, RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
+from semantic_digital_twin.adapters.multi_sim import ContactCategories, MujocoGeom
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
+from semantic_digital_twin.specifications.connections import (
+    Connection6DoFSpecification,
+)
 from semantic_digital_twin.specifications.kinematic_structure_entities import (
     BodySpecification,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.geometry import Color, Scale
+from semantic_digital_twin.world_description.geometry import Color
+from semantic_digital_twin.world_description.world_entity import GravityCompensation
 
 # %% what the robot says
 
@@ -319,17 +324,12 @@ class GuidingReport:
 
 class GuestName(StrEnum):
     """
-    The names of the bodies a guest is drawn as in simulation.
+    The names of the bodies the guests are drawn as in simulation.
     """
 
-    WAITING = "guest_{number}"
+    NUMBERED = "guest_{number}"
     """
-    The guest standing at the door.
-    """
-
-    SEATED = "seated_guest_{number}"
-    """
-    The guest sitting on the sofa.
+    A guest, by the number of its place in the queue at the start, counted from one.
     """
 
 
@@ -366,19 +366,14 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=-0.6)
     )
     """
-    Where on the floor a guest waits in simulation: in front of the door, outside the
-    room, so the robot keeps clear of the guest.
+    Where on the floor the first guest of the queue waits in simulation: in front of the
+    door, outside the room, so the robot keeps clear of the guest.
     """
 
-    standing_guest_size: Scale = field(default_factory=lambda: Scale(0.4, 0.4, 1.7))
+    guest_spacing: float = 0.6
     """
-    The extents of the box a guest standing at the door is shaped as, in meters.
-    """
-
-    guest_eye_height: float = 1.6
-    """
-    The height above the floor the robot looks at a guest standing at the door at, in
-    meters.
+    How far apart the guests queue in simulation, one behind the other away from the
+    door, in meters.
     """
 
     guest_color: Color = field(
@@ -396,11 +391,12 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
 
     def populate_scene(self, *, world: World) -> None:
         """
-        As :meth:`DoorToSofaDemonstration.populate_scene`, with the first guest waiting
-        at the door.
+        As :meth:`DoorToSofaDemonstration.populate_scene`, with a queue of guests at the
+        door: one for every free seat place and one more, who finds the sofa full.
         """
         super().populate_scene(world=world)
-        self.spawn_waiting_guest(world=world, number=1)
+        for number in range(1, len(SofaSeat) - len(self.occupied_seats) + 2):
+            self.spawn_guest(world=world, number=number)
 
     def perform_plan(self, *, world: World) -> None:
         """
@@ -412,13 +408,11 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         self.report = GuidingReport(clock=self.clock)
         self.execute_sequence(
             world=world,
-            build_nodes=lambda context: [
-                *self.departure_nodes(context=context),
-                *self.drive_while_looking_at(
-                    goal=self.scanning_pose(world=world),
-                    look_target=self.sofa_look_target(world=world),
-                ),
-            ],
+            build_nodes=lambda context: self.drive_while_looking_at(
+                context=context,
+                goal=self.scanning_pose(world=world),
+                look_target=self.sofa_look_target(world=world),
+            ),
         )
         free_seats = self.scan_sofa(world=world)
         while free_seats:
@@ -451,6 +445,7 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         self.execute_sequence(
             world=world,
             build_nodes=lambda context: self.drive_while_looking_at(
+                context=context,
                 goal=self.greeting_pose(world=world),
                 look_target=self.guest_look_target(world=world),
             ),
@@ -470,8 +465,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         self.execute_sequence(
             world=world,
             build_nodes=lambda context: self.drive_while_looking_at(
+                context=context,
                 goal=self.scanning_pose(world=world),
-                look_target=Pose.from_xyz_rpy(reference_frame=seat.region_in(world)),
+                look_target=self.seat_look_target(world=world, seat=seat),
             ),
         )
         self.voice.say(sentence=GuidingSentence.TAKE_SEAT.format(seat=seat_name))
@@ -480,45 +476,80 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
 
     def seat_guest(self, *, world: World, guest_number: int, seat: SofaSeat) -> None:
         """
-        Move the waiting guest onto ``seat`` and let the next guest wait at the door.
+        Move the guest at the head of the queue onto ``seat``, and the guests behind it
+        one place forward.
 
         :param guest_number: Which guest sits down, counted from one.
         """
-        waiting_name = GuestName.WAITING.format(number=guest_number)
-        [guest] = [
-            human
+        guests = {
+            human.root.name.name: human
             for human in world.get_semantic_annotations_by_type(Human)
-            if human.root.name.name == waiting_name
-        ]
-        with world.modify_world():
-            world.remove_semantic_annotation(guest)
-            world.remove_branch_from_world(guest.root)
-        seated_name = GuestName.SEATED.format(number=guest_number)
-        seat.place_person_in(
-            world,
-            Human.get_annotation_specification(
-                seated_name,
-                BodySpecification.box(seated_name, self.person_size, self.guest_color),
-            ),
-        )
-        self.spawn_waiting_guest(world=world, number=guest_number + 1)
+        }
+        guests[
+            GuestName.NUMBERED.format(number=guest_number)
+        ].root.parent_connection.origin = seat.region_in(world).global_transform
+        number = guest_number + 1
+        while GuestName.NUMBERED.format(number=number) in guests:
+            guests[
+                GuestName.NUMBERED.format(number=number)
+            ].root.parent_connection.origin = self.queue_place(
+                world=world, index=number - guest_number - 1
+            )
+            number += 1
 
-    def spawn_waiting_guest(self, *, world: World, number: int) -> None:
+    def spawn_guest(self, *, world: World, number: int) -> None:
         """
-        Let a guest stand at the :attr:`guest_waiting_spot`.
+        Let a guest stand at its place in the queue, as a box of :attr:`person_size`
+        that can be moved, and that the physics neither lets fall nor pushes away.
 
-        :param number: Which guest it is, counted from one.
+        :param number: Which guest it is, counted from one at the head of the queue.
         """
-        name = GuestName.WAITING.format(number=number)
-        Human.get_annotation_specification(
+        name = GuestName.NUMBERED.format(number=number)
+        guest = Human.get_annotation_specification(
             name,
-            BodySpecification.box(name, self.standing_guest_size, self.guest_color),
-        ).spawn(
-            world,
-            parent_T_self=self.guest_waiting_spot
-            @ HomogeneousTransformationMatrix.from_xyz_rpy(
-                z=self.standing_guest_size.z / 2
+            BodySpecification.box(
+                name,
+                self.person_size,
+                self.guest_color,
+                connection_specification=Connection6DoFSpecification(),
             ),
+        ).spawn(world, parent_T_self=self.queue_place(world=world, index=number - 1))
+        guest.root.add_simulator_property(GravityCompensation(fraction=1.0))
+        for shape in guest.root.collision:
+            shape.add_simulator_property(
+                MujocoGeom(
+                    contact_type=ContactCategories.NONE,
+                    contact_affinity=ContactCategories.NONE,
+                )
+            )
+
+    def queue_place(
+        self, *, world: World, index: int
+    ) -> HomogeneousTransformationMatrix:
+        """
+        :param world: The world the guests queue in.
+        :param index: The place in the queue, counted from zero at the door.
+        :return: Where the body of a guest standing at that place is, in the frame of
+            the root of ``world``.
+        """
+        world_T_place = self.guest_waiting_spot @ (
+            HomogeneousTransformationMatrix.from_xyz_rpy(
+                x=-index * self.guest_spacing, z=self.person_size.z / 2
+            )
+        )
+        world_T_place.reference_frame = world.root
+        return world_T_place
+
+    @staticmethod
+    def seat_look_target(*, world: World, seat: SofaSeat) -> Pose:
+        """
+        :param world: The world holding the sofa.
+        :param seat: The seat place the robot guides a guest to.
+        :return: The origin of the region of ``seat``, for the robot to look at, in the
+            frame of the root of ``world``.
+        """
+        return world.transform(
+            Pose.from_xyz_rpy(reference_frame=seat.region_in(world)), world.root
         )
 
     def greeting_pose(self, *, world: World) -> Pose:
@@ -535,9 +566,12 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     def guest_look_target(self, *, world: World) -> Pose:
         """
         :param world: The world the robot drives in.
-        :return: Where the face of a guest waiting at the door is.
+        :return: The top of the guest waiting at the head of the queue.
         """
-        spot = self.guest_waiting_spot.pose
+        place = self.queue_place(world=world, index=0).position.to_np()
         return Pose.from_xyz_rpy(
-            x=spot.x, y=spot.y, z=self.guest_eye_height, reference_frame=world.root
+            x=place[0],
+            y=place[1],
+            z=place[2] + self.person_size.z / 2,
+            reference_frame=world.root,
         )

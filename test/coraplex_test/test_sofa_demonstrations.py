@@ -13,12 +13,13 @@ from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
-from coraplex.sofa_demonstrations import SofaScanningDemonstration
+from coraplex.sofa_demonstrations import SofaDemonstration, SofaScanningDemonstration
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 
 from .sofa_run_recording import DrivenBy, RunRecording
 
@@ -95,3 +96,22 @@ def test_pumas_drives_between_two_runs(monkeypatch):
         DrivenBy.PUMAS,
         [MoveTorsoAction],
     ]
+
+
+# %% where the robot looks
+
+
+def test_the_sofa_is_looked_at_in_world_coordinates():
+    """
+    The look target on the sofa is its origin, given in the frame of the world's root,
+    so a plan shows where it is.
+    """
+    world = RecordingScanningDemonstration().build_simulated_world()
+    [sofa] = world.get_semantic_annotations_by_type(Sofa)
+
+    look_target = SofaDemonstration.sofa_look_target(world=world)
+
+    assert look_target.reference_frame == world.root
+    assert look_target.position.to_np() == pytest.approx(
+        sofa.root.global_transform.position.to_np()
+    )
