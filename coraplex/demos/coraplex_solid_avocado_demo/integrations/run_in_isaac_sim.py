@@ -45,8 +45,8 @@ class DeferredModuleName(StrEnum):
 def main() -> None:
     """
     Start Isaac Sim, run the demonstration chosen on the command line in it, print the
-    seed and what the avocado's material put up against the tools, write the stage if
-    asked, and close Isaac Sim.
+    seed and what the avocado's material put up against the tools, write the stage or
+    the recording of the run if asked, and close Isaac Sim.
     """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -76,12 +76,20 @@ def main() -> None:
         default=None,
         help="how firm the avocado is in newtons, from 200 (hard) to 7 (overripe)",
     )
-    parser.add_argument(
+    writing = parser.add_mutually_exclusive_group()
+    writing.add_argument(
         "--save-usd",
         type=Path,
         default=None,
         help="write the stage as the run leaves it to this USD file, its paintings "
         "into a folder named after it next to it",
+    )
+    writing.add_argument(
+        "--record-usd",
+        type=Path,
+        default=None,
+        help="record the run to this USD file, which Isaac Sim plays back smoothly on "
+        "its timeline, its paintings into a folder named after it next to it",
     )
     publishing = parser.add_mutually_exclusive_group()
     publishing.add_argument(
@@ -107,7 +115,7 @@ def main() -> None:
         parser.error("--name saves a cramera recording, so it needs --cramera")
     app = SimulationApp({"headless": arguments.headless})
     studio_module = importlib.import_module(DeferredModuleName.STUDIO)
-    output = arguments.save_usd
+    output = arguments.save_usd or arguments.record_usd
     studio = (
         studio_module.IsaacStudio(app=app)
         if output is None
@@ -115,6 +123,7 @@ def main() -> None:
             app=app,
             paintings_folder=output.parent / f"{output.stem}_paintings",
             stage_folder=output.parent,
+            records_stage=arguments.record_usd is not None,
         )
     )
     if arguments.cramera:
@@ -149,10 +158,14 @@ def main() -> None:
         demonstration.run()
     print(f"The avocado came from seed {demonstration.pit_seed}.")
     print(demonstration.texture_report())
-    if output is not None:
+    if arguments.save_usd is not None:
         demonstration.update_fruit_world()
         studio.write_stage(path=output, fruit_world=demonstration.fruit_world)
         print(f"Wrote the stage to {output}.")
+    if arguments.record_usd is not None:
+        simulation = demonstration.simulation
+        simulation.recording.write(path=output, time=simulation.time)
+        print(f"Recorded the run to {output}; play it in Isaac Sim's timeline.")
     app.close()
 
 

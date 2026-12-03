@@ -43,6 +43,7 @@ from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
 from integrations.fruit_prims import FruitPrims, MaterialPurpose, StagePath
 from integrations.fruit_world import FruitWorld
 from integrations.isaac_simulation import IsaacFruitSimulation
+from integrations.stage_recording import StageRecording
 
 # %% names
 
@@ -121,6 +122,12 @@ class IsaacStudio(Studio):
     paintings from; None for a stage that refers to them by their absolute paths.
     """
 
+    records_stage: bool = False
+    """
+    Whether the simulation records the run on a stage of its own, for Isaac Sim to play
+    it back.
+    """
+
     @classproperty
     def simulator_name(cls) -> SimulatorName:
         return SimulatorName.ISAAC_SIM
@@ -171,6 +178,7 @@ class IsaacStudio(Studio):
             },
             fruit_friction=avocado.sliding_friction,
             step_duration=avocado.time_step,
+            recording=StageRecording(stage=stage) if self.records_stage else None,
         )
         simulation.add_piece_body(
             body=PieceBody(

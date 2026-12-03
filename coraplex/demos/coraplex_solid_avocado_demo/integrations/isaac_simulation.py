@@ -41,6 +41,8 @@ if TYPE_CHECKING:
     from fruit.fruit_material import FruitMaterial
     from fruit.texture import FruitTexture
 
+    from integrations.stage_recording import StageRecording
+
 # %% names
 
 
@@ -213,6 +215,12 @@ class IsaacFruitSimulation(FruitSimulation):
     The simulated time of one step, in seconds.
     """
 
+    recording: StageRecording | None = None
+    """
+    Records the stage after each step, for Isaac Sim to play the run back; None records
+    nothing.
+    """
+
     site_bodies: dict[str, str] = field(default_factory=dict)
     """
     The name of the body each site is on, by the site's name.
@@ -307,8 +315,9 @@ class IsaacFruitSimulation(FruitSimulation):
 
     def step(self) -> None:
         """
-        Push the bodies with their wrenches, advance PhysX by one step and collect the
-        contacts; see :meth:`FruitSimulation.step`.
+        Push the bodies with their wrenches, advance PhysX by one step, collect the
+        contacts and record the stage if :attr:`recording` asks; see
+        :meth:`FruitSimulation.step`.
         """
         simulation = get_physx_simulation_interface()
         stage_id = omni.usd.get_context().get_stage_id()
@@ -336,6 +345,8 @@ class IsaacFruitSimulation(FruitSimulation):
             position = physx.get_rigidbody_transformation(body.path)["position"]
             if not all(math.isfinite(coordinate) for coordinate in position):
                 raise UnstableSimulation(simulation_time=self.elapsed)
+        if self.recording is not None:
+            self.recording.record(time=self.elapsed)
 
     def collect_contact_patches(self) -> list[ContactPatch]:
         """

@@ -725,6 +725,7 @@ export OMNI_KIT_ACCEPT_EULA=YES
 python -m integrations.run_in_isaac_sim cutting --seed 7
 python -m integrations.run_in_isaac_sim slicing --headless
 python -m integrations.run_in_isaac_sim slicing --headless --save-usd slicing.usda
+python -m integrations.run_in_isaac_sim slicing --headless --record-usd slicing_run.usd
 python -m integrations.run_in_isaac_sim peeling --ros    # source ROS 2 first
 python -m integrations.run_in_isaac_sim cutting --cramera
 ```
@@ -734,6 +735,12 @@ python -m integrations.run_in_isaac_sim cutting --cramera
   next to it (`slicing_paintings/`). Isaac Sim opens and simulates it as it is.
   Each piece is a component labelled with what it is, its parts too, as the USD export
   labels them, so cramera's `cramera-import` reads it with its `sdt:` attributes.
+- `--record-usd` records the run to a USD file, and the paintings into a folder named
+  after it next to it. Isaac Sim plays it back on its timeline at the speed it was
+  simulated, smoothly, however long a cut took to compute: every piece the run ever had
+  is in it, shown only while it existed and where it was, 30 frames a second, without
+  physics, so nothing falls on its own. Open it in Isaac Sim and press Play. It cannot be
+  combined with `--save-usd`.
 - `--ros` publishes the world of the pieces on ROS 2 while the demonstration runs, as
   `publish_on_ros.py` does, and keeps publishing it until Enter is pressed.
 - `--cramera` serves the pieces, the board and the tools to cramera while the
@@ -847,6 +854,7 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `integrations/isaac_simulation.py`        | The fruit simulated in Isaac Sim's PhysX, and its window. |
 | `integrations/isaac_studio.py`            | The scene built on Isaac Sim's stage.                    |
 | `integrations/run_in_isaac_sim.py`        | Run a demonstration in Isaac Sim.                        |
+| `integrations/stage_recording.py`         | A run recorded for Isaac Sim to play back on its timeline. |
 | `integrations/fruit_prims.py`             | The prims of the pieces on a USD stage, live or in a file. |
 | `fruit/exceptions.py`                     | The errors the fruit model raises.                       |
 | `demos/solid_avocado_demonstration.py`    | What every demo shares: scene, viewer, laying aside.     |

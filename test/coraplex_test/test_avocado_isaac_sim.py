@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import importlib
 import sys
+from dataclasses import dataclass
 from types import ModuleType
 
 import numpy as np
@@ -46,10 +47,12 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "demos.studio",
             "integrations.isaac_studio",
             "integrations.fruit_prims",
+            "integrations.stage_recording",
             "semantic_digital_twin.adapters.usd.parser",
             "semantic_digital_twin.semantic_annotations.usd_semantics",
             "pxr.Kind",
             "pxr.Usd",
+            "pxr.UsdGeom",
             "pxr.UsdShade",
         ]
         yield {name: importlib.import_module(name) for name in names}
@@ -443,6 +446,139 @@ def test_semantic_digital_twin_reads_the_stage_a_cutting_run_leaves(
     assert labelled == {
         str(piece.body_name): ["avocado_piece"] for piece in demonstration.fruit.pieces
     }
+
+
+# %% recording a run
+
+
+@dataclass(kw_only=True)
+class RecordedCut:
+    """
+    The cutting demonstration recorded while its avocado is cut in two, and the file the
+    recording was written to, opened.
+    """
+
+    demonstration: Any
+    """
+    The demonstration, its recording written.
+    """
+
+    whole: Any
+    """
+    The whole avocado, as it was before the cut.
+    """
+
+    stage: Any
+    """
+    The written recording.
+    """
+
+
+def record_a_cut(demo_modules, isaac_app, tmp_path) -> RecordedCut:
+    """
+    Record the cutting demonstration's avocado lying still, being cut in two and its
+    pieces lying still again, and write the recording.
+    """
+    cutting = demo_modules["fruit.cutting"]
+    studio = demo_modules["integrations.isaac_studio"].IsaacStudio(
+        app=isaac_app,
+        paintings_folder=tmp_path / "recording_paintings",
+        stage_folder=tmp_path,
+        records_stage=True,
+    )
+    demonstration = (
+        demo_modules["demos.demonstrations"]
+        .Demonstration("cutting")
+        .create(headless=True, pit_seed=7, studio=studio)
+    )
+    fruit, simulation = demonstration.fruit, demonstration.simulation
+    for _ in range(60):
+        simulation.step()
+    (whole,) = fruit.pieces
+    pose = fruit.pose_of(piece=whole)
+    fruit.cut(
+        plane=cutting.CuttingPlane(
+            point=pose.to_world(points=np.array([[0.0, 0.0, 0.085]]))[0],
+            normal=pose.rotation() @ np.array([0.0, 0.0, 1.0]),
+        )
+    )
+    for _ in range(60):
+        simulation.step()
+    output = tmp_path / "recording.usda"
+    simulation.recording.write(path=output, time=simulation.time)
+    return RecordedCut(
+        demonstration=demonstration,
+        whole=whole,
+        stage=demo_modules["pxr.Usd"].Stage.Open(str(output)),
+    )
+
+
+def test_recorded_run_shows_each_piece_only_while_it_existed_and_where_it_was(
+    demo_modules, isaac_app, tmp_path
+):
+    """
+    The recording shows the whole avocado until the cut and its two pieces from then on,
+    each piece at the end where the simulation left it.
+    """
+    recorded = record_a_cut(demo_modules, isaac_app, tmp_path)
+    stage, fruit = recorded.stage, recorded.demonstration.fruit
+    tokens = demo_modules["pxr.UsdGeom"].Tokens
+    world = demo_modules["integrations.fruit_prims"].StagePath.WORLD
+    start, end = stage.GetStartTimeCode(), stage.GetEndTimeCode()
+
+    def visibility(name: str, time: float) -> str:
+        return (
+            demo_modules["pxr.UsdGeom"]
+            .Imageable(stage.GetPrimAtPath(f"{world}/{name}"))
+            .GetVisibilityAttr()
+            .Get(time)
+        )
+
+    assert [visibility(recorded.whole.body_name, time) for time in (start, end)] == [
+        tokens.inherited,
+        tokens.invisible,
+    ]
+    for piece in fruit.pieces:
+        assert [visibility(piece.body_name, time) for time in (start, end)] == [
+            tokens.invisible,
+            tokens.inherited,
+        ]
+        position = (
+            stage.GetPrimAtPath(f"{world}/{piece.body_name}")
+            .GetAttribute("xformOp:translate")
+            .Get(end)
+        )
+        assert np.array(position) == pytest.approx(
+            fruit.pose_of(piece=piece).position, abs=1e-6
+        )
+    assert stage.GetTimeCodesPerSecond() == (
+        recorded.demonstration.simulation.recording.frames_per_second
+    )
+
+
+def test_recorded_run_holds_no_physics_and_no_colliders(
+    demo_modules, isaac_app, tmp_path
+):
+    """
+    Playing the recording back moves nothing by itself: no prim keeps a physics schema,
+    and the unseen colliders are left out.
+    """
+    stage = record_a_cut(demo_modules, isaac_app, tmp_path).stage
+    prefixes = tuple(demo_modules["integrations.stage_recording"].PhysicsNamePrefix)
+    usd_geom = demo_modules["pxr.UsdGeom"]
+    physics = [
+        (str(prim.GetPath()), schema)
+        for prim in stage.Traverse()
+        for schema in prim.GetAppliedSchemas()
+        if schema.startswith(prefixes)
+    ]
+    guides = [
+        str(prim.GetPath())
+        for prim in stage.Traverse()
+        if usd_geom.Imageable(prim).GetPurposeAttr().Get() == usd_geom.Tokens.guide
+    ]
+    assert physics == []
+    assert guides == []
 
 
 # %% a whole demonstration
