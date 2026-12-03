@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from enum import IntEnum
+from enum import IntEnum, StrEnum
 
 import manifold3d
 import mujoco
@@ -45,6 +45,17 @@ class SurfaceKind(IntEnum):
     CURVED_CUT = 2
     """
     A surface a curved tool, such as the bowl of a spoon, carved out.
+    """
+
+
+class ImageSaveOption(StrEnum):
+    """
+    The options an image is saved with, as Pillow names them.
+    """
+
+    COMPRESSION_LEVEL = "compress_level"
+    """
+    How hard a PNG file is compressed, from 0, the fastest, to 9, the smallest.
     """
 
 
@@ -1149,9 +1160,13 @@ class PartSurface:
         )
         return first_corners, corner_vertices.reshape(-1, 3)
 
-    def painted_mesh(self, *, tissue: TissueLook) -> trimesh.Trimesh:
+    def painted_mesh(
+        self, *, tissue: TissueLook, compression_level: int = 1
+    ) -> trimesh.Trimesh:
         """
         :param tissue: How the part's material looks.
+        :param compression_level: How hard the paintings are compressed once the mesh is
+            saved, as :attr:`ImageSaveOption.COMPRESSION_LEVEL` measures it.
         :return: The surface as a triangle mesh carrying the material's painting, bumps
             and roughness, for files such as glTF that hold their paintings; a vertex is
             split where its corners differ, so each vertex has one texture coordinate
@@ -1163,9 +1178,15 @@ class PartSurface:
             corner_values=[normals, coordinates]
         )
         material = trimesh.visual.material.PBRMaterial(
-            baseColorTexture=PIL.Image.fromarray(tissue.colour),
+            baseColorTexture=self.painting(
+                pixels=tissue.colour, compression_level=compression_level
+            ),
             normalTexture=(
-                None if tissue.bumps is None else PIL.Image.fromarray(tissue.bumps)
+                None
+                if tissue.bumps is None
+                else self.painting(
+                    pixels=tissue.bumps, compression_level=compression_level
+                )
             ),
             metallicFactor=0.0,
             roughnessFactor=tissue.roughness,
@@ -1179,6 +1200,18 @@ class PartSurface:
             ),
             process=False,
         )
+
+    @staticmethod
+    def painting(*, pixels: np.ndarray, compression_level: int) -> PIL.Image.Image:
+        """
+        :param pixels: A painting's pixels, as rows of red, green and blue from 0 to 255.
+        :param compression_level: How hard the painting is compressed once it is saved,
+            as :attr:`ImageSaveOption.COMPRESSION_LEVEL` measures it.
+        :return: The painting as an image saved at that compression level.
+        """
+        image = PIL.Image.fromarray(pixels)
+        image.encoderinfo = {ImageSaveOption.COMPRESSION_LEVEL: compression_level}
+        return image
 
 
 # %% the look of one fruit

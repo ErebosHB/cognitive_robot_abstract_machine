@@ -2104,6 +2104,20 @@ def test_piece_keeps_the_painting_of_where_it_lay_in_the_fruit(
     assert compared > 0
 
 
+def test_painted_mesh_saves_its_paintings_smaller_at_a_higher_compression_level(
+    painted_fruit, tmp_path
+):
+    skin = painted_fruit.pieces[0].parts[0]
+    tissue = painted_fruit.look.tissues[skin.material]
+    surface = painted_fruit.part_surface(part=skin)
+    sizes = []
+    for level in [0, 9]:
+        path = tmp_path / f"compressed_{level}.glb"
+        surface.painted_mesh(tissue=tissue, compression_level=level).export(path)
+        sizes.append(path.stat().st_size)
+    assert sizes[0] > sizes[1]
+
+
 def test_same_seed_paints_the_same_fruit(cutting, texture, appearance, painted_fruit):
     """
     Painted from the same seed, a fruit looks the same; from another, it does not.
@@ -2630,17 +2644,22 @@ def test_semantic_digital_twin_reads_the_painted_pieces_back(
 def test_core_of_a_convex_shape_lies_the_given_depth_inside_it(cutting, tmp_path):
     """
     The core of a box of 40 mm is the box of 20 mm in its middle, 10 mm inside each
-    face, and a slab thinner than twice the depth has none.
+    face, closed and facing outward, and a slab thinner than twice the depth has none,
+    which leaves the box's core as it is.
     """
     usd = pytest.importorskip("pxr.Usd")
     trimesh = pytest.importorskip("trimesh")
     prims = importlib.import_module("integrations.fruit_prims").FruitPrims(
         stage=usd.Stage.CreateInMemory(), paintings_folder=tmp_path
     )
-    core = prims.core_of(surface=trimesh.creation.box(extents=[0.04] * 3), depth=0.01)
-    assert core.bounds == pytest.approx(np.array([[-0.01] * 3, [0.01] * 3]), abs=1e-9)
     slab = trimesh.creation.box(extents=[0.04, 0.04, 0.015])
-    assert prims.core_of(surface=slab, depth=0.01) is None
+    box = trimesh.creation.box(extents=[0.04] * 3)
+    slab_core, box_core = prims.cores_of(surfaces=[slab, box], depth=0.01)
+    assert slab_core is None
+    assert box_core.bounds == pytest.approx(
+        np.array([[-0.01] * 3, [0.01] * 3]), abs=1e-9
+    )
+    assert box_core.volume == pytest.approx(0.02**3)
 
 
 # %% every stage of ripeness side by side on a stage

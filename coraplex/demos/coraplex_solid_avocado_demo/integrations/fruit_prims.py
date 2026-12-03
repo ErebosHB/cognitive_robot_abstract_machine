@@ -31,6 +31,7 @@ from pxr import (
     UsdUtils,
     Vt,
 )
+import scipy.sparse
 from scipy.optimize import linprog
 from scipy.spatial import ConvexHull, HalfspaceIntersection
 from scipy.spatial.transform import Rotation
@@ -47,6 +48,8 @@ from semantic_digital_twin.world_description.inertial_properties import (
 )
 from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
 from typing_extensions import TYPE_CHECKING
+
+from integrations.exceptions import CoreCentresNotFound
 
 if TYPE_CHECKING:
     from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -561,8 +564,8 @@ class FruitPrims:
             stiffness=self.core_stiffening * stiffness,
             mass=mass,
         )
-        for number, (collider, surface) in enumerate(zip(colliders, meshes)):
-            core = self.core_of(surface=surface, depth=texture.texture.press_depth)
+        cores = self.cores_of(surfaces=meshes, depth=texture.texture.press_depth)
+        for number, (collider, core) in enumerate(zip(colliders, cores)):
             if core is None:
                 continue
             collider.core = self.add_collider(
@@ -617,29 +620,69 @@ class FruitPrims:
             )
         return mesh
 
-    def core_of(
-        self, *, surface: trimesh.Trimesh, depth: float
-    ) -> trimesh.Trimesh | None:
+    def cores_of(
+        self, *, surfaces: list[trimesh.Trimesh], depth: float
+    ) -> list[trimesh.Trimesh | None]:
         """
-        :param surface: A convex shape.
-        :param depth: How far inward to shrink it, in metres.
-        :return: The points of the shape at least :paramref:`depth` inside it, as a
+        :param surfaces: Convex shapes.
+        :param depth: How far inward to shrink each, in metres.
+        :return: For each shape, its points at least :paramref:`depth` inside it, as a
             convex shape; None where they hold no ball of radius :attr:`thinnest_core`.
+        :raises CoreCentresNotFound: If the deepest point of a shrunk shape is not
+            found.
         """
-        equations = ConvexHull(np.asarray(surface.vertices)).equations
-        normals, offsets = equations[:, :3], equations[:, 3] + depth
-        centre = linprog(
-            c=[0.0, 0.0, 0.0, -1.0],
-            A_ub=np.column_stack([normals, np.linalg.norm(normals, axis=1)]),
-            b_ub=-offsets,
-            bounds=[(None, None)] * 3 + [(0.0, None)],
+        halfspaces = []
+        for surface in surfaces:
+            equations = ConvexHull(np.asarray(surface.vertices)).equations.copy()
+            equations[:, 3] += depth
+            halfspaces.append(equations)
+        # The deepest point of each shrunk shape and how deep it lies, negative where
+        # the shape vanished, found for all shapes at once: x, y, z and depth each.
+        deepest = linprog(
+            c=np.tile([0.0, 0.0, 0.0, -1.0], len(surfaces)),
+            A_ub=scipy.sparse.block_diag(
+                [
+                    scipy.sparse.coo_array(
+                        np.column_stack(
+                            [
+                                equations[:, :3],
+                                np.linalg.norm(equations[:, :3], axis=1),
+                            ]
+                        )
+                    )
+                    for equations in halfspaces
+                ],
+                format="csr",
+            ),
+            b_ub=-np.concatenate([equations[:, 3] for equations in halfspaces]),
+            bounds=(None, None),
         )
-        if not centre.success or centre.x[3] < self.thinnest_core:
-            return None
-        corners = HalfspaceIntersection(
-            np.column_stack([normals, offsets]), centre.x[:3]
-        ).intersections
-        return trimesh.convex.convex_hull(corners)
+        if not deepest.success:
+            raise CoreCentresNotFound(solver_message=deepest.message)
+        return [
+            (
+                None
+                if centre[3] < self.thinnest_core
+                else self.convex_hull(
+                    points=HalfspaceIntersection(equations, centre[:3]).intersections
+                )
+            )
+            for equations, centre in zip(halfspaces, deepest.x.reshape(-1, 4))
+        ]
+
+    @staticmethod
+    def convex_hull(*, points: np.ndarray) -> trimesh.Trimesh:
+        """
+        :param points: Points in space, not all in one plane.
+        :return: The smallest convex shape holding them, its triangles facing outward.
+        """
+        hull = ConvexHull(points)
+        triangles = hull.simplices.copy()
+        corners = points[triangles]
+        facing = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        inward = np.einsum("ij,ij->i", facing, hull.equations[:, :3]) < 0
+        triangles[inward] = triangles[inward][:, ::-1]
+        return trimesh.Trimesh(points, triangles, process=False)
 
     @staticmethod
     def soften(

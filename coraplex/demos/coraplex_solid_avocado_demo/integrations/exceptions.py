@@ -30,3 +30,27 @@ class ShapeNotMirrored(DataclassException):
             f"Teach MirroredEquipment.surface_of to draw a {self.shape_kind}, or use "
             f"another shape."
         )
+
+
+# %% the stage
+
+
+@dataclass(kw_only=True)
+class CoreCentresNotFound(DataclassException):
+    """
+    Raised when the deepest points of a piece's convex shapes shrunk to their cores are
+    not found.
+    """
+
+    solver_message: str
+    """
+    Why the linear program that looks for them stopped, as its solver words it.
+    """
+
+    def error_message(self) -> str:
+        return f"The deepest points of the cores were not found: {self.solver_message}"
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that each convex shape of the piece is closed and holds some volume."
+        )
