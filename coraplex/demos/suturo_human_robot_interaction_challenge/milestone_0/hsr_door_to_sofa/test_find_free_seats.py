@@ -21,6 +21,10 @@ def main() -> None:
             KinematicallySimulatedPlanExecutor,
             ForwardDrivingPlanExecutor,
         )
+        from coraplex.sofa_demonstrations import (
+            DoorToSofaDemonstration,
+            FreeSeatSentence,
+        )
         from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 
         for executor_type in (
@@ -29,7 +33,7 @@ def main() -> None:
         ):
             free_seats = SofaSeat.free_in(
                 free_seats_demonstration.main(
-                    free_seats_demonstration.DoorToSofaDemonstration(
+                    DoorToSofaDemonstration(
                         executor_type=executor_type,
                         occupied_seats=[SofaSeat.RIGHT],
                         headless=True,
@@ -46,10 +50,7 @@ def main() -> None:
         )
         if free_seats != list(SofaSeat):
             raise AssertionError(f"Expected every seat to be free, got {free_seats}")
-        if (
-            free_seats_demonstration.FreeSeatSentence.describe(free_seats=[])
-            != free_seats_demonstration.FreeSeatSentence.NONE
-        ):
+        if FreeSeatSentence.describe(free_seats=[]) != FreeSeatSentence.NONE:
             raise AssertionError("A full sofa is not described as full")
     except Exception:
         traceback.print_exc()

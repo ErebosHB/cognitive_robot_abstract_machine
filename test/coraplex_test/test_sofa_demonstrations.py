@@ -4,11 +4,9 @@ Tests for the demonstrations that drive the HSR to the sofa.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from enum import StrEnum
+from dataclasses import dataclass
 
 import pytest
-from typing_extensions import Callable
 
 from coraplex import sofa_demonstrations
 from coraplex.robot_plans.actions.core.navigation import (
@@ -18,11 +16,11 @@ from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkAr
 from coraplex.sofa_demonstrations import SofaScanningDemonstration
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
-from cramph.statechart import Statechart
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.hsrb import HSRB
-from semantic_digital_twin.world import World
+
+from .sofa_run_recording import DrivenBy, RunRecording
 
 pytestmark = pytest.mark.skipif(
     not HSRB.is_description_installed(),
@@ -32,44 +30,14 @@ pytestmark = pytest.mark.skipif(
 # %% a demonstration that records what it would run
 
 
-class DrivenBy(StrEnum):
-    """
-    What drives the robot apart from the plan.
-    """
-
-    PUMAS = "pumas"
-    """
-    The Pumas navigation.
-    """
-
-
 @dataclass(kw_only=True)
-class RecordingScanningDemonstration(SofaScanningDemonstration):
+class RecordingScanningDemonstration(RunRecording, SofaScanningDemonstration):
     """
     Records the kinds of nodes of every run instead of running them.
     """
 
-    performed: list[list[type[StatechartNode]] | DrivenBy] = field(default_factory=list)
-    """
-    The kinds of nodes of each run, and the drives between them, in order.
-    """
-
     def scanning_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         return [MoveTorsoAction(torso_state=TorsoState.LOW)]
-
-    def execute_statechart(
-        self,
-        world: World,
-        build_statechart: Callable[[StatechartContext], Statechart],
-    ) -> None:
-        """
-        Record the kinds of nodes in the sequence of the statechart.
-        """
-        context = StatechartContext.with_extensions(
-            world=world, extensions=self.build_context_extensions(world=world)
-        )
-        [sequence] = build_statechart(context).top_level_nodes
-        self.performed.append([type(node) for node in sequence.nodes])
 
 
 # %% who drives

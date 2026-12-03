@@ -12,16 +12,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from coraplex.plans.executors import ForwardDrivingPlanExecutor, PlanExecutor
-from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
-from coraplex.robot_plans.actions.core.navigation import (
-    LookAtAction,
-    LookAtWhileDrivingAction,
-)
 from coraplex.sofa_demonstrations import SofaDemonstration
 from cramph.context import StatechartContext
 from cramph.statechart import Statechart
-from krrood_spatial_math.spatial_types import Pose
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 
 # %% the demonstration
 
@@ -48,16 +41,13 @@ class LookAtSofaWhileDrivingDemonstration(SofaDemonstration):
         Do :meth:`departure_nodes`, look at the sofa, and drive to :meth:`scanning_pose`
         while looking at it.
         """
-        [sofa] = context.world.get_semantic_annotations_by_type(Sofa)
-        look_target = Pose.from_xyz_rpy(reference_frame=sofa.root)
         return self.build_sequence(
             context=context,
             nodes=[
                 *self.departure_nodes(context=context),
-                LookAtAction(look_target=look_target),
-                NavigateAndLookAtAction(
-                    navigate=self.drive_to_sofa(world=context.world),
-                    look_at=LookAtWhileDrivingAction(look_target=look_target),
+                *self.drive_while_looking_at(
+                    goal=self.scanning_pose(world=context.world),
+                    look_target=self.sofa_look_target(world=context.world),
                 ),
             ],
         )

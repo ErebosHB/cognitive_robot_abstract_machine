@@ -9,11 +9,8 @@ Run it from this folder, naming the seat places a person sits on::
 from __future__ import annotations
 
 from coraplex.plans.executors import ForwardDrivingPlanExecutor
-from free_seats_demonstration import (
-    DoorToSofaDemonstration,
-    main,
-    occupied_seats_from_command_line,
-)
+from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from free_seats_demonstration import main
 
 # %% running it
 
@@ -21,6 +18,6 @@ if __name__ == "__main__":
     main(
         DoorToSofaDemonstration(
             executor_type=ForwardDrivingPlanExecutor,
-            occupied_seats=occupied_seats_from_command_line(),
+            occupied_seats=DoorToSofaDemonstration.occupied_seats_from_command_line(),
         )
     )

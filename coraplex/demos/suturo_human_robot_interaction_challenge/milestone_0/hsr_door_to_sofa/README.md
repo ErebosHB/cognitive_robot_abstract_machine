@@ -172,8 +172,8 @@ the `map_T_scene` in `find_free_seats_on_hsr.py`.
 
 | File | Role |
 |---|---|
-| `free_seats_demonstration.py` | What every run shares: `DoorToSofaDemonstration`, which seats the people and scans the sofa, and `main`, which runs it and prints the free seats. |
-| `coraplex/src/coraplex/sofa_demonstrations.py` | What all sofa demos share: the scene, the drive around the furniture and the physics settings. |
+| `free_seats_demonstration.py` | What every run shares: `OneLookDoorToSofaDemonstration`, and `main`, which runs a demonstration and prints the free seats. |
+| `coraplex/src/coraplex/sofa_demonstrations.py` | What all sofa demos share: the scene, the drive around the furniture, the physics settings, and `DoorToSofaDemonstration`, which seats the people and scans the sofa. |
 | `find_free_seats_in_rviz.py` | Kinematic run, published for RViz. |
 | `find_free_seats_in_mujoco.py` | Physics run in MuJoCo. |
 | `find_free_seats_in_recording.py`, `camera_recording.py`, `exceptions.py` | Run on a recording of the head camera. |
@@ -214,7 +214,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `robot_start = (0.4, 0, 0)` | `sofa_demonstrations.py` | Just inside the opening in the south wall between `south_wall4` and `south_wall5`, facing into the room. |
 | `clearance = 0.05` | `sofa_demonstrations.py` | How far, beyond its radius, the planned path keeps the base from obstacles. |
 | `scanning_distance = 1.5` | `sofa_demonstrations.py` | How far in front of the sofa's front edge the robot stands to scan it. |
-| `person_size = 0.4 × 0.4 × 0.8` | `free_seats_demonstration.py` | The box a simulated person is shaped as. |
+| `person_size = 0.4 × 0.4 × 0.8` | `sofa_demonstrations.py` | The box a simulated person is shaped as. |
 | `scanning_distance = 1.8` | `free_seats_demonstration.py` | Puts the camera about 2.15 m from the seat cushions, the distance measured in the depth images of the original recordings. |
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
 | `position_threshold = 0.3`, `orientation_threshold = 0.1`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Not measured; Pumas reports no outcome, so arriving is judged by these and by the base having stood still for `stillness_duration = 0.5 s` (within 1 cm and 0.01 rad, also not measured). The position threshold allows for Pumas stopping about 0.24 m short of the goal when an obstacle is near it. |

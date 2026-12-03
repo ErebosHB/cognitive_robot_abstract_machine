@@ -17,11 +17,8 @@ import threading
 import rclpy
 
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
-from free_seats_demonstration import (
-    DoorToSofaDemonstration,
-    main,
-    occupied_seats_from_command_line,
-)
+from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from free_seats_demonstration import main
 from semantic_digital_twin.adapters.ros.tf_publisher import TFPublisher
 from semantic_digital_twin.adapters.ros.visualization.viz_marker import (
     VizMarkerPublisher,
@@ -33,7 +30,7 @@ if __name__ == "__main__":
     world = main(
         DoorToSofaDemonstration(
             executor_type=KinematicallySimulatedPlanExecutor,
-            occupied_seats=occupied_seats_from_command_line(),
+            occupied_seats=DoorToSofaDemonstration.occupied_seats_from_command_line(),
         )
     )
     rclpy.init()

@@ -4,18 +4,25 @@ Demonstrations in which the HSR drives through the kitchen lab to the sofa.
 
 from __future__ import annotations
 
+import sys
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 import mujoco
+from typing_extensions import Callable
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
 from coraplex.pumas_navigation import PumasNavigation
+from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
 from coraplex.robot_plans.actions.core.navigation import (
+    LookAtAction,
+    LookAtWhileDrivingAction,
     PathPlanningNavigateAction,
 )
-from coraplex.robot_plans.actions.core.robot_body import ParkArmsAction
+from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
+from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.node import StatechartNode
@@ -34,11 +41,20 @@ from semantic_digital_twin.predefined_maps.kitchen_environment import (
 )
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Floor, Sofa
+from semantic_digital_twin.semantic_annotations.semantic_annotations import (
+    Floor,
+    Human,
+    Sofa,
+)
+from semantic_digital_twin.specifications.kinematic_structure_entities import (
+    BodySpecification,
+)
 from semantic_digital_twin.specifications.robots import RobotSpecification
 from semantic_digital_twin.specifications.worlds import WorldSpecification
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.geometry import Color, Scale
 
 # %% driving to the sofa
 
@@ -164,15 +180,40 @@ class SofaDemonstration(RobotDemonstration, ABC):
             reference_frame=world.root,
         )
 
-    def drive_to_sofa(self, *, world: World) -> PathPlanningNavigateAction:
+    @staticmethod
+    def sofa_look_target(*, world: World) -> Pose:
         """
         :param world: The world holding the sofa.
-        :return: The drive to :meth:`scanning_pose` around the furniture.
+        :return: The origin of the sofa, for the robot to look at.
+        """
+        [sofa] = world.get_semantic_annotations_by_type(Sofa)
+        return Pose.from_xyz_rpy(reference_frame=sofa.root)
+
+    def drive_to(self, *, goal: Pose) -> PathPlanningNavigateAction:
+        """
+        :param goal: Where the robot's base is to stand.
+        :return: The drive to ``goal`` around the furniture.
         """
         return PathPlanningNavigateAction(
-            planar_goal_pose=Pose2D.from_pose(self.scanning_pose(world=world)),
-            obstacle_clearance=self.clearance,
+            planar_goal_pose=Pose2D.from_pose(goal), obstacle_clearance=self.clearance
         )
+
+    def drive_while_looking_at(
+        self, *, goal: Pose, look_target: Pose
+    ) -> list[StatechartNode]:
+        """
+        :param goal: Where the robot's base is to stand.
+        :param look_target: What the robot's camera looks at.
+        :return: Looking at ``look_target``, then driving to ``goal`` with the camera
+            kept on it.
+        """
+        return [
+            LookAtAction(look_target=look_target),
+            NavigateAndLookAtAction(
+                navigate=self.drive_to(goal=goal),
+                look_at=LookAtWhileDrivingAction(look_target=look_target),
+            ),
+        ]
 
     def departure_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         """
@@ -199,6 +240,23 @@ class SofaDemonstration(RobotDemonstration, ABC):
         statechart = Statechart(context=context)
         statechart.add_node(node=Sequence(nodes=nodes))
         return statechart
+
+    def execute_sequence(
+        self,
+        *,
+        world: World,
+        build_nodes: Callable[[StatechartContext], list[StatechartNode]],
+    ) -> None:
+        """
+        Run, in one run of an executor against ``world``, the nodes ``build_nodes``
+        returns for the executor's context, one after the other.
+        """
+        self.execute_statechart(
+            world,
+            lambda context: self.build_sequence(
+                context=context, nodes=build_nodes(context)
+            ),
+        )
 
 
 # %% scanning the sofa
@@ -239,7 +297,7 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
             context=context,
             nodes=[
                 *self.departure_nodes(context=context),
-                self.drive_to_sofa(world=context.world),
+                self.drive_to(goal=self.scanning_pose(world=context.world)),
                 *self.scanning_nodes(context=context),
             ],
         )
@@ -254,19 +312,138 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
         if not self.drives_with_pumas:
             super().perform_plan(world=world)
             return
-        self.execute_statechart(
-            world,
-            lambda context: self.build_sequence(
-                context=context, nodes=self.departure_nodes(context=context)
-            ),
+        self.execute_sequence(
+            world=world,
+            build_nodes=lambda context: self.departure_nodes(context=context),
         )
         PumasNavigation(
             node=self.ros_node,
             robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
         ).drive_to(goal=self.scanning_pose(world=world))
-        self.execute_statechart(
-            world,
-            lambda context: self.build_sequence(
-                context=context, nodes=self.scanning_nodes(context=context)
-            ),
+        self.execute_sequence(
+            world=world,
+            build_nodes=lambda context: self.scanning_nodes(context=context),
         )
+
+
+# %% the answer
+
+
+class FreeSeatSentence(StrEnum):
+    """
+    The sentences that name the free seat places of the sofa.
+    """
+
+    NONE = "No seat on the sofa is free."
+    """
+    Every seat place has someone sitting on it.
+    """
+
+    ONE = "The {seats} seat of the sofa is free."
+    """
+    Exactly one seat place is free.
+    """
+
+    SEVERAL = "The {seats} seats of the sofa are free."
+    """
+    More than one seat place is free.
+    """
+
+    @classmethod
+    def describe(cls, *, free_seats: list[SofaSeat]) -> str:
+        """
+        :param free_seats: The free seat places, from left to right.
+        :return: The sentence naming ``free_seats``, such as *The left and right seats
+            of the sofa are free.*
+        """
+        seat_names = [seat.name.lower() for seat in free_seats]
+        match seat_names:
+            case []:
+                return cls.NONE
+            case [seat_name]:
+                return cls.ONE.format(seats=seat_name)
+            case [*leading, last]:
+                return cls.SEVERAL.format(seats=f"{', '.join(leading)} and {last}")
+
+
+# %% finding the free seats
+
+
+@dataclass(kw_only=True)
+class DoorToSofaDemonstration(SofaScanningDemonstration):
+    """
+    The HSR drives from the door of the kitchen lab to the sofa and scans its seat
+    places for people sitting on them.
+    """
+
+    ros_node_name: str = "hsr_door_to_sofa_demo"
+    """
+    The name of the ROS node the demonstration runs as.
+    """
+
+    scanning_torso_state: TorsoState = TorsoState.HIGH
+    """
+    The torso height the robot looks at the sofa from.
+    """
+
+    occupied_seats: list[SofaSeat] = field(default_factory=list)
+    """
+    The seat places a person sits on in a simulated run.
+    """
+
+    person_size: Scale = field(default_factory=lambda: Scale(0.4, 0.4, 0.8))
+    """
+    The extents of the box a person sitting on the sofa is shaped as, in meters.
+    """
+
+    person_color: Color = field(
+        default_factory=lambda: Color(hue=0.0, saturation=0.8, value=0.9)
+    )
+    """
+    The color a person sitting on the sofa is drawn in.
+    """
+
+    @staticmethod
+    def occupied_seats_from_command_line() -> list[SofaSeat]:
+        """
+        :return: The seat places named on the command line, such as ``LEFT RIGHT``.
+        """
+        return [SofaSeat[argument.upper()] for argument in sys.argv[1:]]
+
+    def populate_scene(self, *, world: World) -> None:
+        """
+        As :meth:`SofaScanningDemonstration.populate_scene`, with a person on each of
+        the :attr:`occupied_seats`.
+        """
+        super().populate_scene(world=world)
+        for seat in self.occupied_seats:
+            name = f"person_on_{seat.value}"
+            seat.place_person_in(
+                world,
+                Human.get_annotation_specification(
+                    name,
+                    BodySpecification.box(name, self.person_size, self.person_color),
+                ),
+            )
+
+    def look_targets(self, *, world: World) -> list[Pose]:
+        """
+        :param world: The world holding the sofa.
+        :return: What the robot looks at, one after the other, to see the seat places:
+            each of them.
+        """
+        return [
+            Pose.from_xyz_rpy(reference_frame=seat.region_in(world))
+            for seat in SofaSeat
+        ]
+
+    def scanning_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
+        """
+        Put the torso at :attr:`scanning_torso_state`, look at the :meth:`look_targets`
+        for people sitting on the seat places and lower the torso again.
+        """
+        return [
+            MoveTorsoAction(torso_state=self.scanning_torso_state),
+            DetectSeatsAction(look_targets=self.look_targets(world=context.world)),
+            MoveTorsoAction(torso_state=TorsoState.LOW),
+        ]
