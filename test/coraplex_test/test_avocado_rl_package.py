@@ -21,6 +21,7 @@ from typing_extensions import Iterator
 
 from .test_avocado_cutting import (
     SpoonWay,
+    avocado_spec,
     cutting,
     firm_as,
     floating_fruit,
@@ -386,9 +387,7 @@ def test_package_gives_as_a_cuttable_fruit_as_firm(
     cuttable fruit as firm, grown from the same pit, sets.
     """
     scene_name = importlib.import_module("demos.studio").SceneName
-    spec = mujoco.MjSpec.from_file(
-        str(importlib.import_module("demos.mujoco_studio").SceneFile.SOLID_AVOCADO)
-    )
+    spec = avocado_spec()
     importlib.import_module("fruit.random_pit").RandomPit().apply_to(
         spec=spec, body_name=scene_name.AVOCADO, seed=0
     )

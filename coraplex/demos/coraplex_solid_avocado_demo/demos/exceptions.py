@@ -104,3 +104,41 @@ class PoseOutOfReach(DataclassException):
             "Move the work within the arm's reach, or start the arm in joint positions "
             "nearer to the pose, so it stays clear of its joint limits on the way."
         )
+
+
+# %% the avocado's model
+
+
+@dataclass(kw_only=True)
+class AvocadoMeshCorrupted(DataclassException):
+    """
+    Raised when a mesh of the avocado's parts downloaded from ``private_meshes`` is not
+    the file published at the pinned commit.
+    """
+
+    file_name: str
+    """
+    The name of the downloaded file.
+    """
+
+    expected_digest: str
+    """
+    The SHA-256 digest of the published file.
+    """
+
+    actual_digest: str
+    """
+    The SHA-256 digest of what was downloaded.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The downloaded {self.file_name} has the SHA-256 digest "
+            f"{self.actual_digest} instead of {self.expected_digest}."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check the network connection and that the commit of private_meshes still "
+            "holds the avocado's meshes; pin the meshes' new digests if they changed."
+        )

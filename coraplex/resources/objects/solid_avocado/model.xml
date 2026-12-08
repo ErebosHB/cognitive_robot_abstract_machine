@@ -1,7 +1,9 @@
 <mujoco model="solid_avocado">
   <!-- An avocado of three solid parts in one body: skin, flesh and pit. It is whole until
-       cutting.py of the cram avocado demos cuts it. -->
-  <compiler angle="radian" meshdir="assets" />
+       fruit/cutting.py of the cram avocado demos cuts it. Its meshes are the produce
+       avocado of private_meshes; demos/avocado_model.py fetches them and points
+       meshdir at them. -->
+  <compiler angle="radian" />
   <option timestep="0.002" integrator="implicitfast" cone="elliptic" impratio="10" />
   <default>
     <default class="avocado">

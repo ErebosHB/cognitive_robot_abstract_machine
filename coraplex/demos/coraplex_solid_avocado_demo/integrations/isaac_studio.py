@@ -20,7 +20,7 @@ import numpy as np
 import omni.usd
 import trimesh
 from demos.exceptions import StudioShapeNotBuilt
-from demos.mujoco_studio import SceneFile
+from demos.avocado_model import AvocadoMeshes
 from demos.studio import (
     LedTool,
     SceneName,
@@ -238,7 +238,7 @@ class IsaacStudio(Studio):
         :return: The avocado alone, as its MuJoCo model describes it, with its random
             pit.
         """
-        spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))
+        spec = AvocadoMeshes().spec()
         if scene.random_pit is not None:
             scene.random_pit.apply_to(
                 spec=spec, body_name=SceneName.AVOCADO, seed=scene.pit_seed

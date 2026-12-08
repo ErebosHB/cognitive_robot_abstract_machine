@@ -4,12 +4,15 @@ Coverage for cutting the solid avocado of the avocado demos along a knife's plan
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.util
+import io
 import os
 import sys
 import time
-from dataclasses import dataclass
+import urllib.request
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
 
@@ -21,6 +24,7 @@ import trimesh
 from krrood.adapters.json_serializer import from_json, to_json
 from krrood.ormatic.data_access_objects.helper import to_dao
 from krrood.ormatic.utils import create_engine
+from krrood.patterns.called_positionally import called_positionally
 from semantic_digital_twin.adapters.package_resolver import PrefixPathPackageLocator
 from semantic_digital_twin.robots.tracy import Tracy, TracyJoint
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
@@ -60,19 +64,6 @@ class DemoPaths:
             there.
         """
         return self.repository / "coraplex" / "demos" / "coraplex_solid_avocado_demo"
-
-    def solid_avocado(self) -> Path:
-        """
-        :return: The MuJoCo model of the solid avocado.
-        """
-        return (
-            self.repository
-            / "coraplex"
-            / "resources"
-            / "objects"
-            / "solid_avocado"
-            / "model.xml"
-        )
 
 
 @dataclass
@@ -180,6 +171,14 @@ def knife() -> KnifeInScene:
     return KnifeInScene()
 
 
+def avocado_spec() -> mujoco.MjSpec:
+    """
+    :return: The solid avocado's MuJoCo model, its meshes fetched; the ``cutting``
+        module's folder must be importable.
+    """
+    return importlib.import_module("demos.avocado_model").AvocadoMeshes().spec()
+
+
 def mujoco_simulation(spec: mujoco.MjSpec) -> Any:
     """
     :param spec: A scene holding the solid avocado; the ``cutting`` module's folder must
@@ -210,7 +209,7 @@ def floating_fruit(
     :return: The whole solid avocado floating without gravity, its frame at the world's
         origin with the long axis along z, next to the knife.
     """
-    spec = mujoco.MjSpec.from_file(str(DemoPaths().solid_avocado()))
+    spec = avocado_spec()
     spec.option.gravity = [0, 0, 0]
     knife.add_to(spec)
     if spoon is not None:
@@ -261,6 +260,111 @@ def slanted_plane(cutting: ModuleType) -> Any:
     A plane through the avocado and its pit, square to none of its axes.
     """
     return cutting.CuttingPlane(point=[0.004, 0.001, 0.05], normal=[1.0, 0.3, 0.4])
+
+
+# %% the avocado's meshes from private_meshes
+
+
+@dataclass(kw_only=True)
+class FilesServedFromMemory:
+    """
+    Answers downloads from memory in place of a web server, and keeps the addresses
+    asked for.
+    """
+
+    contents: dict[str, bytes]
+    """
+    The content of each file, by the name its address ends in.
+    """
+
+    requested_addresses: list[str] = field(default_factory=list)
+    """
+    The addresses asked for, in order.
+    """
+
+    @called_positionally
+    def urlopen(self, address: str, timeout: float) -> io.BytesIO:
+        """
+        :param address: The address of a file, as :func:`urllib.request.urlopen` takes
+            it.
+        :param timeout: How long the download may wait, unused here.
+        :return: The file's content, readable as a response is.
+        """
+        self.requested_addresses.append(address)
+        (content,) = [
+            content
+            for name, content in self.contents.items()
+            if address.endswith(f"/{name}")
+        ]
+        return io.BytesIO(content)
+
+
+@pytest.fixture
+def box_seamed_y_up() -> trimesh.Trimesh:
+    """
+    A box 1 cm wide, 2 cm high along y and 3 cm deep, split at every edge as a painted
+    glTF part is at the seams of its painting.
+    """
+    box = trimesh.creation.box(extents=[0.01, 0.02, 0.03])
+    box.unmerge_vertices()
+    return box
+
+
+@pytest.fixture
+def served_parts(
+    cutting: ModuleType,
+    box_seamed_y_up: trimesh.Trimesh,
+    monkeypatch: pytest.MonkeyPatch,
+) -> FilesServedFromMemory:
+    """
+    The seamed box served as every part of the avocado, in place of ``private_meshes``.
+    """
+    content = box_seamed_y_up.export(file_type="glb")
+    files = FilesServedFromMemory(
+        contents={
+            mesh.published_file_name: content
+            for mesh in importlib.import_module("demos.avocado_model").AvocadoMesh
+        }
+    )
+    monkeypatch.setattr(urllib.request, "urlopen", files.urlopen)
+    return files
+
+
+def test_avocado_meshes_are_fetched_once_turned_z_up_and_joined_at_their_seams(
+    served_parts, box_seamed_y_up, tmp_path
+):
+    """
+    Each part is downloaded the first time it is asked for, turned from y up to z up and
+    joined at its seams into a closed surface, and read from the cache afterwards.
+    """
+    avocado_model = importlib.import_module("demos.avocado_model")
+    digest = hashlib.sha256(next(iter(served_parts.contents.values()))).hexdigest()
+    meshes = avocado_model.AvocadoMeshes(
+        cache=tmp_path,
+        published_digests={mesh: digest for mesh in avocado_model.AvocadoMesh},
+    )
+    folder = meshes.fetched_mesh_folder()
+    meshes.fetched_mesh_folder()
+    assert len(served_parts.requested_addresses) == len(avocado_model.AvocadoMesh)
+    width, height, depth = box_seamed_y_up.extents
+    for mesh in avocado_model.AvocadoMesh:
+        surface = trimesh.load(folder / mesh.file_name, process=False, force="mesh")
+        assert surface.extents == pytest.approx([width, depth, height])
+        assert surface.is_watertight
+
+
+def test_avocado_mesh_other_than_the_published_one_is_refused(served_parts, tmp_path):
+    """
+    A downloaded part whose digest is not the one published at the pinned commit is
+    refused, and nothing is written for it.
+    """
+    avocado_model = importlib.import_module("demos.avocado_model")
+    meshes = avocado_model.AvocadoMeshes(cache=tmp_path)
+    with pytest.raises(
+        importlib.import_module("demos.exceptions").AvocadoMeshCorrupted
+    ):
+        meshes.fetched_mesh_folder()
+    assert list(meshes.mesh_folder.iterdir()) == []
 
 
 # %% the whole fruit
@@ -1077,7 +1181,7 @@ def fruit_with_pit(
     :param seed: The seed of the random pit.
     :return: The whole solid avocado of :func:`floating_fruit`, with the random pit.
     """
-    spec = mujoco.MjSpec.from_file(str(DemoPaths().solid_avocado()))
+    spec = avocado_spec()
     spec.option.gravity = [0, 0, 0]
     knife.add_to(spec)
     pit.apply_to(spec=spec, body_name="avocado", seed=seed)
@@ -3275,7 +3379,7 @@ def weight_on_fruit(cutting: ModuleType) -> Callable[..., WeightOnFruit]:
         :param mass: The mass of the weight, in kilograms.
         :return: The weight lying on the avocado.
         """
-        spec = mujoco.MjSpec.from_file(str(DemoPaths().solid_avocado()))
+        spec = avocado_spec()
         spec.worldbody.add_geom(type=mujoco.mjtGeom.mjGEOM_PLANE, size=[1, 1, 0.1])
         avocado = spec.body("avocado")
         avocado.pos = [0.0, 0.0, 0.034]
@@ -3542,7 +3646,7 @@ def knife_pushed_with(
         into the fruit, in newtons.
     :return: Where along the y axis the edge is after 0.5 s, in metres.
     """
-    spec = mujoco.MjSpec.from_file(str(DemoPaths().solid_avocado()))
+    spec = avocado_spec()
     spec.option.gravity = [0, 0, 0]
     knife = spec.worldbody.add_body(name="knife", pos=[0.0, 0.03, KnifeAcross().height])
     knife.add_freejoint()

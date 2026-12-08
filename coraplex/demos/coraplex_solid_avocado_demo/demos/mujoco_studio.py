@@ -15,6 +15,7 @@ from fruit.mujoco_simulation import MuJoCoFruitSimulation
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.path_enumeration import PathEnumeration
 
+from demos.avocado_model import AvocadoMeshes
 from demos.exceptions import StudioShapeNotBuilt
 from demos.studio import (
     SceneName,
@@ -34,18 +35,7 @@ from demos.studio import (
 
 class SceneFile(PathEnumeration):
     """
-    The MuJoCo files the scene is built from, in this repository.
-    """
-
-    SOLID_AVOCADO = (
-        Path(__file__).resolve().parents[3]
-        / "resources"
-        / "objects"
-        / "solid_avocado"
-        / "model.xml"
-    )
-    """
-    The avocado of three solid parts.
+    The MuJoCo files the studio is built from, in this repository.
     """
 
     STUDIO = Path(__file__).resolve().parents[1] / "resources" / "studio.xml"
@@ -85,7 +75,7 @@ class MuJoCoStudio(Studio):
         return SimulatorName.MUJOCO
 
     def build(self, *, scene: StudioScene) -> MuJoCoFruitSimulation:
-        spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))
+        spec = AvocadoMeshes().spec()
         if scene.random_pit is not None:
             scene.random_pit.apply_to(
                 spec=spec, body_name=SceneName.AVOCADO, seed=scene.pit_seed

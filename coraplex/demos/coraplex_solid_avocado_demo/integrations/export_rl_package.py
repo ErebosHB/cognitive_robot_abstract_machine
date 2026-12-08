@@ -21,7 +21,7 @@ import avocado_physics
 import manifold3d
 import mujoco
 import numpy as np
-from demos.mujoco_studio import SceneFile
+from demos.avocado_model import AvocadoMeshes, AvocadoModelFile
 from demos.studio import SceneName
 from fruit.appearance import AvocadoAppearance, FruitLook, PartSurface
 from fruit.cutting import (
@@ -115,12 +115,12 @@ class PackageSource(PathEnumeration):
     The package's README, with the numbers the package is written with left open.
     """
 
-    LICENSE = SceneFile.SOLID_AVOCADO.parent / "LICENSE.txt"
+    LICENSE = AvocadoModelFile.LICENSE
     """
     The licence of the avocado's model.
     """
 
-    NOTICE = SceneFile.SOLID_AVOCADO.parent / "NOTICE.md"
+    NOTICE = AvocadoModelFile.NOTICE
     """
     Who made the avocado's model.
     """
@@ -269,7 +269,7 @@ class RlPackage:
         :param seed: The seed of the random pit.
         :return: The whole avocado with that pit, painted.
         """
-        spec = mujoco.MjSpec.from_file(str(SceneFile.SOLID_AVOCADO))
+        spec = AvocadoMeshes().spec()
         self.random_pit.apply_to(spec=spec, body_name=SceneName.AVOCADO, seed=seed)
         model = spec.compile()
         return CuttableFruit(
