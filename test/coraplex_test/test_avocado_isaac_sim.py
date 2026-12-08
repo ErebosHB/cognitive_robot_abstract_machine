@@ -16,7 +16,9 @@ import numpy as np
 import pytest
 from typing_extensions import Any, Iterator
 
-from .test_avocado_cutting import DemoPaths
+from semantic_digital_twin.robots.tracy import Tracy
+
+from .test_avocado_cutting import DemoPaths, knife_mesh_installed
 
 isaacsim = pytest.importorskip("isaacsim")
 
@@ -45,6 +47,7 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "fruit.fruit_material",
             "demos.demonstrations",
             "demos.studio",
+            "demos.tracy_cutting_demo",
             "integrations.isaac_studio",
             "integrations.fruit_prims",
             "integrations.stage_recording",
@@ -633,3 +636,30 @@ def test_slicing_with_its_cuts_worked_out_ahead_ends_with_the_same_pieces(
     assert [prepared[name] for name in plain] == pytest.approx(
         list(plain.values()), rel=1e-4
     )
+
+
+def test_tracy_halves_the_avocado_in_isaac_sim_holding_the_knife_by_its_handle(
+    demo_modules, isaac_app
+):
+    """
+    Tracy halves the avocado in Isaac Sim as in MuJoCo, its gripper on the knife's
+    handle at the end, and each link of its right arm led to where its joints put it.
+    """
+    if not Tracy.is_description_installed():
+        pytest.skip("Tracy's description is not installed")
+    if not knife_mesh_installed(demo_modules["demos.tracy_cutting_demo"].MeshKnife()):
+        pytest.skip("The ROS package of the knife's mesh is not installed")
+    demonstration = demonstration_in_isaac(demo_modules, isaac_app, "tracy_cutting")
+    demonstration.run()
+    assert len(demonstration.fruit.pieces) == 2
+    knife = demonstration.simulation.led_body_pose(
+        body_name=demo_modules["demos.studio"].SceneName.KNIFE
+    )
+    holding = (
+        np.vstack([knife.placement(), [0.0, 0.0, 0.0, 1.0]]) @ demonstration.knife_grip
+    )
+    robot = demonstration.robot
+    assert np.abs(robot.tip_pose() - holding).max() <= robot.kinematics.tolerance
+    for body in robot.moved_bodies:
+        led = demonstration.simulation.body_pose(body_name=body.name.name)
+        assert led.position == pytest.approx(robot.link_pose(body=body).position)

@@ -66,3 +66,41 @@ class StudioShapeNotBuilt(DataclassException):
 
     def suggest_correction(self) -> str:
         return f"Teach {self.studio_kind} to build a {self.shape_kind}, or use another shape."
+
+
+# %% robots
+
+
+@dataclass(kw_only=True)
+class PoseOutOfReach(DataclassException):
+    """
+    Raised when no turn of an arm's joints within their limits brings the arm's tip to a
+    pose.
+    """
+
+    frame_name: str
+    """
+    The name of the frame the arm's tip was to bring there.
+    """
+
+    position_error: float
+    """
+    How far the frame stayed from the pose's position, in metres.
+    """
+
+    orientation_error: float
+    """
+    How far it stayed turned from the pose's orientation, in radians.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The arm brings {self.frame_name} no closer to the pose than "
+            f"{self.position_error * 1000:.1f} mm and {self.orientation_error:.3f} rad."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Move the work within the arm's reach, or start the arm in joint positions "
+            "nearer to the pose, so it stays clear of its joint limits on the way."
+        )

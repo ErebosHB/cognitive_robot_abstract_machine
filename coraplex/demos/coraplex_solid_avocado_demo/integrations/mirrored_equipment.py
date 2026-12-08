@@ -15,6 +15,7 @@ from demos.studio import (
     StudioBox,
     StudioCapsule,
     StudioEllipsoid,
+    StudioMesh,
     StudioScene,
     StudioShape,
 )
@@ -193,8 +194,8 @@ class MirroredEquipment:
 
     def surface_of(self, *, shape: StudioShape) -> trimesh.Trimesh:
         """
-        :param shape: An ellipsoid or capsule of the scene.
-        :return: Its surface, in the frame it is given in.
+        :param shape: An ellipsoid, capsule or mesh of the scene.
+        :return: Its surface, in the frame it is given in, apart from the shape's own.
         :raises ShapeNotMirrored: For a shape of another kind.
         """
         match shape:
@@ -216,4 +217,6 @@ class MirroredEquipment:
                 pose[:3, 3] = (shape.start + shape.end) / 2
                 surface.apply_transform(pose)
                 return surface
+            case StudioMesh():
+                return shape.surface.copy()
         raise ShapeNotMirrored(shape_kind=type(shape).__name__)

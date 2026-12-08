@@ -1,5 +1,5 @@
 """
-The four demonstrations with the solid avocado, to be chosen by name.
+The demonstrations with the solid avocado, to be chosen by name.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from integrations.fruit_world import FruitWorld
 from demos.slicing_demo import AvocadoSlicingDemonstration
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 from demos.studio import Studio
+from demos.tracy_cutting_demo import TracyCuttingDemonstration
 
 # %% the demonstrations
 
@@ -27,6 +28,7 @@ class Demonstration(StrEnum):
     PEELING = "peeling"
     SLICING = "slicing"
     SCOOPING = "scooping"
+    TRACY_CUTTING = "tracy_cutting"
 
     def create(
         self,
@@ -63,6 +65,8 @@ class Demonstration(StrEnum):
                 demonstration_type = AvocadoSlicingDemonstration
             case Demonstration.SCOOPING:
                 demonstration_type = AvocadoScoopingDemonstration
+            case Demonstration.TRACY_CUTTING:
+                demonstration_type = TracyCuttingDemonstration
         return demonstration_type(
             headless=headless,
             playback_speed=playback_speed,

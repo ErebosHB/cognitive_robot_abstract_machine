@@ -29,6 +29,7 @@ from demos.studio import (
     StudioBox,
     StudioCapsule,
     StudioEllipsoid,
+    StudioMesh,
     StudioScene,
     StudioShape,
 )
@@ -38,7 +39,7 @@ from fruit.mujoco_simulation import MuJoCoFruitSimulation
 from fruit.simulation import PaintedPart, PieceBody
 from isaacsim import SimulationApp
 from krrood.patterns.classproperty import classproperty
-from pxr import Gf, PhysxSchema, Usd, UsdGeom, UsdLux, UsdPhysics, UsdShade
+from pxr import Gf, PhysxSchema, UsdGeom, UsdLux, UsdPhysics, UsdShade
 
 from integrations.fruit_prims import FruitPrims, MaterialPurpose, StagePath
 from integrations.fruit_world import FruitWorld
@@ -161,10 +162,10 @@ class IsaacStudio(Studio):
             paintings_folder=self.paintings_folder,
             stage_folder=self.stage_folder,
         )
-        self.add_floor(prims=prims)
+        self.add_floor(prims=prims, height=scene.floor_height)
         for number, shape in enumerate(scene.shapes):
             self.add_shape(
-                stage=stage,
+                prims=prims,
                 path=f"{StagePath.WORLD}/studio/{shape.name or f'shape_{number}'}",
                 shape=shape,
             )
@@ -264,22 +265,22 @@ class IsaacStudio(Studio):
 
     # %% the studio's things
 
-    def add_floor(self, *, prims: FruitPrims) -> None:
+    def add_floor(self, *, prims: FruitPrims, height: float) -> None:
         """
-        Add a static floor at height zero, a mesh, as Isaac Sim's renderer draws no
-        plane.
+        Add a static floor, a mesh, as Isaac Sim's renderer draws no plane.
 
         :param prims: Writes into the stage.
+        :param height: The height the floor lies at, in metres.
         """
         half = self.floor_size / 2.0
         floor = prims.add_mesh(
             path=StagePath.FLOOR,
             vertices=np.array(
                 [
-                    [-half, -half, 0.0],
-                    [half, -half, 0.0],
-                    [half, half, 0.0],
-                    [-half, half, 0.0],
+                    [-half, -half, height],
+                    [half, -half, height],
+                    [half, half, height],
+                    [-half, half, height],
                 ]
             ),
             triangles=np.array([[0, 1, 2], [0, 2, 3]]),
@@ -298,17 +299,18 @@ class IsaacStudio(Studio):
         :param simulation: The simulation to track the tool's body.
         :param tool: The tool.
         """
-        stage = simulation.stage
         path = f"{StagePath.WORLD}/{tool.name}"
-        body = UsdGeom.Xform.Define(stage, path)
+        body = UsdGeom.Xform.Define(simulation.stage, path)
         body.AddTranslateOp(UsdGeom.XformOp.PrecisionDouble).Set(
             Gf.Vec3d(*tool.position)
         )
-        body.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(Gf.Quatd(1.0))
+        body.AddOrientOp(UsdGeom.XformOp.PrecisionDouble).Set(
+            Gf.Quatd(*tool.quaternion)
+        )
         UsdPhysics.RigidBodyAPI.Apply(body.GetPrim()).CreateKinematicEnabledAttr(True)
         for number, shape in enumerate(tool.shapes):
             self.add_shape(
-                stage=stage,
+                prims=simulation.prims,
                 path=f"{path}/{shape.name or f'shape_{number}'}",
                 shape=shape,
             )
@@ -317,21 +319,22 @@ class IsaacStudio(Studio):
             path=path,
             pose=BodyPose(
                 position=np.array(tool.position, dtype=float),
-                quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+                quaternion=np.array(tool.quaternion, dtype=float),
                 velocity=np.zeros(6),
             ),
         )
         for site_name in tool.site_names:
             simulation.site_bodies[site_name] = tool.name
 
-    def add_shape(self, *, stage: Usd.Stage, path: str, shape: StudioShape) -> None:
+    def add_shape(self, *, prims: FruitPrims, path: str, shape: StudioShape) -> None:
         """
-        :param stage: The stage.
+        :param prims: Writes into the stage.
         :param path: Where the shape goes, under the prim of its frame.
         :param shape: The shape, in that frame; one that collides gets a physics
             material with its friction.
         :raises StudioShapeNotBuilt: For a kind of shape Isaac Sim has no prim for here.
         """
+        stage = prims.stage
         match shape:
             case StudioBox():
                 geometry = UsdGeom.Cube.Define(stage, path)
@@ -356,6 +359,12 @@ class IsaacStudio(Studio):
                     Gf.Quatf(
                         Gf.Rotation(Gf.Vec3d(0.0, 0.0, 1.0), Gf.Vec3d(*along)).GetQuat()
                     )
+                )
+            case StudioMesh():
+                geometry = prims.add_mesh(
+                    path=path,
+                    vertices=np.asarray(shape.surface.vertices),
+                    triangles=np.asarray(shape.surface.faces),
                 )
             case _:
                 raise StudioShapeNotBuilt(

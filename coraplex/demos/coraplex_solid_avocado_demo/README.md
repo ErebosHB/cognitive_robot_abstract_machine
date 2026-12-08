@@ -9,7 +9,7 @@ all follow from how ripe it is. Every piece is mirrored into a `semantic_digital
 world, which can be published on ROS 2, stored in a database and told to KnowRob, and
 the pieces can be written to USD for Isaac Sim, painted and labelled.
 
-This folder holds four demonstrations and everything they are built from. This README
+This folder holds five demonstrations and everything they are built from. This README
 also covers what the branch adds elsewhere in the repository.
 
 ## Contents
@@ -34,7 +34,7 @@ also covers what the branch adds elsewhere in the repository.
 | Where | What it adds |
 |---|---|
 | `coraplex/resources/objects/solid_avocado` | The avocado model: `model.xml` (MJCF) and three watertight meshes, `skin.obj`, `flesh.obj` and `pit.obj`. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
-| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, four demonstrations, the world of the pieces, publishing it on ROS 2, asking KnowRob about it and writing it to USD. The [file table](#files) lists every module. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, five demonstrations, one of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it and writing it to USD. The [file table](#files) lists every module. |
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
 | `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` now builds on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
@@ -180,6 +180,7 @@ The demonstrations are short examples, each showing one thing once:
 | `skin_peeling_demo.py` | Score the skin into strips, peel two off and lay them on the board. | 45 s |
 | `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 22 s   |
 | `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of a half.   | 22 s   |
+| `tracy_cutting_demo.py` | Tracy halves the avocado round the pit with a knife in its right hand. | 11 s |
 
 Every demo begins by halving the avocado round its pit, except peeling: the knife goes
 round the pit just clear of it, the upper half is laid aside cut face up and the pit is
@@ -189,6 +190,35 @@ lifted out.
 
 The avocado lies on its side on the board, held in place while the knife halves it, as
 a hand would hold it.
+
+### Tracy cutting (`tracy_cutting_demo.py`)
+
+The board lies on the table of Tracy, the dual UR10e robot, 0.6 m in front of its right
+arm. Tracy holds a kitchen knife by its handle in its right gripper, approaching across
+the blade, and halves the avocado round the pit; its left arm stays parked. The knife
+takes the same way as in `cutting_demo.py`, and Tracy's arm follows it: at every step,
+inverse kinematics (`demos/robot_in_scene.py`) turns the arm's joints so the gripper's
+tool frame holds the handle where the knife is, within a micrometre. Before the stroke
+the arm leads the knife from where it starts to where the stroke begins, and afterwards
+lifts it away. Tracy touches nothing, like the knife. The halves stay where they lie.
+
+The stroke round the pit turns the knife once round and a little more, so Tracy's hand
+circles the avocado while its last wrist joint turns by more than 6 rad.
+`arm_start` starts that joint turned to leave it room. The joints turn at up to about
+3 rad/s, within the UR10e's own limits but above the 0.2 rad/s that
+`Tracy._setup_velocity_limits` allows the real robot.
+
+It needs Tracy's description (`iai_tracy_description`) and the knife's mesh,
+`iai_objects/objects/big-knife.stl` from [iai_maps](https://github.com/code-iai/iai_maps)
+(branch `ros-jazzy`), as installed ROS packages:
+
+```bash
+cd ~/workspace/src/ros_ws/src/iai_maps && git pull
+cd ~/workspace/src/ros_ws && colcon build --merge-install --packages-select iai_objects
+source install/setup.bash
+python -m demos.tracy_cutting_demo --seed 7                        # MuJoCo
+python -m integrations.run_in_isaac_sim tracy_cutting --seed 7     # Isaac Sim
+```
 
 ### The held avocado
 
@@ -728,6 +758,7 @@ python -m integrations.run_in_isaac_sim slicing --headless --save-usd slicing.us
 python -m integrations.run_in_isaac_sim slicing --headless --record-usd slicing_run.usd
 python -m integrations.run_in_isaac_sim peeling --ros    # source ROS 2 first
 python -m integrations.run_in_isaac_sim cutting --cramera
+python -m integrations.run_in_isaac_sim tracy_cutting --headless --record-usd tracy.usd
 ```
 
 - `--save-usd` writes Isaac Sim's stage as the run leaves it, the board, the knife, the
@@ -788,7 +819,7 @@ How it differs from MuJoCo:
   onto the board with 800 N sinks about 27 mm in Isaac Sim, against 13 mm in MuJoCo, and
   is bruised in both.
 - **Speed:** the demonstrations run three to five times slower than in MuJoCo, headless:
-  cutting about 38 s, scooping 63 s, slicing 88 s, peeling 165 s.
+  cutting about 38 s, scooping 63 s, slicing 88 s, peeling 165 s, Tracy cutting 60 s.
 
 The tests in `test/coraplex_test/test_avocado_isaac_sim.py` skip where Isaac Sim is not
 installed. In Isaac Sim's environment, run them without the test folders' conftest,
@@ -861,8 +892,9 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
 | `demos/studio.py`                         | The scene, described apart from any simulator.           |
 | `demos/mujoco_studio.py`                  | The scene built in MuJoCo.                               |
-| `demos/demonstrations.py`                 | The four demonstrations, chosen by name.                 |
-| `demos/*_demo.py`                         | The four demonstrations.                                 |
+| `demos/demonstrations.py`                 | The five demonstrations, chosen by name.                 |
+| `demos/*_demo.py`                         | The five demonstrations.                                 |
+| `demos/robot_in_scene.py`                 | A robot in the scene: its arm's kinematics, its links as shapes and tools. |
 | `demos/exceptions.py`                     | The errors the demonstrations raise.                     |
 | `integrations/fruit_world.py`             | The pieces as a `semantic_digital_twin` world.           |
 | `integrations/fruit_stage.py`             | The pieces of that world as a USD stage for Isaac Sim.   |
@@ -882,12 +914,12 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 
 | Test file | What it covers |
 |---|---|
-| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, and the avocado at every stage of ripeness side by side. |
+| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics and Tracy halving the avocado. |
 | `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
 | `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |
 
-The USD and KnowRob tests are skipped where `usd-core` or KnowRob is not installed. All
-four demos also run headless in the CI matrix of
+The USD and KnowRob tests are skipped where `usd-core` or KnowRob is not installed, and
+Tracy's where its description or the knife's mesh is not. The first four demos also run headless in the CI matrix of
 `.github/workflows/examples_and_demos.yml`.
 
 ```bash

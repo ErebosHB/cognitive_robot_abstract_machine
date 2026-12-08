@@ -1,7 +1,7 @@
 """
 The scene the solid avocado demonstrations work in, described apart from any simulator:
-the avocado, the board and poles fixed in the world, and the tools led by hand. A
-:class:`Studio` builds the scene in its simulator.
+the avocado, the board, poles and robots fixed in the world, and the tools led by hand.
+A :class:`Studio` builds the scene in its simulator.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 import numpy as np
+import trimesh
 from krrood.patterns.classproperty import classproperty
 from fruit.cutting import BodyPose
 from fruit.random_pit import RandomPit
@@ -84,6 +85,16 @@ class StudioMaterial(StrEnum):
     The knife's handle's.
     """
 
+    ROBOT = "studio_robot"
+    """
+    A robot's arms' and table's.
+    """
+
+    GRIPPER = "studio_gripper"
+    """
+    A robot's grippers'.
+    """
+
     @property
     def colour(self) -> tuple[float, float, float, float]:
         """
@@ -94,6 +105,8 @@ class StudioMaterial(StrEnum):
             StudioMaterial.WOOD: (0.78, 0.6, 0.4, 1.0),
             StudioMaterial.STEEL: (0.82, 0.84, 0.87, 1.0),
             StudioMaterial.HANDLE: (0.13, 0.1, 0.08, 1.0),
+            StudioMaterial.ROBOT: (0.75, 0.77, 0.8, 1.0),
+            StudioMaterial.GRIPPER: (0.16, 0.16, 0.17, 1.0),
         }[self]
 
 
@@ -184,6 +197,18 @@ class StudioCapsule(StudioShape):
     """
 
 
+@dataclass(kw_only=True)
+class StudioMesh(StudioShape):
+    """
+    A surface of triangles, such as a link of a robot or a knife read from a file.
+    """
+
+    surface: trimesh.Trimesh
+    """
+    Its triangles, in the frame it is given in, in metres.
+    """
+
+
 # %% the scene
 
 
@@ -201,6 +226,11 @@ class LedTool:
     position: tuple[float, float, float]
     """
     Where its frame starts, in the world, in metres.
+    """
+
+    quaternion: tuple[float, float, float, float] = (1.0, 0.0, 0.0, 0.0)
+    """
+    How its frame starts turned in the world, scalar first.
     """
 
     shapes: list[StudioShape]
@@ -244,6 +274,11 @@ class StudioScene:
     random_pit: RandomPit | None
     """
     How the pit is varied at random; None keeps the model's own pit.
+    """
+
+    floor_height: float = 0.0
+    """
+    The height the floor lies at, in metres.
     """
 
 

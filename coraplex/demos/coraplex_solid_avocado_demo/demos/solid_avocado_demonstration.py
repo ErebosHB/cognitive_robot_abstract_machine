@@ -313,6 +313,7 @@ class SolidAvocadoDemonstration(ABC):
             tools=self.led_tools(),
             pit_seed=self.pit_seed,
             random_pit=self.random_pit,
+            floor_height=self.floor_height(),
         )
         self.simulation = self.studio.build(scene=self.scene)
         self.fruit = CuttableFruit(
@@ -501,6 +502,13 @@ class SolidAvocadoDemonstration(ABC):
             )
         ]
 
+    def floor_height(self) -> float:
+        """
+        :return: The height the floor lies at, in metres: the board's underside, as
+            the board lies on the floor by default.
+        """
+        return 0.0
+
     def holders(self) -> list[manifold3d.Manifold]:
         """
         :return: The solids in the world that hold the pieces reaching into them in
@@ -669,6 +677,20 @@ class SolidAvocadoDemonstration(ABC):
             self.show_changes()
         return [entry for entry in cut_off if entry.piece in fruit.pieces]
 
+    def cut_in_half(self) -> list[CutOff]:
+        """
+        Halve the avocado round the pit and put the knife away.
+
+        :return: The two halves.
+        :raises FruitNotCut: If the stroke leaves the avocado in another number of
+            pieces than two.
+        """
+        cut_off = self.cut_along(stroke=self.halving)
+        if len(self.fruit.pieces) != 2:
+            raise FruitNotCut(expected_pieces=2, actual_pieces=len(self.fruit.pieces))
+        self.put_knife_away()
+        return cut_off
+
     def halve(self) -> FruitPiece:
         """
         Halve the avocado round the pit, put the knife away, lay the upper half aside
@@ -678,10 +700,7 @@ class SolidAvocadoDemonstration(ABC):
         :raises FruitNotCut: If the stroke leaves the avocado whole.
         """
         fruit = self.fruit
-        cut_off = self.cut_along(stroke=self.halving)
-        if len(fruit.pieces) != 2:
-            raise FruitNotCut(expected_pieces=2, actual_pieces=len(fruit.pieces))
-        self.put_knife_away()
+        cut_off = self.cut_in_half()
         upper = next(entry for entry in cut_off if entry.on_normal_side)
         lower = next(entry.piece for entry in cut_off if not entry.on_normal_side)
         self.simulate(duration=self.rest_duration)

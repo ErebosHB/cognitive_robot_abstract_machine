@@ -10,6 +10,7 @@ from enum import StrEnum
 from pathlib import Path
 
 import mujoco
+import numpy as np
 from fruit.mujoco_simulation import MuJoCoFruitSimulation
 from krrood.patterns.classproperty import classproperty
 from krrood.patterns.path_enumeration import PathEnumeration
@@ -23,6 +24,7 @@ from demos.studio import (
     StudioCapsule,
     StudioEllipsoid,
     StudioMaterial,
+    StudioMesh,
     StudioScene,
     StudioShape,
 )
@@ -90,29 +92,35 @@ class MuJoCoStudio(Studio):
             )
         spec.option.enableflags |= mujoco.mjtEnableBit.mjENBL_SLEEP
         studio = mujoco.MjSpec.from_file(str(SceneFile.STUDIO))
-        spec.worldbody.add_frame().attach_body(
+        spec.worldbody.add_frame(pos=[0.0, 0.0, scene.floor_height]).attach_body(
             studio.body(StudioFileName.SCENERY), StudioFileName.PREFIX, ""
         )
         for material in StudioMaterial:
             spec.material(material).rgba = material.colour
         for shape in scene.shapes:
-            self.add_shape(body=spec.worldbody, shape=shape)
+            self.add_shape(spec=spec, body=spec.worldbody, shape=shape)
         avocado = spec.body(SceneName.AVOCADO)
         avocado.pos = scene.avocado_pose.position
         avocado.quat = scene.avocado_pose.quaternion
         for tool in scene.tools:
             body = spec.worldbody.add_body(
-                name=tool.name, mocap=True, pos=list(tool.position)
+                name=tool.name,
+                mocap=True,
+                pos=list(tool.position),
+                quat=list(tool.quaternion),
             )
             for site_name in tool.site_names:
                 body.add_site(name=site_name)
             for shape in tool.shapes:
-                self.add_shape(body=body, shape=shape)
+                self.add_shape(spec=spec, body=body, shape=shape)
         model = spec.compile()
         return MuJoCoFruitSimulation(spec=spec, model=model, data=mujoco.MjData(model))
 
-    def add_shape(self, *, body: mujoco.MjsBody, shape: StudioShape) -> None:
+    def add_shape(
+        self, *, spec: mujoco.MjSpec, body: mujoco.MjsBody, shape: StudioShape
+    ) -> None:
         """
+        :param spec: The specification the body belongs to, which a mesh is added to.
         :param body: The body to give a geom.
         :param shape: The shape of the geom, in the body's frame.
         :raises StudioShapeNotBuilt: For a kind of shape MuJoCo has no geom for here.
@@ -145,6 +153,16 @@ class MuJoCoStudio(Studio):
                     fromto=[*shape.start, *shape.end],
                     size=[shape.radius, 0, 0],
                     **options,
+                )
+            case StudioMesh():
+                mesh = spec.add_mesh(
+                    name=f"studio_mesh_{len(spec.meshes)}",
+                    uservert=np.asarray(shape.surface.vertices, dtype=float).ravel(),
+                    userface=np.asarray(shape.surface.faces, dtype=int).ravel(),
+                    inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
+                )
+                body.add_geom(
+                    type=mujoco.mjtGeom.mjGEOM_MESH, meshname=mesh.name, **options
                 )
             case _:
                 raise StudioShapeNotBuilt(

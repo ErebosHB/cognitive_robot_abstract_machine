@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import os
 import sys
 import time
 from dataclasses import dataclass
@@ -16,9 +17,12 @@ import manifold3d
 import mujoco
 import numpy as np
 import pytest
+import trimesh
 from krrood.adapters.json_serializer import from_json, to_json
 from krrood.ormatic.data_access_objects.helper import to_dao
 from krrood.ormatic.utils import create_engine
+from semantic_digital_twin.adapters.package_resolver import PrefixPathPackageLocator
+from semantic_digital_twin.robots.tracy import Tracy, TracyJoint
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MassDensity,
     Ripeness,
@@ -33,6 +37,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 )
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from semantic_digital_twin.world import World
 from typing_extensions import Any, Callable, Iterator
 
 # %% the demo's modules and the scene
@@ -3767,3 +3772,319 @@ def test_knowrob_knows_how_ripe_the_avocado_is_and_how_dense_its_parts_are(
         )
     finally:
         bridge.stop()
+
+
+# %% shapes of the scene in the studios
+
+
+@pytest.fixture
+def studio(cutting: ModuleType) -> ModuleType:
+    """
+    The ``demos.studio`` module of the avocado demos, imported while :func:`cutting`
+    makes their folder importable.
+    """
+    return importlib.import_module("demos.studio")
+
+
+@pytest.fixture
+def scene_with_a_mesh(cutting: ModuleType, studio: ModuleType) -> Any:
+    """
+    A scene with the model's own pit, a fixed box mesh and a tool of a box mesh that
+    starts turned a quarter turn about the vertical, its floor half a metre down.
+    """
+    return studio.StudioScene(
+        avocado_pose=cutting.BodyPose(
+            position=np.array([0.0, 0.0, 0.1]),
+            quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+            velocity=np.zeros(6),
+        ),
+        shapes=[
+            studio.StudioMesh(
+                name="fixed_box",
+                surface=trimesh.creation.box(extents=[0.1, 0.2, 0.3]),
+                material=studio.StudioMaterial.ROBOT,
+                collides=False,
+            )
+        ],
+        tools=[
+            studio.LedTool(
+                name="turned_tool",
+                position=(0.0, 0.0, 1.0),
+                quaternion=(np.sqrt(0.5), 0.0, 0.0, np.sqrt(0.5)),
+                shapes=[
+                    studio.StudioMesh(
+                        name="tool_box",
+                        surface=trimesh.creation.box(extents=[0.05, 0.05, 0.05]),
+                        material=studio.StudioMaterial.GRIPPER,
+                        collides=False,
+                    )
+                ],
+            )
+        ],
+        pit_seed=1,
+        random_pit=None,
+        floor_height=-0.5,
+    )
+
+
+@pytest.fixture
+def mujoco_scene_with_a_mesh(scene_with_a_mesh: Any) -> Any:
+    """
+    The simulation the MuJoCo studio builds of :func:`scene_with_a_mesh`.
+    """
+    return (
+        importlib.import_module("demos.mujoco_studio")
+        .MuJoCoStudio()
+        .build(scene=scene_with_a_mesh)
+    )
+
+
+def test_mujoco_studio_lays_the_floor_at_the_height_the_scene_gives(
+    mujoco_scene_with_a_mesh, scene_with_a_mesh
+):
+    """
+    The MuJoCo studio's floor lies at the scene's floor height.
+    """
+    model, data = mujoco_scene_with_a_mesh.model, mujoco_scene_with_a_mesh.data
+    mujoco.mj_kinematics(model, data)
+    floor = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, "studio_floor")
+    assert data.geom_xpos[floor][2] == pytest.approx(scene_with_a_mesh.floor_height)
+
+
+def test_mujoco_studio_starts_a_tool_turned_as_the_scene_gives(
+    mujoco_scene_with_a_mesh, scene_with_a_mesh
+):
+    """
+    A tool starts where the scene puts it, turned as the scene turns it.
+    """
+    (tool,) = scene_with_a_mesh.tools
+    pose = mujoco_scene_with_a_mesh.led_body_pose(body_name=tool.name)
+    assert pose.position == pytest.approx(tool.position)
+    assert pose.quaternion == pytest.approx(tool.quaternion)
+
+
+def test_mujoco_studio_shows_a_mesh_with_its_triangles(
+    mujoco_scene_with_a_mesh, scene_with_a_mesh
+):
+    """
+    A mesh of the scene is a mesh geom of as many triangles, touching nothing.
+    """
+    model = mujoco_scene_with_a_mesh.model
+    (shape,) = scene_with_a_mesh.shapes
+    geom = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, shape.name)
+    assert model.geom_type[geom] == mujoco.mjtGeom.mjGEOM_MESH
+    assert model.mesh_facenum[model.geom_dataid[geom]] == len(shape.surface.faces)
+    assert (model.geom_contype[geom], model.geom_conaffinity[geom]) == (0, 0)
+
+
+def test_mirrored_equipment_draws_a_mesh_as_its_own_surface(cutting, scene_with_a_mesh):
+    """
+    The world mirroring a scene draws a mesh of the scene with the mesh's own triangles.
+    """
+    (shape,) = scene_with_a_mesh.shapes
+    surface = (
+        importlib.import_module("integrations.mirrored_equipment")
+        .MirroredEquipment(scene=scene_with_a_mesh)
+        .surface_of(shape=shape)
+    )
+    assert np.array_equal(surface.vertices, shape.surface.vertices)
+    assert np.array_equal(surface.faces, shape.surface.faces)
+
+
+# %% an arm's kinematics
+
+
+@pytest.fixture
+def robot_in_scene(cutting: ModuleType) -> ModuleType:
+    """
+    The ``demos.robot_in_scene`` module of the avocado demos, imported while
+    :func:`cutting` makes their folder importable.
+    """
+    return importlib.import_module("demos.robot_in_scene")
+
+
+@pytest.fixture
+def right_arm_kinematics(robot_in_scene: ModuleType, tracy_world: World) -> Any:
+    """
+    The kinematics of Tracy's right arm, bringing its gripper's tool frame to poses.
+    """
+    (tracy,) = tracy_world.get_semantic_annotations_by_type(Tracy)
+    arm = tracy.right_arm
+    return robot_in_scene.ArmKinematics(
+        world=tracy_world, arm=arm, tip=arm.end_effector.tool_frame
+    )
+
+
+@pytest.fixture
+def right_arm_positions(
+    right_arm_kinematics: Any, tracy_arm_pose: dict[TracyJoint, float]
+) -> np.ndarray:
+    """
+    The elbow-up pose of Tracy's right arm, as positions from shoulder to wrist.
+    """
+    return np.array(
+        [
+            tracy_arm_pose[connection.name.name]
+            for connection in right_arm_kinematics.arm.active_connections
+        ]
+    )
+
+
+def test_arm_kinematics_bring_the_tip_to_a_pose_within_reach(
+    right_arm_kinematics, right_arm_positions
+):
+    """
+    Starting a little off, the arm's joints are turned until the tip is within the
+    tolerance of a pose the arm can reach.
+    """
+    kinematics = right_arm_kinematics
+    goal = kinematics.frame_pose(
+        frame=kinematics.tip, joint_positions=right_arm_positions
+    )
+    reached = kinematics.joint_positions_reaching(
+        tip_pose=goal, start=right_arm_positions + 0.1
+    )
+    error = kinematics.pose_error(tip_pose=goal, joint_positions=reached)
+    assert np.linalg.norm(error) <= kinematics.tolerance
+
+
+def test_arm_kinematics_refuse_a_pose_out_of_reach(
+    right_arm_kinematics, right_arm_positions
+):
+    """
+    A pose further away than the arm is long is out of its reach.
+    """
+    goal = np.eye(4)
+    goal[:3, 3] = [5.0, 0.0, 1.0]
+    with pytest.raises(importlib.import_module("demos.exceptions").PoseOutOfReach):
+        right_arm_kinematics.joint_positions_reaching(
+            tip_pose=goal, start=right_arm_positions
+        )
+
+
+# %% Tracy cutting the avocado
+
+
+def knife_mesh_installed(knife: Any) -> bool:
+    """
+    :param knife: The knife whose mesh lies in a ROS package.
+    :return: Whether that package is installed where its path is looked up.
+    """
+    package = knife.mesh_address.removeprefix("package://").split("/")[0]
+    return any(
+        os.path.isdir(os.path.join(prefix, "share", package))
+        for prefix in PrefixPathPackageLocator().search_prefixes()
+    )
+
+
+@dataclass
+class TracyCuttingRun:
+    """
+    Tracy's halving of the avocado, run to its end, with how far its gripper strayed
+    from the knife's handle after each step.
+    """
+
+    demonstration: Any
+    """
+    The demonstration, run.
+    """
+
+    grip_errors: list[float]
+    """
+    The largest difference between the gripper's pose and the pose holding the knife's
+    handle, after each step, as entries of their homogeneous transformations.
+    """
+
+
+@pytest.fixture(scope="module")
+def tracy_cutting_run(cutting: ModuleType) -> TracyCuttingRun:
+    """
+    Tracy halving the avocado of seed 7 in MuJoCo, headless, without a world of the
+    pieces.
+    """
+    if not Tracy.is_description_installed():
+        pytest.skip("Tracy's description is not installed")
+    demo = importlib.import_module("demos.tracy_cutting_demo")
+    if not knife_mesh_installed(demo.MeshKnife()):
+        pytest.skip("The ROS package of the knife's mesh is not installed")
+    demonstration = demo.TracyCuttingDemonstration(
+        headless=True, pit_seed=7, fruit_world=None
+    )
+    run = TracyCuttingRun(demonstration=demonstration, grip_errors=[])
+    step = demonstration.step
+
+    def step_and_measure_the_grip() -> None:
+        step()
+        knife = demonstration.simulation.led_body_pose(
+            body_name=importlib.import_module("demos.studio").SceneName.KNIFE
+        )
+        holding = (
+            np.vstack([knife.placement(), [0.0, 0.0, 0.0, 1.0]])
+            @ demonstration.knife_grip
+        )
+        run.grip_errors.append(
+            float(np.abs(demonstration.robot.tip_pose() - holding).max())
+        )
+
+    demonstration.step = step_and_measure_the_grip
+    demonstration.run()
+    return run
+
+
+def test_tracy_halves_the_avocado(tracy_cutting_run):
+    """
+    Tracy's stroke round the pit leaves the avocado in two halves.
+    """
+    assert len(tracy_cutting_run.demonstration.fruit.pieces) == 2
+
+
+def test_tracy_holds_the_knife_by_its_handle_all_through(tracy_cutting_run):
+    """
+    After every step of the run, Tracy's gripper holds the knife's handle where the
+    knife is, within the tolerance of its arm's kinematics.
+    """
+    tolerance = tracy_cutting_run.demonstration.robot.kinematics.tolerance
+    assert len(tracy_cutting_run.grip_errors) > 0
+    assert max(tracy_cutting_run.grip_errors) <= tolerance
+
+
+def test_links_of_tracys_arm_are_where_its_joints_put_them(tracy_cutting_run):
+    """
+    Each link of Tracy's right arm is led to where the arm's joints put it.
+    """
+    demonstration = tracy_cutting_run.demonstration
+    robot = demonstration.robot
+    for body in robot.moved_bodies:
+        led = demonstration.simulation.led_body_pose(body_name=body.name.name)
+        pose = robot.link_pose(body=body)
+        assert led.position == pytest.approx(pose.position, abs=1e-9)
+        assert abs(led.quaternion @ pose.quaternion) == pytest.approx(1.0, abs=1e-9)
+
+
+def test_tracy_stands_with_its_table_top_under_the_board(tracy_cutting_run):
+    """
+    The floor lies as far below the board as Tracy's table top stands above the floor.
+    """
+    demonstration = tracy_cutting_run.demonstration
+    assert demonstration.scene.floor_height == pytest.approx(
+        -demonstration.robot.robot.table.top_z
+    )
+
+
+def test_knife_mesh_puts_the_middle_of_its_edge_at_the_blade_site(
+    tracy_cutting_run,
+):
+    """
+    In the knife's frame, the blade site's, the mesh's cutting edge passes through the
+    origin and the blade lies in the plane across which it cuts.
+    """
+    demonstration = tracy_cutting_run.demonstration
+    studio = importlib.import_module("demos.studio")
+    (blade,) = [
+        shape
+        for shape in demonstration.knife.shapes()
+        if shape.name == studio.SceneName.BLADE
+    ]
+    middle = blade.surface.section(plane_origin=[0.0, 0.0, 0.0], plane_normal=[1, 0, 0])
+    assert middle.vertices[:, 1].min() == pytest.approx(0.0, abs=1e-4)
+    assert middle.vertices[:, 2].mean() == pytest.approx(0.0, abs=5e-4)

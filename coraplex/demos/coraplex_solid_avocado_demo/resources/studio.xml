@@ -6,6 +6,8 @@
     <material name="wood" specular="0.15" shininess="0.25" />
     <material name="steel" specular="0.9" shininess="0.95" reflectance="0.25" />
     <material name="handle" specular="0.25" shininess="0.4" />
+    <material name="robot" specular="0.4" shininess="0.5" />
+    <material name="gripper" specular="0.2" shininess="0.3" />
   </asset>
   <worldbody>
     <body name="scenery">

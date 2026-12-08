@@ -17,6 +17,7 @@ from pathlib import Path
 import manifold3d
 import numpy as np
 import trimesh
+from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING
 
 from fruit.adhesion import Adhesion
@@ -99,6 +100,21 @@ class BodyPose:
     The velocity of the body's free joint: linear in world axes, then angular in the
     body's axes.
     """
+
+    @classmethod
+    def from_transformation(cls, *, transformation: np.ndarray) -> BodyPose:
+        """
+        :param transformation: The 4x4 homogeneous transformation from the body's frame
+            into the world.
+        :return: The body at rest there.
+        """
+        return cls(
+            position=transformation[:3, 3].copy(),
+            quaternion=Rotation.from_matrix(transformation[:3, :3]).as_quat(
+                scalar_first=True
+            ),
+            velocity=np.zeros(6),
+        )
 
     def rotation(self) -> np.ndarray:
         """
