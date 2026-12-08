@@ -9,7 +9,8 @@ all follow from how ripe it is. Every piece is mirrored into a `semantic_digital
 world, which can be published on ROS 2, stored in a database and told to KnowRob, and
 the pieces can be written to USD for Isaac Sim, painted and labelled.
 
-This folder holds five demonstrations and everything they are built from. This README
+This folder holds five demonstrations and everything they are built from, and writes the
+avocado as a package of its own for reinforcement learning. This README
 also covers what the branch adds elsewhere in the repository.
 
 ## Contents
@@ -25,22 +26,25 @@ also covers what the branch adds elsewhere in the repository.
 9. [Watching in cramera](#watching-in-cramera)
 10. [What KnowRob knows and can answer](#what-knowrob-knows-and-can-answer)
 11. [Opening the pieces in Isaac Sim](#opening-the-pieces-in-isaac-sim)
-12. [How it works](#how-it-works)
-13. [Tests](#tests)
-14. [Limits](#limits)
+12. [Running the demonstrations in Isaac Sim](#running-the-demonstrations-in-isaac-sim)
+13. [Handing it over to reinforcement learning](#handing-it-over-to-reinforcement-learning)
+14. [How it works](#how-it-works)
+15. [Tests](#tests)
+16. [Limits](#limits)
 
 ## What this adds to cram2
 
 | Where | What it adds |
 |---|---|
-| `coraplex/resources/objects/solid_avocado` | The avocado model: `model.xml` (MJCF) and three watertight meshes, `skin.obj`, `flesh.obj` and `pit.obj`. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
-| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, five demonstrations, one of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it and writing it to USD. The [file table](#files) lists every module. |
+| `coraplex/resources/objects/solid_avocado` | The avocado's MuJoCo model, `model.xml`. Its three watertight meshes are not in this repository: they are the produce avocado of `private_meshes` (`objects/produce/avocado`), which `demos/avocado_model.py` downloads at a pinned commit, checks and keeps in the user's cache. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, five demonstrations, one of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
-| `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` now builds on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
+| `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` and `PhysicalThickness` now build on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
-| `test/coraplex_test/test_avocado_cutting.py` | 118 tests of the avocado. |
+| `test/coraplex_test/test_avocado_cutting.py` | 139 tests of the avocado. |
+| `test/coraplex_test/test_avocado_rl_package.py` | 12 tests of the force laws as numpy functions and of the package for reinforcement learning. |
 | `test/semantic_digital_twin_test` | `test_semantic_annotations/test_food_qualities.py` for the new qualities and mixins, and `test_adapters/test_knowrob_bridge.py` for the bridge. |
-| `.github/workflows/examples_and_demos.yml` | The four demonstrations run headless in CI. |
+| `.github/workflows/examples_and_demos.yml` | The first four demonstrations run headless in CI. |
 | `.gitignore` | The USD stages and paintings the export scripts write into this folder. |
 
 No dependency is added. MuJoCo, manifold3d, trimesh, SciPy, scikit-image and Pillow are
@@ -69,7 +73,13 @@ reliably. Firmness does, which is why firmness sets everything here.
 ### The model
 
 The model in `coraplex/resources/objects/solid_avocado` is one MuJoCo body of three
-watertight meshes, about 11 cm long and 6.8 cm across:
+watertight meshes, about 11 cm long and 6.8 cm across. The meshes come from the produce
+avocado of `private_meshes`, whose glTF parts are painted, y up and split at the seams
+of their paintings; `AvocadoMeshes` in `demos/avocado_model.py` downloads them the first
+time the model is loaded, checks their SHA-256 digests, turns them z up, joins them at
+their seams and keeps them as OBJ files in the user's cache (the
+`semantic_digital_twin/solid_avocado` folder of `platformdirs`' cache directory), one
+folder for each commit. The first run therefore needs the network.
 
 | Part  | Mass            | Density    |
 |-------|-----------------|------------|
@@ -120,7 +130,10 @@ colour.
   to push. Every episode can draw another pit, ripeness and look from its seed. A cut
   that is never finished or a simulation that becomes unstable raises a named exception,
   a ready signal of failure. The demonstrations lead their tools by hand (mocap), which
-  only reports the forces; for learning, put the tool under forces.
+  only reports the forces; for learning, put the tool under forces. To build learning
+  environments without this workspace, `integrations/export_rl_package.py` writes the
+  avocado as a package that needs only MuJoCo and numpy; see
+  [Handing it over to reinforcement learning](#handing-it-over-to-reinforcement-learning).
 - **Planning with knowledge about food.** The world of the pieces says what each piece
   is, which piece holds the pit, how ripe and firm the fruit is and how hard its parts
   are to cut, scoop or peel. KnowRob answers the same as queries, so a plan can ask, for
@@ -829,6 +842,29 @@ which loads every package's database interface:
 python -m pytest test/coraplex_test/test_avocado_isaac_sim.py --noconftest
 ```
 
+## Handing it over to reinforcement learning
+
+`integrations/export_rl_package.py` writes the avocado as a folder that needs only
+`mujoco` and `numpy`, to build learning environments on. From this folder:
+
+```bash
+python -m integrations.export_rl_package --out avocado_rl --variants 16 --seed 0
+```
+
+It holds the whole avocado with 16 pit variants and a model per stage of ripeness, the
+avocado pre-split round the pit and across into pieces held by welds an environment
+releases (`--cross-cuts`, 4 cuts across each half by default), the parameters over
+ripening, the force laws of `avocado_physics.py`, and its own tests and README, which
+describes it all. Its `randomize.py` sets the ripeness and the pit variant of a loaded
+model without compiling it again, for one simulation or a batch. `--usd` also writes the
+whole avocado at each stage of ripeness to USD. The package holds no environment,
+rewards or training.
+
+`avocado_physics.py` lies in this folder, not in `fruit/`, because the package ships it
+next to `randomize.py`, which imports it as a module of its own; the texture, the
+cuttable fruit and the resistances call the same functions, so the package and the
+demonstrations share one set of force laws.
+
 ## How it works
 
 `cutting.py` (`CuttableFruit`) keeps each part as an exact solid (`manifold3d`). When
@@ -888,6 +924,7 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `integrations/stage_recording.py`         | A run recorded for Isaac Sim to play back on its timeline. |
 | `integrations/fruit_prims.py`             | The prims of the pieces on a USD stage, live or in a file. |
 | `fruit/exceptions.py`                     | The errors the fruit model raises.                       |
+| `avocado_physics.py`                      | The force laws as numpy functions, shared by the demos and the package for reinforcement learning. |
 | `demos/solid_avocado_demonstration.py`    | What every demo shares: scene, viewer, laying aside.     |
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
 | `demos/studio.py`                         | The scene, described apart from any simulator.           |
@@ -896,10 +933,13 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `demos/*_demo.py`                         | The five demonstrations.                                 |
 | `demos/robot_in_scene.py`                 | A robot in the scene: its arm's kinematics, its links as shapes and tools. |
 | `demos/exceptions.py`                     | The errors the demonstrations raise.                     |
+| `demos/avocado_model.py`                  | The avocado's model, its meshes fetched from `private_meshes`. |
 | `integrations/fruit_world.py`             | The pieces as a `semantic_digital_twin` world.           |
 | `integrations/fruit_stage.py`             | The pieces of that world as a USD stage for Isaac Sim.   |
 | `integrations/export_to_usd.py`           | Run a demonstration and write its pieces to USD.         |
 | `integrations/export_ripeness_to_usd.py`  | Write a whole avocado at each stage of ripeness to USD.  |
+| `integrations/export_rl_package.py`       | Write the avocado as a package for reinforcement learning. |
+| `integrations/rl_package/`                | The package's own files: its module, tests, schema, parameter descriptions and README. |
 | `integrations/fruit_world_publisher.py`   | The pieces' world published on ROS 2.                    |
 | `integrations/publish_on_ros.py`          | Run a demonstration and publish its pieces on ROS 2.     |
 | `integrations/mirrored_equipment.py`      | The board and the tools as bodies of the pieces' world.  |
@@ -914,16 +954,22 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 
 | Test file | What it covers |
 |---|---|
-| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics and Tracy halving the avocado. |
+| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics, Tracy halving the avocado, and fetching the avocado's meshes from `private_meshes`. |
+| `test/coraplex_test/test_avocado_rl_package.py` | The force laws as numpy functions against the demos' own results, and the package for reinforcement learning: its own tests, and its contacts and fruits against the demos'. |
 | `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
 | `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |
 
 The USD and KnowRob tests are skipped where `usd-core` or KnowRob is not installed, and
 Tracy's where its description or the knife's mesh is not. The first four demos also run headless in the CI matrix of
-`.github/workflows/examples_and_demos.yml`.
+`.github/workflows/examples_and_demos.yml`. The tests that load the avocado download its
+meshes the first time, as the demonstrations do; the tests of the download itself serve
+the files from memory.
+
+From the repository's root:
 
 ```bash
 python -m pytest test/coraplex_test/test_avocado_cutting.py
+python -m pytest test/coraplex_test/test_avocado_rl_package.py
 ```
 
 ## Limits
