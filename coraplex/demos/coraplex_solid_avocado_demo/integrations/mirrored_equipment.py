@@ -19,7 +19,9 @@ from demos.studio import (
     StudioScene,
     StudioShape,
 )
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world import Body, World
 from semantic_digital_twin.world_description.connections import Connection6DoF
@@ -155,16 +157,16 @@ class MirroredEquipment:
         :param shapes: What the body looks like, in its frame.
         :return: The connection of the new body to the root.
         """
-        body = Body(name=PrefixedName(name))
+        body = Body(name=PrefixedName(name=name))
         body.visual = ShapeCollection(
-            [self.shape_of(shape=shape, body=body) for shape in shapes],
+            shapes=[self.shape_of(shape=shape, body=body) for shape in shapes],
             reference_frame=body,
         )
-        world.add_kinematic_structure_entity(body)
+        world.add_kinematic_structure_entity(kinematic_structure_entity=body)
         connection = Connection6DoF.create_with_dofs(
             world=world, parent=root, child=body
         )
-        world.add_connection(connection)
+        world.add_connection(connection=connection)
         return connection
 
     def shape_of(self, *, shape: StudioShape, body: Body) -> Shape:
@@ -175,19 +177,25 @@ class MirroredEquipment:
             mesh that carries the colour, as viewers draw a mesh file in its own colours.
         """
         rgba = shape.material.colour
-        color = Color.from_rgba(*rgba)
+        red, green, blue, opacity = rgba
+        color = Color.from_red_green_blue(
+            red=red, green=green, blue=blue, opacity=opacity
+        )
         if isinstance(shape, StudioBox):
+            x, y, z = shape.centre
+            length, width, height = (2 * half for half in shape.half_size)
             return Box(
-                origin=HomogeneousTransformationMatrix.from_xyz_rpy(
-                    *shape.centre, reference_frame=body
+                origin=HomogeneousTransformationMatrix3Dimensional.from_xyz_rpy(
+                    x=x, y=y, z=z, reference_frame=body
                 ),
-                scale=Scale(*(2 * half for half in shape.half_size)),
+                scale=Scale(x=length, y=width, z=height),
                 color=color,
             )
         surface = self.surface_of(shape=shape)
         surface.visual.face_colors = np.round(np.asarray(rgba) * 255).astype(np.uint8)
         mesh = Mesh.from_trimesh(
-            surface, origin=HomogeneousTransformationMatrix(reference_frame=body)
+            mesh=surface,
+            origin=HomogeneousTransformationMatrix3Dimensional(reference_frame=body),
         )
         mesh.color = color
         return mesh

@@ -8,7 +8,7 @@ from __future__ import annotations
 # %% Imports
 
 import pytest
-from random_events.interval import Bound, SimpleInterval
+from krrood.random_events.interval import Bound, SimpleInterval
 
 from semantic_digital_twin.exceptions import NoFieldAcceptsEntity
 from semantic_digital_twin.semantic_annotations.mixins import IsCuttable
@@ -47,7 +47,7 @@ def world() -> World:
     """
     An empty world with a root body to spawn fruits and their parts into.
     """
-    return World.create_with_root_body("root")
+    return World.create_with_root_body(root_body_name="root")
 
 
 def point(value: float) -> SimpleInterval:

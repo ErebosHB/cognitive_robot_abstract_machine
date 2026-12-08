@@ -21,7 +21,7 @@ from krrood.patterns.mixin import Mixin
 from krrood.patterns.path_enumeration import PathEnumeration
 from semantic_digital_twin.adapters.ros.tf_publisher import TfFrameNames
 from semantic_digital_twin.callbacks.callback import ModelChangeCallback
-from random_events.interval import SimpleInterval, singleton
+from krrood.random_events.interval import SimpleInterval, singleton
 from semantic_digital_twin.semantic_annotations.mixins import (
     HasRootBody,
     HasRootKinematicStructureEntity,
@@ -513,7 +513,7 @@ class KnowRobBridge(ModelChangeCallback):
                 Statement(
                     subject=iri,
                     predicate=Vocabulary.FRAME_NAME,
-                    value=self.frame_names.preferred_name(annotation.root),
+                    value=self.frame_names.preferred_name(entity=annotation.root),
                     value_kind=StatementValueKind.TEXT,
                 )
             )
@@ -583,7 +583,9 @@ class KnowRobBridge(ModelChangeCallback):
         declared = [
             parameters
             for shape in annotation.root.collision
-            for parameters in [shape.get_simulator_property_of_type(ContactParameters)]
+            for parameters in [
+                shape.get_simulator_property_of_type(property_type=ContactParameters)
+            ]
             if parameters is not None
         ]
         if declared:

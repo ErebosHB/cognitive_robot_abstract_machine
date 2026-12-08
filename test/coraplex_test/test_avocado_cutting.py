@@ -1225,7 +1225,7 @@ def test_piece_bodies_are_where_the_pieces_are(fruit_world, fruit, slanted_plane
     for piece in fruit.pieces:
         pose = fruit.pose_of(piece=piece)
         transform = mirror.world.compute_forward_kinematics_np(
-            mirror.world.root, mirror.body_of(piece=piece)
+            root=mirror.world.root, tip=mirror.body_of(piece=piece)
         )
         assert transform[:3, 3] == pytest.approx(pose.position)
         assert transform[:3, :3] == pytest.approx(pose.rotation())
@@ -1305,7 +1305,7 @@ def test_demonstration_keeps_its_world_in_step_with_the_simulation(scooping_demo
     mirror = demonstration.fruit_world
     (piece,) = fruit.pieces
     transform = mirror.world.compute_forward_kinematics_np(
-        mirror.world.root, mirror.body_of(piece=piece)
+        root=mirror.world.root, tip=mirror.body_of(piece=piece)
     )
     assert transform[:3, 3] == pytest.approx(
         fruit.pose_of(piece=piece).position, abs=1e-3
@@ -1394,7 +1394,7 @@ def test_tool_bodies_follow_the_tools(mirrored_scooping):
     for name, connection in mirror.equipment.tool_connections.items():
         pose = simulation.led_body_pose(body_name=name)
         transform = mirror.world.compute_forward_kinematics_np(
-            mirror.world.root, connection.child
+            root=mirror.world.root, tip=connection.child
         )
         assert transform[:3, 3] == pytest.approx(pose.position, abs=1e-9)
         assert transform[:3, :3] == pytest.approx(pose.rotation(), abs=1e-9)
@@ -1410,7 +1410,9 @@ def test_fixed_shapes_keep_their_place_size_and_colour(mirrored_scooping):
     shapes = mirrored_scooping.scene.shapes
     for shape, body in zip(shapes, mirror.equipment.fixed_shape_bodies):
         (drawn,) = body.visual.shapes
-        assert drawn.color.to_rgba() == pytest.approx(shape.material.colour)
+        assert drawn.color.to_red_green_blue_opacity() == pytest.approx(
+            shape.material.colour
+        )
         bounds = drawn.mesh_in_frame(target_frame=mirror.world.root).bounds
         match shape:
             case studio.StudioBox():
@@ -1447,7 +1449,9 @@ def test_whole_avocado_is_an_avocado_of_skin_flesh_and_pit(cutting, fruit_world,
     mirror = fruit_world.FruitWorld()
     mirror.update(fruit=fruit)
     (piece,) = fruit.pieces
-    (avocado,) = mirror.world.get_semantic_annotations_by_type(Avocado)
+    (avocado,) = mirror.world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Avocado
+    )
     assert avocado.root is mirror.body_of(piece=piece)
     parts = parts_annotated(cutting, avocado)
     assert {material: type(part) for material, part in parts.items()} == {
@@ -1458,7 +1462,12 @@ def test_whole_avocado_is_an_avocado_of_skin_flesh_and_pit(cutting, fruit_world,
     assert {material: part.root.name.name for material, part in parts.items()} == {
         part.material: f"{piece.body_name}_{part.material}" for part in piece.parts
     }
-    assert mirror.world.get_semantic_annotations_by_type(AvocadoPiece) == []
+    assert (
+        mirror.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AvocadoPiece
+        )
+        == []
+    )
 
 
 def test_pieces_cut_from_the_avocado_are_avocado_pieces_of_their_parts(
@@ -1472,10 +1481,15 @@ def test_pieces_cut_from_the_avocado_are_avocado_pieces_of_their_parts(
     mirror.update(fruit=fruit)
     fruit.separate(piece=fruit.pieces[0], material=cutting.FruitMaterial.PIT)
     mirror.update(fruit=fruit)
-    assert mirror.world.get_semantic_annotations_by_type(Avocado) == []
+    assert (
+        mirror.world.get_semantic_annotations_by_type(semantic_annotation_type=Avocado)
+        == []
+    )
     annotations = {
         annotation.root: annotation
-        for annotation in mirror.world.get_semantic_annotations_by_type(AvocadoPiece)
+        for annotation in mirror.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AvocadoPiece
+        )
     }
     assert len(annotations) == len(fruit.pieces)
     for piece in fruit.pieces:
@@ -1528,7 +1542,9 @@ def test_stored_world_keeps_what_the_pieces_are(cutting, fruit_world, fruit):
                 for part in parts_annotated(cutting, annotation).values()
             ),
         )
-        for annotation in restored.get_semantic_annotations_by_type(AvocadoPiece)
+        for annotation in restored.get_semantic_annotations_by_type(
+            semantic_annotation_type=AvocadoPiece
+        )
     ) == sorted(
         (
             piece.body_name,
@@ -1602,7 +1618,9 @@ def test_world_joined_over_ros_follows_the_pieces(
         """
         :return: The annotations of the pieces the joined world has now.
         """
-        return joined.get_semantic_annotations_by_type(AvocadoPiece)
+        return joined.get_semantic_annotations_by_type(
+            semantic_annotation_type=AvocadoPiece
+        )
 
     wait_until(lambda: len(pieces_joined()) == len(fruit.pieces))
     assert sorted(
@@ -1628,7 +1646,7 @@ def test_world_joined_over_ros_follows_the_pieces(
         """
         return [
             joined.compute_forward_kinematics_np(
-                joined.root, joined.get_body_by_name(piece.body_name)
+                root=joined.root, tip=joined.get_body_by_name(name=piece.body_name)
             )[:3, 3]
             for piece in fruit.pieces
         ]
@@ -1674,7 +1692,7 @@ def test_frames_of_the_pieces_and_their_parts_are_published(
     fruit.cut(plane=slanted_plane)
     mirror.update(fruit=fruit)
     expected = {
-        publisher.tf_publisher.frame_names.preferred_name(body)
+        publisher.tf_publisher.frame_names.preferred_name(entity=body)
         for body in mirror.world.bodies
         if body is not mirror.root
     }
@@ -2228,7 +2246,7 @@ def test_skin_turns_from_green_to_purple_black_as_the_fruit_ripens(
         )
         outside = look.colour[skin.outside.rows(height=skin.height)] / 255.0
         assert outside.reshape(-1, 3).mean(axis=0) == pytest.approx(
-            np.asarray(colour.to_rgb()), abs=0.02
+            np.asarray(colour.to_red_green_blue()), abs=0.02
         )
 
 
@@ -3908,7 +3926,9 @@ def right_arm_kinematics(robot_in_scene: ModuleType, tracy_world: World) -> Any:
     """
     The kinematics of Tracy's right arm, bringing its gripper's tool frame to poses.
     """
-    (tracy,) = tracy_world.get_semantic_annotations_by_type(Tracy)
+    (tracy,) = tracy_world.get_semantic_annotations_by_type(
+        semantic_annotation_type=Tracy
+    )
     arm = tracy.right_arm
     return robot_in_scene.ArmKinematics(
         world=tracy_world, arm=arm, tip=arm.end_effector.tool_frame

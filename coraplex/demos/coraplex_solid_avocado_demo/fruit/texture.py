@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from enum import IntEnum
 
 import numpy as np
-from random_events.interval import singleton
+from krrood.random_events.interval import singleton
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     BruisingPressure,
     CuttingResistance,

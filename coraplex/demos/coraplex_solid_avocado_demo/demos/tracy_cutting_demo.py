@@ -86,7 +86,7 @@ class MeshKnife:
         """
         :return: The handle and the blade in the frame of the blade, touching nothing.
         """
-        mesh = trimesh.load_mesh(CompositePathResolver().resolve(self.mesh_address))
+        mesh = trimesh.load_mesh(CompositePathResolver().resolve(uri=self.mesh_address))
         on_handle = mesh.triangles_center @ np.array(self.along_edge) < self.handle_end
         rotation = self.mesh_rotation()
         shapes = []
@@ -187,8 +187,10 @@ class TracyCuttingDemonstration(AvocadoCuttingDemonstration):
             table top under the board.
         """
         world = URDFParser.from_file(file_path=Tracy.get_ros_file_path()).create_world()
-        tracy = Tracy.from_world(world)
-        tracy.left_arm.get_joint_state_by_type(StaticJointState.PARK).apply_to(world)
+        tracy = Tracy.from_world(world=world)
+        tracy.left_arm.get_joint_state_by_type(
+            state_type=StaticJointState.PARK
+        ).apply_to(world=world)
         arm = tracy.right_arm
         with world.batch_state_changes():
             for connection, position in zip(arm.active_connections, self.arm_start):

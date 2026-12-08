@@ -187,3 +187,9 @@ robokudo/src/robokudo/models/
 coraplex/demos/coraplex_solid_avocado_demo/**/*.usd
 coraplex/demos/coraplex_solid_avocado_demo/**/*.usd[ac]
 coraplex/demos/coraplex_solid_avocado_demo/**/*_paintings/
+
+# temporary files a file is written to before it replaces its destination
+.pending_writes/
+
+# C++ that Cython generates from the impurity of joint probability trees
+krrood/krrood-probabilistic-models/src/krrood/probabilistic_models/learning/structure/jpt/impurity.cpp

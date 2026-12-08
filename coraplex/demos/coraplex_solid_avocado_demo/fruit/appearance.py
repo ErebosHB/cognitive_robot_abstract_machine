@@ -444,14 +444,18 @@ class SkinPainting(TissuePainting):
     """
 
     unripe_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.22, 0.34, 0.09, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.22, green=0.34, blue=0.09, opacity=1.0
+        )
     )
     """
     The colour of the outside of an unripe fruit.
     """
 
     ripe_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.13, 0.08, 0.09, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.13, green=0.08, blue=0.09, opacity=1.0
+        )
     )
     """
     The purple-black of the outside of an overripe fruit.
@@ -463,21 +467,27 @@ class SkinPainting(TissuePainting):
     """
 
     inside_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.62, 0.68, 0.28, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.62, green=0.68, blue=0.28, opacity=1.0
+        )
     )
     """
     The colour of the inside of the skin.
     """
 
     cut_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.17, 0.26, 0.07, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.17, green=0.26, blue=0.07, opacity=1.0
+        )
     )
     """
     The colour of a face cut through the skin.
     """
 
     dot_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.6, 0.58, 0.3, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.6, green=0.58, blue=0.3, opacity=1.0
+        )
     )
     """
     The colour of the pale dots on the outside of an unripe fruit.
@@ -572,10 +582,10 @@ class SkinPainting(TissuePainting):
             generator=generator,
         )
         colour[inside] = (
-            np.asarray(self.inside_colour.to_rgb())
+            np.asarray(self.inside_colour.to_red_green_blue())
             * (1.0 + self.inside_contrast * grain)[..., None]
         )
-        colour[self.cut.rows(height=self.height)] = self.cut_colour.to_rgb()
+        colour[self.cut.rows(height=self.height)] = self.cut_colour.to_red_green_blue()
         return TissueLook(
             colour=self.eight_bit(colours=colour),
             bumps=self.eight_bit(colours=bumps),
@@ -630,8 +640,8 @@ class SkinPainting(TissuePainting):
             np.clip(ripening + generator.normal(scale=self.colour_spread), 0.0, 1.0)
         )
         base = (1.0 - turned) * np.asarray(
-            self.unripe_colour.to_rgb()
-        ) + turned * np.asarray(self.ripe_colour.to_rgb())
+            self.unripe_colour.to_red_green_blue()
+        ) + turned * np.asarray(self.ripe_colour.to_red_green_blue())
         mottles = self.smooth_noise(
             size=relief.shape,
             feature_size=pixel.pixels(width=self.mottle_size),
@@ -650,7 +660,7 @@ class SkinPainting(TissuePainting):
         )
         dots = dot_noise > np.quantile(dot_noise, 1.0 - self.dot_share)
         colours[dots] = turned * colours[dots] + (1.0 - turned) * np.asarray(
-            self.dot_colour.to_rgb()
+            self.dot_colour.to_red_green_blue()
         )
         return colours
 
@@ -742,11 +752,36 @@ class FleshPainting(TissuePainting):
 
     colours: list[DepthColour] = field(
         default_factory=lambda: [
-            DepthColour(depth=0.0, colour=Color.from_rgba(0.2, 0.32, 0.08, 1.0)),
-            DepthColour(depth=0.0015, colour=Color.from_rgba(0.4, 0.58, 0.12, 1.0)),
-            DepthColour(depth=0.0035, colour=Color.from_rgba(0.5, 0.67, 0.17, 1.0)),
-            DepthColour(depth=0.008, colour=Color.from_rgba(0.78, 0.8, 0.3, 1.0)),
-            DepthColour(depth=0.014, colour=Color.from_rgba(0.93, 0.89, 0.52, 1.0)),
+            DepthColour(
+                depth=0.0,
+                colour=Color.from_red_green_blue(
+                    red=0.2, green=0.32, blue=0.08, opacity=1.0
+                ),
+            ),
+            DepthColour(
+                depth=0.0015,
+                colour=Color.from_red_green_blue(
+                    red=0.4, green=0.58, blue=0.12, opacity=1.0
+                ),
+            ),
+            DepthColour(
+                depth=0.0035,
+                colour=Color.from_red_green_blue(
+                    red=0.5, green=0.67, blue=0.17, opacity=1.0
+                ),
+            ),
+            DepthColour(
+                depth=0.008,
+                colour=Color.from_red_green_blue(
+                    red=0.78, green=0.8, blue=0.3, opacity=1.0
+                ),
+            ),
+            DepthColour(
+                depth=0.014,
+                colour=Color.from_red_green_blue(
+                    red=0.93, green=0.89, blue=0.52, opacity=1.0
+                ),
+            ),
         ]
     )
     """
@@ -781,7 +816,7 @@ class FleshPainting(TissuePainting):
             green and blue along a last axis.
         """
         known = [stop.depth for stop in self.colours]
-        rgb = np.array([stop.colour.to_rgb() for stop in self.colours])
+        rgb = np.array([stop.colour.to_red_green_blue() for stop in self.colours])
         return np.stack(
             [np.interp(depths, known, rgb[:, channel]) for channel in range(3)],
             axis=-1,
@@ -853,21 +888,27 @@ class PitPainting(TissuePainting):
     """
 
     coat_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.43, 0.26, 0.14, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.43, green=0.26, blue=0.14, opacity=1.0
+        )
     )
     """
     The colour of the pit's coat.
     """
 
     patch_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.62, 0.46, 0.28, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.62, green=0.46, blue=0.28, opacity=1.0
+        )
     )
     """
     The colour of the lighter patches on the coat.
     """
 
     vein_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.28, 0.16, 0.09, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.28, green=0.16, blue=0.09, opacity=1.0
+        )
     )
     """
     The colour of the veins on the coat.
@@ -916,13 +957,13 @@ class PitPainting(TissuePainting):
             feature_size=pixel.pixels(width=self.vein_spacing),
             generator=generator,
         )
-        coat = np.asarray(self.coat_colour.to_rgb())
+        coat = np.asarray(self.coat_colour.to_red_green_blue())
         patchiness = 1.0 / (1.0 + np.exp(-self.patch_sharpness * patches))
         colour = coat + patchiness[..., None] * (
-            np.asarray(self.patch_colour.to_rgb()) - coat
+            np.asarray(self.patch_colour.to_red_green_blue()) - coat
         )
         on_vein = np.abs(veins) < np.quantile(np.abs(veins), self.vein_share)
-        colour[on_vein] = self.vein_colour.to_rgb()
+        colour[on_vein] = self.vein_colour.to_red_green_blue()
         return TissueLook(
             colour=self.eight_bit(colours=colour), roughness=self.roughness
         )

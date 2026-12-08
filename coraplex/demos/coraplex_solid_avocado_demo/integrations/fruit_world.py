@@ -12,7 +12,10 @@ from pathlib import Path
 from fruit.cutting import CuttableFruit, FruitPart, FruitPiece
 from fruit.fruit_material import FruitMaterial
 from integrations.mirrored_equipment import MirroredEquipment
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point3
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+)
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.semantic_annotations.mixins import IsAdherent
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
@@ -96,9 +99,11 @@ class FruitWorld:
         detector = self.world.collision_manager.collision_detector
         detector.world_model_updater.pause()
         detector.world_state_updater.pause()
-        self.root = Body(name=PrefixedName("world"))
+        self.root = Body(name=PrefixedName(name="world"))
         with self.world.modify_world():
-            self.world.add_kinematic_structure_entity(self.root)
+            self.world.add_kinematic_structure_entity(
+                kinematic_structure_entity=self.root
+            )
 
     def body_of(self, *, piece: FruitPiece) -> Body:
         """
@@ -129,12 +134,14 @@ class FruitWorld:
                         ):
                             annotation.come_off(other=removed)
                     branch = self.world.get_kinematic_structure_entities_of_branch(
-                        self.connections.pop(piece).child
+                        root=self.connections.pop(piece).child
                     )
                     for annotation in list(self.world.semantic_annotations):
                         if annotation.root in branch:
-                            self.world.remove_semantic_annotation(annotation)
-                    self.world.remove_branch_from_world(branch[0])
+                            self.world.remove_semantic_annotation(
+                                semantic_annotation=annotation
+                            )
+                    self.world.remove_branch_from_world(root=branch[0])
                 for piece in new:
                     self.connections[piece] = self.add_piece(piece=piece, fruit=fruit)
                 self.place_pieces(fruit=fruit)
@@ -169,20 +176,22 @@ class FruitWorld:
         :param fruit: The fruit, its simulation holding the piece's body.
         :return: The connection of the piece's body to :attr:`root`.
         """
-        body = Body(name=PrefixedName(str(piece.body_name)))
+        body = Body(name=PrefixedName(name=str(piece.body_name)))
         distribution = piece.mass_distribution()
         body.inertial = Inertial(
             mass=distribution.mass,
-            center_of_mass=Point3.from_iterable(distribution.centre),
+            center_of_mass=Point3Dimensional.from_iterable(data=distribution.centre),
             inertia=InertiaTensor(data=distribution.inertia),
         )
         files = fruit.prepared_mesh_files.pop(piece.body_name, None)
         body.collision = ShapeCollection(
-            (
+            shapes=(
                 [
                     Mesh.from_trimesh(
-                        mesh.convex_hull,
-                        origin=HomogeneousTransformationMatrix(reference_frame=body),
+                        mesh=mesh.convex_hull,
+                        origin=HomogeneousTransformationMatrix3Dimensional(
+                            reference_frame=body
+                        ),
                     )
                     for mesh in fruit.simulation.collision_meshes(
                         body_name=piece.body_name
@@ -191,7 +200,9 @@ class FruitWorld:
                 if files is None
                 else [
                     Mesh(
-                        origin=HomogeneousTransformationMatrix(reference_frame=body),
+                        origin=HomogeneousTransformationMatrix3Dimensional(
+                            reference_frame=body
+                        ),
                         filename=str(path),
                     )
                     for path in files.collision
@@ -199,11 +210,11 @@ class FruitWorld:
             ),
             reference_frame=body,
         )
-        self.world.add_kinematic_structure_entity(body)
+        self.world.add_kinematic_structure_entity(kinematic_structure_entity=body)
         connection = Connection6DoF.create_with_dofs(
             world=self.world, parent=self.root, child=body
         )
-        self.world.add_connection(connection)
+        self.world.add_connection(connection=connection)
         parts = {
             part.material: self.add_part(
                 piece=piece,
@@ -216,7 +227,7 @@ class FruitWorld:
         }
         ContactParameters.create_for_surface(
             sliding_friction=fruit.simulation.sliding_friction
-        ).apply_to([body])
+        ).apply_to(bodies=[body])
         annotation_type = (
             Avocado if piece.body_name == fruit.body_name else AvocadoPiece
         )
@@ -229,7 +240,7 @@ class FruitWorld:
         )
         if fruit.texture is not None:
             fruit.texture.describe(annotation=annotation)
-        self.world.add_semantic_annotation_recursively(annotation)
+        self.world.add_semantic_annotation_recursively(semantic_annotation=annotation)
         self.annotations[piece] = annotation
         return connection
 
@@ -315,26 +326,31 @@ class FruitWorld:
             write it now.
         :return: The annotation of the part's body as the peel, flesh or pit it is.
         """
-        part_body = Body(name=PrefixedName(f"{piece.body_name}_{part.material}"))
-        origin = HomogeneousTransformationMatrix(reference_frame=part_body)
+        part_body = Body(name=PrefixedName(name=f"{piece.body_name}_{part.material}"))
+        origin = HomogeneousTransformationMatrix3Dimensional(reference_frame=part_body)
         if mesh_file is not None:
             shape = Mesh(origin=origin, filename=str(mesh_file))
         elif fruit.look is None:
             shape = Mesh.from_trimesh(
-                FruitPart.triangle_mesh_of(solid=part.solid), origin=origin
+                mesh=FruitPart.triangle_mesh_of(solid=part.solid), origin=origin
             )
         else:
             shape = Mesh.from_trimesh(
-                fruit.part_surface(part=part).painted_mesh(
+                mesh=fruit.part_surface(part=part).painted_mesh(
                     tissue=fruit.look.tissues[part.material]
                 ),
                 origin=origin,
             )
-        shape.color = Color.from_rgba(*fruit.simulation.part_colour(part=part))
-        part_body.visual = ShapeCollection([shape], reference_frame=part_body)
+        red, green, blue, opacity = fruit.simulation.part_colour(part=part)
+        shape.color = Color.from_red_green_blue(
+            red=red, green=green, blue=blue, opacity=opacity
+        )
+        part_body.visual = ShapeCollection(shapes=[shape], reference_frame=part_body)
         part_body.inertial = Inertial.negligible()
-        self.world.add_kinematic_structure_entity(part_body)
-        self.world.add_connection(FixedConnection(parent=body, child=part_body))
+        self.world.add_kinematic_structure_entity(kinematic_structure_entity=part_body)
+        self.world.add_connection(
+            connection=FixedConnection(parent=body, child=part_body)
+        )
         annotation_type = {
             FruitMaterial.SKIN: Peel,
             FruitMaterial.FLESH: Flesh,

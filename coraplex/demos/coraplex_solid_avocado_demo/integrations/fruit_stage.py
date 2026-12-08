@@ -68,7 +68,9 @@ class FruitStage:
     """
 
     floor_colour: Color = field(
-        default_factory=lambda: Color.from_rgba(0.72, 0.68, 0.62, 1.0)
+        default_factory=lambda: Color.from_red_green_blue(
+            red=0.72, green=0.68, blue=0.62, opacity=1.0
+        )
     )
     """
     The colour of the floor.
@@ -142,7 +144,9 @@ class FruitStage:
                 ),
                 triangles=np.array([[0, 1, 2], [0, 2, 3]]),
             )
-            floor.CreateDisplayColorAttr([Gf.Vec3f(*self.floor_colour.to_rgb())])
+            floor.CreateDisplayColorAttr(
+                [Gf.Vec3f(*self.floor_colour.to_red_green_blue())]
+            )
             floor.AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, self.floor_height))
             UsdPhysics.CollisionAPI.Apply(floor.GetPrim())
             UsdPhysics.MeshCollisionAPI.Apply(floor.GetPrim()).CreateApproximationAttr(
@@ -184,7 +188,7 @@ class FruitStage:
         """
         world = self.fruit_world.world
         path = f"{StagePath.WORLD}/{body.name.name}"
-        transform = world.compute_forward_kinematics_np(world.root, body)
+        transform = world.compute_forward_kinematics_np(root=world.root, tip=body)
         inertial = body.inertial
         prims.add_rigid_body(
             path=path,
@@ -202,7 +206,9 @@ class FruitStage:
             [shape] = part_body.visual.shapes
             look = looks.get(part.material)
             surface = (
-                PartSurface.from_triangle_mesh(mesh=shape.mesh_in_frame(body))
+                PartSurface.from_triangle_mesh(
+                    mesh=shape.mesh_in_frame(target_frame=body)
+                )
                 if look is None
                 else self.fruit.look.part_surface(
                     material=part.material, solid=part.solid
@@ -212,11 +218,14 @@ class FruitStage:
                 path=f"{path}/{part_body.name.name}",
                 surface=surface,
                 look=look,
-                colour=shape.color.to_rgb(),
+                colour=shape.color.to_red_green_blue(),
             )
         prims.add_colliders(
             path=path,
-            meshes=[shape.mesh_in_frame(body) for shape in body.collision.shapes],
+            meshes=[
+                shape.mesh_in_frame(target_frame=body)
+                for shape in body.collision.shapes
+            ],
             friction=(
                 None if self.fruit is None else self.fruit.simulation.sliding_friction
             ),

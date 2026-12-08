@@ -11,8 +11,10 @@ from types import ModuleType
 
 import pytest
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
-from random_events.interval import singleton
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
+from krrood.random_events.interval import singleton
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     BruisingPressure,
     CuttingResistance,
@@ -90,20 +92,24 @@ def avocado_world(bridge_module: ModuleType, session: Any) -> Iterator[AvocadoWo
     An avocado with its pit, told to KnowRob; the bridge is stopped afterwards.
     """
     world = World()
-    root = Body(name=PrefixedName("map"))
-    avocado_body = Body(name=PrefixedName("avocado"))
-    pit_body = Body(name=PrefixedName("avocado_pit"))
+    root = Body(name=PrefixedName(name="map"))
+    avocado_body = Body(name=PrefixedName(name="avocado"))
+    pit_body = Body(name=PrefixedName(name="avocado_pit"))
     with world.modify_world():
         for body in (root, avocado_body, pit_body):
-            world.add_kinematic_structure_entity(body)
-        world.add_connection(FixedConnection(parent=root, child=avocado_body))
-        world.add_connection(FixedConnection(parent=avocado_body, child=pit_body))
+            world.add_kinematic_structure_entity(kinematic_structure_entity=body)
+        world.add_connection(
+            connection=FixedConnection(parent=root, child=avocado_body)
+        )
+        world.add_connection(
+            connection=FixedConnection(parent=avocado_body, child=pit_body)
+        )
         avocado = Avocado(
             name=avocado_body.name,
             root=avocado_body,
             pit=Pit(name=pit_body.name, root=pit_body),
         )
-        world.add_semantic_annotation_recursively(avocado)
+        world.add_semantic_annotation_recursively(semantic_annotation=avocado)
     bridge = bridge_module.KnowRobBridge(_world=world, session=session)
     yield AvocadoWorld(world=world, avocado=avocado, bridge=bridge)
     bridge.stop()
@@ -158,7 +164,7 @@ def test_annotation_has_the_frame_of_its_body(bridge_module, session, avocado_wo
     assert {(answer["?entity"], answer["?frame"]) for answer in answers} == {
         (
             individual(bridge_module, annotation),
-            frame_names.preferred_name(annotation.root),
+            frame_names.preferred_name(entity=annotation.root),
         )
         for annotation in avocado_world.world.semantic_annotations
     }
@@ -170,7 +176,7 @@ def test_annotation_removed_from_the_world_is_forgotten(session, avocado_world):
     """
     world = avocado_world.world
     with world.modify_world():
-        world.remove_semantic_annotation(avocado_world.avocado.pit)
+        world.remove_semantic_annotation(semantic_annotation=avocado_world.avocado.pit)
     assert session.ask(query="rdf:type(?pit, sdt:'Pit')") == []
 
 
@@ -228,27 +234,37 @@ def ripe_avocado_world(
     A ripe avocado and two halves, told to KnowRob; the bridge is stopped afterwards.
     """
     world = World()
-    root = Body(name=PrefixedName("map"))
-    avocado_body = Body(name=PrefixedName("ripe_avocado"))
+    root = Body(name=PrefixedName(name="map"))
+    avocado_body = Body(name=PrefixedName(name="ripe_avocado"))
     avocado_body.inertial = Inertial(mass=0.25)
     avocado_body.collision = ShapeCollection(
-        [Box(origin=HomogeneousTransformationMatrix(reference_frame=avocado_body))],
+        shapes=[
+            Box(
+                origin=HomogeneousTransformationMatrix3Dimensional(
+                    reference_frame=avocado_body
+                )
+            )
+        ],
         reference_frame=avocado_body,
     )
     friction = ContactParameters.create_for_surface(sliding_friction=0.6)
-    friction.apply_to([avocado_body])
-    flesh_body = Body(name=PrefixedName("ripe_avocado_flesh"))
-    pit_body = Body(name=PrefixedName("ripe_avocado_pit"))
+    friction.apply_to(bodies=[avocado_body])
+    flesh_body = Body(name=PrefixedName(name="ripe_avocado_flesh"))
+    pit_body = Body(name=PrefixedName(name="ripe_avocado_pit"))
     for part_body in (flesh_body, pit_body):
         part_body.inertial = Inertial.negligible()
-    half_bodies = [Body(name=PrefixedName(f"half_{number}")) for number in range(2)]
+    half_bodies = [
+        Body(name=PrefixedName(name=f"half_{number}")) for number in range(2)
+    ]
     with world.modify_world():
         for body in (root, avocado_body, flesh_body, pit_body, *half_bodies):
-            world.add_kinematic_structure_entity(body)
+            world.add_kinematic_structure_entity(kinematic_structure_entity=body)
         for body in (avocado_body, *half_bodies):
-            world.add_connection(FixedConnection(parent=root, child=body))
+            world.add_connection(connection=FixedConnection(parent=root, child=body))
         for part_body in (flesh_body, pit_body):
-            world.add_connection(FixedConnection(parent=avocado_body, child=part_body))
+            world.add_connection(
+                connection=FixedConnection(parent=avocado_body, child=part_body)
+            )
         avocado = Avocado(
             name=avocado_body.name,
             root=avocado_body,
@@ -271,9 +287,9 @@ def ripe_avocado_world(
             ),
         )
         halves = [AvocadoPiece(name=body.name, root=body) for body in half_bodies]
-        world.add_semantic_annotation_recursively(avocado)
+        world.add_semantic_annotation_recursively(semantic_annotation=avocado)
         for half in halves:
-            world.add_semantic_annotation(half)
+            world.add_semantic_annotation(semantic_annotation=half)
     bridge = bridge_module.KnowRobBridge(_world=world, session=session)
     yield RipeAvocadoWorld(
         world=world, avocado=avocado, halves=halves, friction=friction, bridge=bridge

@@ -10,7 +10,9 @@ from dataclasses import dataclass, field
 import numpy as np
 from fruit.cutting import BodyPose
 from fruit.simulation import FruitSimulation
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from krrood.symbolic_math.symbolic_math import (
     CompiledFunction,
     FloatVariable,
@@ -130,13 +132,15 @@ class ArmKinematics:
 
     def held_pose_expression(
         self, *, frame: KinematicStructureEntity
-    ) -> HomogeneousTransformationMatrix:
+    ) -> HomogeneousTransformationMatrix3Dimensional:
         """
         :param frame: A frame of the robot.
         :return: Its pose in the world, with every joint but the arm's held where it
             is now.
         """
-        pose = self.world.compose_forward_kinematics_expression(self.world.root, frame)
+        pose = self.world.compose_forward_kinematics_expression(
+            root=self.world.root, tip=frame
+        )
         moved = set(self.joint_variables)
         held = [variable for variable in pose.free_variables() if variable not in moved]
         return pose.substitute(
@@ -272,7 +276,7 @@ class RobotInScene:
         )
         moved = set(
             world.get_kinematic_structure_entities_of_branch(
-                self.kinematics.arm.active_connections[0].child
+                root=self.kinematics.arm.active_connections[0].child
             )
         )
         self.moved_bodies = [
@@ -281,7 +285,9 @@ class RobotInScene:
         self.gripper_bodies = {
             entity
             for gripper in self.robot.all_end_effectors
-            for entity in world.get_kinematic_structure_entities_of_branch(gripper.root)
+            for entity in world.get_kinematic_structure_entities_of_branch(
+                root=gripper.root
+            )
         }
 
     def fixed_shapes(self) -> list[StudioMesh]:
@@ -296,7 +302,7 @@ class RobotInScene:
             for mesh in self.link_meshes(
                 body=body,
                 placement=self.placement
-                @ world.compute_forward_kinematics_np(world.root, body),
+                @ world.compute_forward_kinematics_np(root=world.root, tip=body),
             )
         ]
 
@@ -331,7 +337,7 @@ class RobotInScene:
         )
         meshes = []
         for number, shape in enumerate(body.visual.shapes):
-            surface = shape.mesh_in_frame(body)
+            surface = shape.mesh_in_frame(target_frame=body)
             surface.apply_transform(placement)
             meshes.append(
                 StudioMesh(

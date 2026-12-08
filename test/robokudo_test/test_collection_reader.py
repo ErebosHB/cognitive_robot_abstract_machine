@@ -7,11 +7,14 @@ from __future__ import annotations
 # %% Imports
 import logging
 from dataclasses import dataclass
+from functools import partial
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from py_trees.common import Status
 from semantic_digital_twin.datastructures.camera_model import (
     CameraModality,
@@ -25,7 +28,7 @@ from semantic_digital_twin.world_description.world_entity import Body
 
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
 from robokudo.annotators.exceptions import InvalidCollectionReaderParent
-from robokudo.cas import CAS
+from robokudo.cas import CAS, CASViews
 from robokudo.descriptors.camera_configs.base_camera_config import BaseCameraConfig
 from robokudo.descriptors.camera_configs.config_filereader_playback import (
     FileReaderCameraConfig,
@@ -67,6 +70,9 @@ def reader_pipeline() -> ReaderPipeline:
     Construct a single-reader pipeline without external camera services.
     """
     camera_interface = Mock(spec=CameraInterface)
+    camera_interface.read_new_frame.side_effect = partial(
+        CameraInterface.read_new_frame, camera_interface
+    )
     descriptor = CollectionReaderAnnotator.Descriptor(
         camera_config=BaseCameraConfig(interface_type="test"),
         camera_interface=camera_interface,
@@ -208,14 +214,45 @@ def test_collection_reader_reports_wait_threshold(
     ]
 
 
+def test_collection_reader_does_not_count_a_rejected_frame_as_missing_data(
+    reader_pipeline: ReaderPipeline,
+) -> None:
+    """
+    A frame the camera rejected arrived, so it does not bring the warning about missing
+    sensor data closer.
+    """
+    reader_pipeline.camera_interface.has_new_data.return_value = True
+    reader_pipeline.camera_interface.set_data.return_value = False
+
+    assert reader_pipeline.reader.update() == Status.RUNNING
+
+    assert reader_pipeline.reader.iterations_since_last_data == 0
+
+
 def test_collection_reader_requires_pipeline(reader_pipeline: ReaderPipeline) -> None:
     """
-    Acquisition without an owning pipeline fails before writing sensor data.
+    Acquisition without an owning pipeline fails without asking the camera for data.
     """
     reader_pipeline.camera_interface.has_new_data.return_value = True
     reader_pipeline.pipeline.remove_child(reader_pipeline.reader)
     assert reader_pipeline.reader.update() == Status.FAILURE
-    reader_pipeline.camera_interface.set_data.assert_not_called()
+    reader_pipeline.camera_interface.read_new_frame.assert_not_called()
+
+
+def test_collection_reader_keeps_the_query_of_its_acquisition(
+    reader_pipeline: ReaderPipeline,
+) -> None:
+    """
+    A query the acquisition brought, such as a replayed one, wins over the current one.
+    """
+    acquired_query = Query()
+    reader_pipeline.camera_interface.has_new_data.return_value = True
+    reader_pipeline.camera_interface.set_data.side_effect = lambda cas, world: (
+        cas.set_ref(view_name=CASViews.QUERY, value=acquired_query)
+    )
+    reader_pipeline.pipeline.cas.query = Query()
+    assert reader_pipeline.reader.update() == Status.SUCCESS
+    assert reader_pipeline.pipeline.cas.query is acquired_query
 
 
 # %% Behavior-tree initialization
@@ -271,7 +308,9 @@ class PlacesItsFixedCamera(CameraInterface):
         )
 
 
-def fixed_camera_at(world_T_camera: HomogeneousTransformationMatrix) -> CameraInterface:
+def fixed_camera_at(
+    world_T_camera: HomogeneousTransformationMatrix3Dimensional,
+) -> CameraInterface:
     """
     :param world_T_camera: The pose of the camera in the world frame.
     :return: A camera interface whose configuration fixes its camera at
@@ -317,7 +356,7 @@ class TestCameraPoseOfAFrame:
 
         world_T_camera = pipeline.cas.camera_observation.world_T_camera
         assert world_T_camera.child_frame is pipeline.world.get_body_by_name(
-            FrameName.CAMERA
+            name=FrameName.CAMERA
         )
         assert np.allclose(
             world_T_camera.to_np(),
@@ -329,7 +368,7 @@ class TestCameraPoseOfAFrame:
     ) -> None:
         world = World()
         with world.modify_world():
-            world.add_body(Body(name=PrefixedName("root_of_another_world")))
+            world.add_body(body=Body(name=PrefixedName(name="root_of_another_world")))
         pipeline = pipeline_reading(fixed_camera_at(camera_pose()))
         pipeline.world = world
         [reader] = pipeline.children
