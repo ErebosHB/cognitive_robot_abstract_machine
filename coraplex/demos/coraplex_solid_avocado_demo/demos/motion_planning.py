@@ -1,0 +1,511 @@
+"""
+Motions of a robot's arms that keep clear of the robot itself and of what stands around
+it, planned with giskardpy in a world of the robot, before a demonstration plays them.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+from cramph.context import StatechartContext
+from cramph.executor import StatechartExecutor, TickingExecutorExtension
+from cramph.statechart import Statechart
+from giskardpy.motion_control import MotionControl
+from giskardpy.motion_statechart.graph_node import EndMotion, Task
+from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
+from giskardpy.motion_statechart.tasks.align_planes import AlignPlanes
+from giskardpy.motion_statechart.tasks.cartesian_tasks import (
+    CartesianPose,
+    CartesianPosition,
+)
+from giskardpy.motion_statechart.tasks.collision_avoidance import (
+    ExternalCollisionAvoidance,
+    SelfCollisionAvoidance,
+    UpdateTemporaryCollisionRules,
+)
+from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
+from giskardpy.motion_statechart.weights import DefaultWeights
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+    Point3Dimensional,
+    Vector3Dimensional,
+)
+from semantic_digital_twin.collision_checking.collision_rules import (
+    AllowCollisionBetweenGroups,
+    AvoidCollisionBetweenGroups,
+    CollisionRule,
+)
+from semantic_digital_twin.datastructures.joint_state import JointState
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
+from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import (
+    Connection6DoF,
+    FixedConnection,
+)
+from semantic_digital_twin.world_description.geometry import Box, Scale
+from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
+from semantic_digital_twin.world_description.shape_collection import ShapeCollection
+from semantic_digital_twin.world_description.world_entity import (
+    Body,
+    KinematicStructureEntity,
+)
+
+# %% a planned motion
+
+
+@dataclass(kw_only=True)
+class JointTrajectory:
+    """
+    The positions an arm's joints pass through over a motion, one row for each tick of
+    the motion's controller.
+    """
+
+    times: np.ndarray
+    """
+    The time of each tick since the motion began, rising, in seconds.
+    """
+
+    positions: np.ndarray
+    """
+    The positions of the arm's joints at each tick, from its root to its tip, one row
+    for each entry of :attr:`times`.
+    """
+
+    @property
+    def duration(self) -> float:
+        """
+        How long the motion takes, in seconds.
+        """
+        return float(self.times[-1] - self.times[0])
+
+    def positions_at(self, *, time: float) -> np.ndarray:
+        """
+        :param time: Time since the motion began, in seconds.
+        :return: The joints' positions then, on the straight line between the ticks
+            around it; the first or last positions before or after the motion.
+        """
+        return np.array(
+            [
+                np.interp(time, self.times - self.times[0], column)
+                for column in self.positions.T
+            ]
+        )
+
+    def reversed(self) -> JointTrajectory:
+        """
+        :return: The same motion played backwards.
+        """
+        return JointTrajectory(
+            times=self.times[-1] - self.times[::-1], positions=self.positions[::-1]
+        )
+
+
+@dataclass(kw_only=True)
+class JointTrajectoryRecorder(TickingExecutorExtension):
+    """
+    Keeps the positions of an arm's joints at the start of a motion and after each tick.
+    """
+
+    arm: Arm
+    """
+    The arm whose joints are kept.
+    """
+
+    times: list[float] = field(default_factory=list)
+    """
+    The time of each entry of :attr:`positions` since the motion began, in seconds.
+    """
+
+    positions: list[np.ndarray] = field(default_factory=list)
+    """
+    The positions of the arm's joints, from its root to its tip, as kept.
+    """
+
+    def after_compile(self, *, executor: StatechartExecutor) -> None:
+        """
+        Keep where the arm's joints start; see
+        :meth:`TickingExecutorExtension.after_compile`.
+        """
+        self.keep_positions(time=0.0)
+
+    def after_tick(self, *, executor: StatechartExecutor) -> None:
+        """
+        Keep where the tick left the arm's joints; see
+        :meth:`TickingExecutorExtension.after_tick`.
+        """
+        self.keep_positions(time=executor.time)
+
+    def keep_positions(self, *, time: float) -> None:
+        """
+        Keep the positions the arm's joints have now.
+
+        :param time: The time since the motion began, in seconds.
+        """
+        self.times.append(time)
+        self.positions.append(
+            np.array(
+                [connection.position for connection in self.arm.active_connections]
+            )
+        )
+
+    def trajectory(self) -> JointTrajectory:
+        """
+        :return: The positions kept so far, as a trajectory.
+        """
+        return JointTrajectory(
+            times=np.array(self.times), positions=np.array(self.positions)
+        )
+
+
+# %% the planner
+
+
+@dataclass(kw_only=True)
+class MotionPlanner:
+    """
+    Plans one arm of a robot at a time while its other arms keep still: each motion
+    moves the robot in :attr:`world` and keeps it clear of itself and of the world's
+    other bodies, except those the motion may touch.
+    """
+
+    world: World
+    """
+    The world holding the robot, which the planned motions move it in.
+    """
+
+    arm_clearance: float = 0.02
+    """
+    The least distance between two arms of the robot a planned motion keeps, in metres.
+    """
+
+    arm_buffer: float = 0.05
+    """
+    How far beyond :attr:`arm_clearance` an arm starts to keep away from another, in
+    metres.
+    """
+
+    tick_limit: int = 4000
+    """
+    How many ticks of its controller a motion may take at most.
+    """
+
+    robot: AbstractRobot = field(init=False)
+    """
+    The robot in :attr:`world`.
+    """
+
+    arms: list[Arm] = field(init=False)
+    """
+    The robot's arms.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Find the robot and its arms in :attr:`world`.
+        """
+        (self.robot,) = self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=AbstractRobot
+        )
+        self.arms = self.world.get_semantic_annotations_by_type(
+            semantic_annotation_type=Arm
+        )
+
+    # %% the world
+
+    def add_obstacle(
+        self,
+        *,
+        name: str,
+        parent: KinematicStructureEntity,
+        parent_T_obstacle: np.ndarray,
+        size: tuple[float, float, float],
+    ) -> Body:
+        """
+        Add a box the robot's motions keep clear of, fixed to a frame.
+
+        :param name: The name of the box's body.
+        :param parent: The frame it is fixed to.
+        :param parent_T_obstacle: The pose of the box's middle in that frame, as a 4x4
+            homogeneous transformation.
+        :param size: Its length, width and height, in metres.
+        :return: The box's body, which touches but is never seen.
+        """
+        box = self.box_body(name=name, size=size)
+        with self.world.modify_world():
+            self.world.add_connection(
+                connection=FixedConnection(
+                    parent=parent,
+                    child=box,
+                    parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional(
+                        data=parent_T_obstacle, reference_frame=parent
+                    ),
+                )
+            )
+        return box
+
+    def add_movable_obstacle(
+        self,
+        *,
+        name: str,
+        world_T_obstacle: np.ndarray,
+        size: tuple[float, float, float],
+    ) -> Body:
+        """
+        Add a box the robot's motions keep clear of, which :meth:`move_obstacle` moves.
+
+        :param name: The name of the box's body.
+        :param world_T_obstacle: The pose of the box's middle in the world, as a 4x4
+            homogeneous transformation.
+        :param size: Its length, width and height, in metres.
+        :return: The box's body, which touches but is never seen.
+        """
+        box = self.box_body(name=name, size=size)
+        with self.world.modify_world():
+            self.world.add_connection(
+                connection=Connection6DoF.create_with_dofs(
+                    parent=self.world.root, child=box, world=self.world
+                )
+            )
+        self.move_obstacle(obstacle=box, world_T_obstacle=world_T_obstacle)
+        return box
+
+    def move_obstacle(self, *, obstacle: Body, world_T_obstacle: np.ndarray) -> None:
+        """
+        :param obstacle: A box added by :meth:`add_movable_obstacle`.
+        :param world_T_obstacle: The pose to move its middle to in the world, as a 4x4
+            homogeneous transformation.
+        """
+        obstacle.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional(
+            data=world_T_obstacle, reference_frame=self.world.root
+        )
+
+    def box_body(self, *, name: str, size: tuple[float, float, float]) -> Body:
+        """
+        :param name: The name of the body.
+        :param size: The box's length, width and height, in metres.
+        :return: A body that is a box which touches but is never seen.
+        """
+        return Body(
+            name=PrefixedName(name=name),
+            collision=ShapeCollection(
+                shapes=[Box(scale=Scale(x=size[0], y=size[1], z=size[2]))]
+            ),
+        )
+
+    def attach_to_hand(
+        self,
+        *,
+        arm: Arm,
+        name: str,
+        tool_T_obstacle: np.ndarray,
+        size: tuple[float, float, float],
+    ) -> Body:
+        """
+        Add a box an arm's hand holds, such as a tool, which the hand may touch and
+        every other body keeps clear of.
+
+        :param arm: The arm.
+        :param name: The name of the box's body.
+        :param tool_T_obstacle: The pose of the box's middle in the frame of the hand's
+            tool, as a 4x4 homogeneous transformation.
+        :param size: Its length, width and height, in metres.
+        :return: The box's body.
+        """
+        end_effector = arm.end_effector
+        box = self.add_obstacle(
+            name=name,
+            parent=end_effector.tool_frame,
+            parent_T_obstacle=tool_T_obstacle,
+            size=size,
+        )
+        with self.world.modify_world():
+            self.world.collision_manager.add_ignore_collision_rule(
+                rule=AllowCollisionBetweenGroups(
+                    body_group_a=[box],
+                    body_group_b=list(end_effector.bodies_with_collision),
+                )
+            )
+        return box
+
+    def set_joint_positions(self, *, arm: Arm, joint_positions: np.ndarray) -> None:
+        """
+        :param arm: An arm of the robot.
+        :param joint_positions: The positions to put its joints in, from its root to its
+            tip.
+        """
+        with self.world.batch_state_changes():
+            for connection, position in zip(arm.active_connections, joint_positions):
+                connection.position = float(position)
+
+    def arm_bodies(self, *, arm: Arm) -> list[Body]:
+        """
+        :param arm: An arm of the robot.
+        :return: The bodies the arm moves that touch, including what its hand holds.
+        """
+        return [
+            entity
+            for entity in self.world.get_kinematic_structure_entities_of_branch(
+                root=arm.active_connections[0].child
+            )
+            if isinstance(entity, Body) and entity.collision.shapes
+        ]
+
+    # %% motions
+
+    def move_to_pose(
+        self, *, arm: Arm, pose: np.ndarray, touched: list[Body]
+    ) -> JointTrajectory:
+        """
+        :param arm: The arm to move.
+        :param pose: The pose its hand's tool frame is to reach in the world, as a 4x4
+            homogeneous transformation.
+        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :return: The motion, after which the robot stands where it ends.
+        """
+        root = self.world.root
+        return self.plan(
+            arm=arm,
+            goals=[
+                CartesianPose(
+                    kinematic_chain=KinematicChain(
+                        root=root, tip=arm.end_effector.tool_frame
+                    ),
+                    goal_pose=HomogeneousTransformationMatrix3Dimensional(
+                        data=pose, reference_frame=root
+                    ),
+                )
+            ],
+            touched=touched,
+        )
+
+    def lower_hand_onto(
+        self,
+        *,
+        arm: Arm,
+        point: np.ndarray,
+        last_joint_position: float,
+        touched: list[Body],
+    ) -> JointTrajectory:
+        """
+        :param arm: The arm to move.
+        :param point: The point its hand's tool frame is to reach in the world, in
+            metres.
+        :param last_joint_position: The position the arm's last joint is to end in,
+            which turns the hand about its approach axis.
+        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :return: The motion bringing the tool frame there with the hand's approach axis
+            pointing straight down, after which the robot stands where it ends.
+        """
+        root = self.world.root
+        tool_frame = arm.end_effector.tool_frame
+        chain = KinematicChain(root=root, tip=tool_frame)
+        return self.plan(
+            arm=arm,
+            goals=[
+                CartesianPosition(
+                    kinematic_chain=chain,
+                    goal_point=Point3Dimensional(
+                        x=point[0], y=point[1], z=point[2], reference_frame=root
+                    ),
+                ),
+                AlignPlanes(
+                    kinematic_chain=chain,
+                    tip_normal=Vector3Dimensional(
+                        x=0, y=0, z=1, reference_frame=tool_frame
+                    ),
+                    reference_normal=Vector3Dimensional(
+                        x=0, y=0, z=-1, reference_frame=root
+                    ),
+                ),
+                JointPositionList(
+                    goal_state=JointState.from_mapping(
+                        mapping={arm.active_connections[-1]: last_joint_position}
+                    )
+                ),
+            ],
+            touched=touched,
+        )
+
+    def move_to_joint_positions(
+        self, *, arm: Arm, joint_positions: np.ndarray, touched: list[Body]
+    ) -> JointTrajectory:
+        """
+        :param arm: The arm to move.
+        :param joint_positions: The positions its joints are to reach, from its root to
+            its tip.
+        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :return: The motion, after which the robot stands where it ends.
+        """
+        return self.plan(
+            arm=arm,
+            goals=[
+                JointPositionList(
+                    goal_state=JointState.from_mapping(
+                        mapping=dict(
+                            zip(arm.active_connections, map(float, joint_positions))
+                        )
+                    )
+                )
+            ],
+            touched=touched,
+        )
+
+    def plan(
+        self, *, arm: Arm, goals: list[Task], touched: list[Body]
+    ) -> JointTrajectory:
+        """
+        :param arm: The arm to move.
+        :param goals: The tasks the motion fulfils.
+        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :return: The motion fulfilling the tasks as far as the robot gets without
+            touching anything else, keeping its other arms still and at least
+            :attr:`arm_clearance` from them, after which the robot stands where it ends.
+        """
+        moved = self.arm_bodies(arm=arm)
+        still = [other for other in self.arms if other != arm]
+        rules: list[CollisionRule] = [
+            AvoidCollisionBetweenGroups(
+                buffer_zone_distance=self.arm_clearance + self.arm_buffer,
+                violated_distance=self.arm_clearance,
+                body_group_a=moved,
+                body_group_b=self.arm_bodies(arm=other),
+            )
+            for other in still
+        ]
+        if touched:
+            rules.append(
+                AllowCollisionBetweenGroups(body_group_a=moved, body_group_b=touched)
+            )
+        recorder = JointTrajectoryRecorder(arm=arm)
+        executor = StatechartExecutor(
+            context=StatechartContext(world=self.world),
+            extensions=[MotionControl(), recorder],
+        )
+        statechart = Statechart(context=executor.context)
+        statechart.add_nodes(
+            nodes=[
+                UpdateTemporaryCollisionRules(temporary_rules=rules),
+                *goals,
+                *(
+                    JointPositionList(
+                        goal_state=JointState.from_mapping(
+                            mapping={
+                                connection: connection.position
+                                for connection in other.active_connections
+                            }
+                        ),
+                        weight=DefaultWeights.WEIGHT_ABOVE_COLLISION_AVOIDANCE,
+                    )
+                    for other in still
+                ),
+                ExternalCollisionAvoidance(robot=self.robot),
+                SelfCollisionAvoidance(robot=self.robot),
+                local_minimum := LocalMinimumReached(),
+            ]
+        )
+        statechart.add_node(node=EndMotion.when_true(node=local_minimum))
+        executor.compile(statechart=statechart)
+        executor.tick_until_end(timeout=self.tick_limit)
+        return recorder.trajectory()

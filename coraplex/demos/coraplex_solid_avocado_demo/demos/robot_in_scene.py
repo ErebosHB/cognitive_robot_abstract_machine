@@ -226,25 +226,38 @@ class ArmKinematics:
 
 
 @dataclass(kw_only=True)
-class RobotInScene:
+class HeldBody:
     """
-    A robot standing in a demonstration's scene and touching nothing: the links its arm
-    moves are tools led by hand, its other links shapes fixed in the world.
+    A body of the scene a hand holds, which the hand follows wherever the body is led.
     """
 
-    robot: AbstractRobot
+    body_name: str
     """
-    The robot, its joints where it starts.
+    The name of the body.
+    """
+
+    tip_in_body: np.ndarray
+    """
+    The pose of the arm's tip in the frame of the body, as a 4x4 homogeneous
+    transformation.
+    """
+
+
+@dataclass(kw_only=True)
+class LedArm:
+    """
+    An arm of a robot in a scene, whose links the scene leads where the arm's joints put
+    them.
     """
 
     kinematics: ArmKinematics
     """
-    The kinematics of the arm that moves.
+    The arm's kinematics.
     """
 
-    placement: np.ndarray
+    held: HeldBody | None = None
     """
-    Where the robot's world lies in the scene, as a 4x4 homogeneous transformation.
+    The body the arm's hand holds and follows; None while it holds nothing it follows.
     """
 
     joint_positions: np.ndarray = field(init=False)
@@ -257,6 +270,50 @@ class RobotInScene:
     The links the arm moves that can be seen.
     """
 
+    def __post_init__(self) -> None:
+        """
+        Read where the arm starts and which links it moves.
+        """
+        world = self.kinematics.world
+        connections = self.kinematics.arm.active_connections
+        self.joint_positions = np.array(
+            [connection.position for connection in connections]
+        )
+        moved = set(
+            world.get_kinematic_structure_entities_of_branch(root=connections[0].child)
+        )
+        self.moved_bodies = [
+            body for body in world.bodies if body in moved and body.visual.shapes
+        ]
+
+
+@dataclass(kw_only=True)
+class RobotInScene:
+    """
+    A robot standing in a demonstration's scene and touching nothing: the links its led
+    arms move are tools led by hand, its other links shapes fixed in the world.
+    """
+
+    robot: AbstractRobot
+    """
+    The robot, its joints where it starts.
+    """
+
+    world: World
+    """
+    The robot's world.
+    """
+
+    arms: list[LedArm]
+    """
+    The arms that move.
+    """
+
+    placement: np.ndarray
+    """
+    Where the robot's world lies in the scene, as a 4x4 homogeneous transformation.
+    """
+
     gripper_bodies: set[KinematicStructureEntity] = field(init=False)
     """
     The links of the robot's grippers.
@@ -264,24 +321,9 @@ class RobotInScene:
 
     def __post_init__(self) -> None:
         """
-        Read where the arm starts, which links it moves and which links make up the
-        grippers.
+        Read which links make up the grippers.
         """
-        world = self.kinematics.world
-        self.joint_positions = np.array(
-            [
-                connection.position
-                for connection in self.kinematics.arm.active_connections
-            ]
-        )
-        moved = set(
-            world.get_kinematic_structure_entities_of_branch(
-                root=self.kinematics.arm.active_connections[0].child
-            )
-        )
-        self.moved_bodies = [
-            body for body in world.bodies if body in moved and body.visual.shapes
-        ]
+        world = self.world
         self.gripper_bodies = {
             entity
             for gripper in self.robot.all_end_effectors
@@ -292,13 +334,14 @@ class RobotInScene:
 
     def fixed_shapes(self) -> list[StudioMesh]:
         """
-        :return: The shapes of the links the arm does not move, in the scene.
+        :return: The shapes of the links no led arm moves, in the scene.
         """
-        world = self.kinematics.world
+        world = self.world
+        moved = {body for arm in self.arms for body in arm.moved_bodies}
         return [
             mesh
             for body in world.bodies
-            if body not in self.moved_bodies
+            if body not in moved
             for mesh in self.link_meshes(
                 body=body,
                 placement=self.placement
@@ -308,21 +351,21 @@ class RobotInScene:
 
     def led_tools(self) -> list[LedTool]:
         """
-        :return: The links the arm moves, each a tool led by hand where the arm has it.
+        :return: The links the led arms move, each a tool led by hand where its arm has
+            it.
         """
-        tools = []
-        for body, pose in zip(
-            self.moved_bodies, self.link_poses(bodies=self.moved_bodies)
-        ):
-            tools.append(
-                LedTool(
-                    name=body.name.name,
-                    position=tuple(pose.position),
-                    quaternion=tuple(pose.quaternion),
-                    shapes=self.link_meshes(body=body, placement=np.eye(4)),
-                )
+        return [
+            LedTool(
+                name=body.name.name,
+                position=tuple(pose.position),
+                quaternion=tuple(pose.quaternion),
+                shapes=self.link_meshes(body=body, placement=np.eye(4)),
             )
-        return tools
+            for arm in self.arms
+            for body, pose in zip(
+                arm.moved_bodies, self.link_poses(arm=arm, bodies=arm.moved_bodies)
+            )
+        ]
 
     def link_meshes(self, *, body: Body, placement: np.ndarray) -> list[StudioMesh]:
         """
@@ -350,15 +393,9 @@ class RobotInScene:
             )
         return meshes
 
-    def link_pose(self, *, body: Body) -> BodyPose:
+    def link_poses(self, *, arm: LedArm, bodies: list[Body]) -> list[BodyPose]:
         """
-        :param body: A link the arm moves.
-        :return: Where it is in the scene.
-        """
-        return self.link_poses(bodies=[body])[0]
-
-    def link_poses(self, *, bodies: list[Body]) -> list[BodyPose]:
-        """
+        :param arm: A led arm.
         :param bodies: Links the arm moves.
         :return: Where each is in the scene, in the same order.
         """
@@ -366,44 +403,97 @@ class RobotInScene:
             transformations=np.stack(
                 [
                     self.placement
-                    @ self.kinematics.frame_pose(
-                        frame=body, joint_positions=self.joint_positions
+                    @ arm.kinematics.frame_pose(
+                        frame=body, joint_positions=arm.joint_positions
                     )
                     for body in bodies
                 ]
             )
         )
 
-    def tip_pose(self) -> np.ndarray:
+    def tip_pose(self, *, arm: LedArm) -> np.ndarray:
         """
+        :param arm: A led arm.
         :return: Where the arm's tip is in the scene, as a 4x4 homogeneous
             transformation.
         """
-        return self.placement @ self.kinematics.frame_pose(
-            frame=self.kinematics.tip, joint_positions=self.joint_positions
+        return self.placement @ arm.kinematics.frame_pose(
+            frame=arm.kinematics.tip, joint_positions=arm.joint_positions
         )
 
-    def reach(self, *, simulation: FruitSimulation, tip_pose: np.ndarray) -> None:
+    def reach(
+        self, *, arm: LedArm, simulation: FruitSimulation, tip_pose: np.ndarray
+    ) -> None:
         """
-        Turn the arm's joints from where they are so its tip reaches a pose, and move
-        the links it moves there in the simulation.
+        Turn an arm's joints from where they are so its tip reaches a pose, and move the
+        links it moves there in the simulation.
 
+        :param arm: The led arm.
         :param simulation: The simulation leading the links.
         :param tip_pose: The pose in the scene, as a 4x4 homogeneous transformation.
         :raises PoseOutOfReach: If the arm cannot bring its tip there.
         """
-        joint_positions = self.kinematics.joint_positions_reaching(
-            tip_pose=np.linalg.inv(self.placement) @ tip_pose,
-            start=self.joint_positions,
+        self.move_arm(
+            arm=arm,
+            simulation=simulation,
+            joint_positions=arm.kinematics.joint_positions_reaching(
+                tip_pose=np.linalg.inv(self.placement) @ tip_pose,
+                start=arm.joint_positions,
+            ),
         )
-        if np.array_equal(joint_positions, self.joint_positions):
+
+    def move_arm(
+        self, *, arm: LedArm, simulation: FruitSimulation, joint_positions: np.ndarray
+    ) -> None:
+        """
+        Put an arm's joints in positions and move the links it moves there in the
+        simulation.
+
+        :param arm: The led arm.
+        :param simulation: The simulation leading the links.
+        :param joint_positions: The positions, from the arm's root to its tip.
+        """
+        if np.array_equal(joint_positions, arm.joint_positions):
             return
-        self.joint_positions = joint_positions
+        arm.joint_positions = np.array(joint_positions, dtype=float)
         for body, pose in zip(
-            self.moved_bodies, self.link_poses(bodies=self.moved_bodies)
+            arm.moved_bodies, self.link_poses(arm=arm, bodies=arm.moved_bodies)
         ):
             simulation.move_led_body(
                 body_name=body.name.name,
                 position=pose.position,
                 quaternion=pose.quaternion,
             )
+
+    def follow_held_bodies(self, *, simulation: FruitSimulation) -> None:
+        """
+        Turn each arm whose hand holds a body so the hand holds it where it is.
+
+        :param simulation: The simulation leading the bodies.
+        :raises PoseOutOfReach: If an arm cannot reach the body it holds.
+        """
+        for arm in self.arms:
+            if arm.held is None:
+                continue
+            body = simulation.led_body_pose(body_name=arm.held.body_name)
+            self.reach(
+                arm=arm,
+                simulation=simulation,
+                tip_pose=body.transformation() @ arm.held.tip_in_body,
+            )
+
+    def lead_held_body(self, *, arm: LedArm, simulation: FruitSimulation) -> None:
+        """
+        Lead the body an arm's hand holds to where the hand is.
+
+        :param arm: A led arm holding a body.
+        :param simulation: The simulation leading the body.
+        """
+        body = BodyPose.from_transformation(
+            transformation=self.tip_pose(arm=arm) @ np.linalg.inv(arm.held.tip_in_body)
+        )
+        simulation.move_led_body(
+            body_name=arm.held.body_name,
+            position=body.position,
+            quaternion=body.quaternion,
+        )

@@ -42,6 +42,31 @@ class FruitNotCut(DataclassException):
         )
 
 
+@dataclass(kw_only=True)
+class AvocadoKeepsMoving(DataclassException):
+    """
+    Raised when the avocado has moved away from where a robot's motions were planned for
+    more often than the robot replans them.
+    """
+
+    replanning_limit: int
+    """
+    How often the robot replanned its motions.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The avocado moved away from where the motions were planned for after "
+            f"{self.replanning_limit} replannings."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Let the avocado come to rest before the robot reaches for it, or allow "
+            "more replannings."
+        )
+
+
 # %% building the scene
 
 

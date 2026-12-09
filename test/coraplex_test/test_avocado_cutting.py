@@ -12,6 +12,7 @@ import os
 import sys
 import time
 import urllib.request
+from copy import deepcopy
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import ModuleType
@@ -28,6 +29,11 @@ from krrood.ormatic.utils import create_engine
 from krrood.patterns.called_positionally import called_positionally
 from scipy.spatial.transform import Rotation
 from semantic_digital_twin.adapters.package_resolver import PrefixPathPackageLocator
+from semantic_digital_twin.collision_checking.collision_matrix import (
+    CollisionCheck,
+    CollisionMatrix,
+)
+from semantic_digital_twin.datastructures.definitions import StaticJointState
 from semantic_digital_twin.robots.tracy import Tracy, TracyJoint
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
     MassDensity,
@@ -44,6 +50,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import Any, Callable, Iterator
 
 # %% the demo's modules and the scene
@@ -798,6 +805,52 @@ def test_circuit_edge_faces_the_outline_at_its_clearance(knife_strokes):
         assert distance == pytest.approx(0.01 + clearance)
         assert blade.edge == pytest.approx(distance * direction)
         assert blade.into_blade == pytest.approx(direction)
+
+
+def test_rotated_blade_keeps_its_place_on_what_turns_with_it(knife_strokes):
+    """
+    A blade rotated about a point is where a point fixed to the blade goes under that
+    rotation, and faces the way the blade's directions are turned.
+    """
+    blade = knife_strokes.BladePose(
+        edge=np.array([0.1, 0.0, 0.05]),
+        along_edge=np.array([0.0, 1.0, 0.0]),
+        into_blade=np.array([1.0, 0.0, 0.0]),
+    )
+    rotation = Rotation.from_rotvec([0.0, 0.0, np.pi / 2])
+    centre = np.array([0.0, 0.02, 0.0])
+    rotated = blade.rotated(rotation=rotation, centre=centre)
+    assert rotated.edge == pytest.approx(centre + rotation.apply(blade.edge - centre))
+    assert rotated.along_edge == pytest.approx([-1.0, 0.0, 0.0])
+    assert rotated.into_blade == pytest.approx([0.0, 1.0, 0.0])
+
+
+def test_level_stroke_round_the_pit_cuts_level_through_its_point_however_the_fruit_lies(
+    knife_strokes, cutting
+):
+    """
+    A level stroke round the pit cuts in the level plane through the stroke's point,
+    its normal on the side the fruit's own plane faces, however far the fruit is rolled.
+    """
+    stroke = knife_strokes.LevelStrokeAroundPit(
+        through=np.array([0.003, 0.002, 0.0485]),
+        across_blade=np.array([-1.0, 0.0, 0.0]),
+        approach=np.array([0.0, -1.0, 0.0]),
+    )
+    rolled = cutting.BodyPose(
+        position=np.array([0.1, 0.0, 0.04]),
+        quaternion=(
+            Rotation.from_rotvec([0.12, 0.0, 0.0])
+            * Rotation.from_quat(
+                [np.sqrt(0.5), 0.0, np.sqrt(0.5), 0.0], scalar_first=True
+            )
+        ).as_quat(scalar_first=True),
+        velocity=np.zeros(6),
+    )
+    own_plane = knife_strokes.StrokeAroundPit.plane_in(stroke, fruit_pose=rolled)
+    plane = stroke.plane_in(fruit_pose=rolled)
+    assert plane.point == pytest.approx(own_plane.point)
+    assert plane.normal == pytest.approx([0.0, 0.0, np.sign(own_plane.normal[2])])
 
 
 # %% taking a part out
@@ -4306,6 +4359,23 @@ def right_arm_positions(
     )
 
 
+def test_transformation_of_a_pose_brings_back_the_pose(cutting):
+    """
+    The 4x4 homogeneous transformation of a body's pose is the pose its body has at
+    rest there.
+    """
+    pose = cutting.BodyPose(
+        position=np.array([0.1, -0.2, 0.3]),
+        quaternion=Rotation.from_euler("xyz", [0.4, -1.1, 2.0]).as_quat(
+            scalar_first=True
+        ),
+        velocity=np.zeros(6),
+    )
+    again = cutting.BodyPose.from_transformation(transformation=pose.transformation())
+    np.testing.assert_allclose(again.position, pose.position)
+    assert abs(again.quaternion @ pose.quaternion) == pytest.approx(1.0)
+
+
 def test_poses_of_several_transformations_at_once_are_the_poses_of_each(cutting):
     """
     Bodies at rest at several transformations at once each have the transformation's
@@ -4360,6 +4430,175 @@ def test_arm_kinematics_refuse_a_pose_out_of_reach(
         )
 
 
+# %% planning Tracy's arm motions
+
+
+@pytest.fixture
+def motion_planning(cutting: ModuleType) -> ModuleType:
+    """
+    The ``demos.motion_planning`` module of the avocado demos, imported while
+    :func:`cutting` makes their folder importable.
+    """
+    return importlib.import_module("demos.motion_planning")
+
+
+@pytest.fixture
+def three_tick_trajectory(motion_planning: ModuleType) -> Any:
+    """
+    Two joints moving from (0, 1) through (1, 3) to (3, 3) at ticks a tenth of a second
+    apart.
+    """
+    return motion_planning.JointTrajectory(
+        times=np.array([0.0, 0.1, 0.2]),
+        positions=np.array([[0.0, 1.0], [1.0, 3.0], [3.0, 3.0]]),
+    )
+
+
+def test_trajectory_between_two_ticks_is_on_the_line_between_them(
+    three_tick_trajectory,
+):
+    """
+    Between two ticks a trajectory's joints lie as far along the way from the first
+    tick's positions to the second's as the time has come.
+    """
+    np.testing.assert_allclose(
+        three_tick_trajectory.positions_at(time=0.15), [2.0, 3.0]
+    )
+
+
+def test_trajectory_keeps_its_end_positions_outside_its_duration(
+    three_tick_trajectory,
+):
+    """
+    Before its first tick a trajectory stays at its first positions, after its last at
+    its last.
+    """
+    np.testing.assert_allclose(
+        three_tick_trajectory.positions_at(time=-1.0), [0.0, 1.0]
+    )
+    np.testing.assert_allclose(three_tick_trajectory.positions_at(time=5.0), [3.0, 3.0])
+
+
+def test_reversed_trajectory_runs_the_same_way_back(three_tick_trajectory):
+    """
+    A reversed trajectory takes as long and passes the same positions in the opposite
+    order.
+    """
+    reversed_trajectory = three_tick_trajectory.reversed()
+    assert reversed_trajectory.duration == three_tick_trajectory.duration
+    for time_passed in (0.0, 0.05, 0.13, 0.2):
+        np.testing.assert_allclose(
+            reversed_trajectory.positions_at(time=time_passed),
+            three_tick_trajectory.positions_at(
+                time=three_tick_trajectory.duration - time_passed
+            ),
+        )
+
+
+@pytest.fixture
+def tracy_planner(motion_planning: ModuleType, tracy_world_copy: World) -> Any:
+    """
+    A planner of Tracy's arm motions, both its arms parked, with a box of 10 cm a side
+    on the table in front of it.
+    """
+    planner = motion_planning.MotionPlanner(world=tracy_world_copy)
+    tracy = planner.robot
+    for arm in (tracy.left_arm, tracy.right_arm):
+        arm.get_joint_state_by_type(state_type=StaticJointState.PARK).apply_to(
+            world=planner.world
+        )
+    box_pose = np.eye(4)
+    box_pose[:3, 3] = [0.75, 0.0, tracy.table.top_z + 0.05]
+    planner.add_obstacle(
+        name="box",
+        parent=planner.world.root,
+        parent_T_obstacle=box_pose,
+        size=(0.1, 0.1, 0.1),
+    )
+    return planner
+
+
+def test_planner_lowers_a_hand_onto_a_point_pointing_down(tracy_planner):
+    """
+    A hand lowered onto a point ends with its tool frame there and its approach axis
+    pointing straight down, and the planned motion ends where the robot then stands.
+    """
+    tracy = tracy_planner.robot
+    arm = tracy.left_arm
+    tool_frame = arm.end_effector.tool_frame
+    point = np.array([0.75, 0.0, tracy.table.top_z + 0.3])
+    trajectory = tracy_planner.lower_hand_onto(
+        arm=arm, point=point, last_joint_position=0.0, touched=[]
+    )
+    tool_pose = tracy_planner.world.compute_forward_kinematics_np(
+        root=tracy_planner.world.root, tip=tool_frame
+    )
+    np.testing.assert_allclose(tool_pose[:3, 3], point, atol=0.01)
+    np.testing.assert_allclose(tool_pose[:3, 2], [0.0, 0.0, -1.0], atol=0.02)
+    np.testing.assert_allclose(
+        trajectory.positions[-1],
+        [connection.position for connection in arm.active_connections],
+    )
+
+
+def test_planned_motion_keeps_the_robot_off_an_obstacle_it_may_not_touch(
+    tracy_planner,
+):
+    """
+    A hand lowered onto a point inside an obstacle it may not touch stops short of the
+    obstacle.
+    """
+    tracy = tracy_planner.robot
+    arm = tracy.left_arm
+    box = tracy_planner.world.get_body_by_name(name="box")
+    tracy_planner.lower_hand_onto(
+        arm=arm,
+        point=np.array([0.75, 0.0, tracy.table.top_z + 0.05]),
+        last_joint_position=0.0,
+        touched=[],
+    )
+    for body in arm.end_effector.bodies_with_collision:
+        contact = tracy_planner.world.collision_manager.collision_detector.check_collision_between_bodies(
+            body_a=body, body_b=box
+        )
+        assert contact is None
+
+
+def test_movable_obstacle_is_where_it_was_last_moved(tracy_planner):
+    """
+    A movable obstacle moved to a pose stands there in the planner's world.
+    """
+    tracy = tracy_planner.robot
+    first_pose = np.eye(4)
+    first_pose[:3, 3] = [0.6, 0.1, tracy.table.top_z + 0.05]
+    obstacle = tracy_planner.add_movable_obstacle(
+        name="loose box", world_T_obstacle=first_pose, size=(0.05, 0.05, 0.05)
+    )
+    moved_pose = np.eye(4)
+    moved_pose[:3, :3] = Rotation.from_rotvec([0.0, 0.0, 0.7]).as_matrix()
+    moved_pose[:3, 3] = [0.65, -0.05, tracy.table.top_z + 0.05]
+    tracy_planner.move_obstacle(obstacle=obstacle, world_T_obstacle=moved_pose)
+    world = tracy_planner.world
+    np.testing.assert_allclose(
+        world.compute_forward_kinematics_np(root=world.root, tip=obstacle),
+        moved_pose,
+        atol=1e-9,
+    )
+
+
+def test_planner_moves_an_arm_to_joint_positions(tracy_planner):
+    """
+    An arm moved to joint positions ends at them.
+    """
+    arm = tracy_planner.robot.left_arm
+    goal = np.array([connection.position for connection in arm.active_connections])
+    goal[-1] += 1.0
+    trajectory = tracy_planner.move_to_joint_positions(
+        arm=arm, joint_positions=goal, touched=[]
+    )
+    np.testing.assert_allclose(trajectory.positions[-1], goal, atol=0.01)
+
+
 # %% Tracy cutting the avocado
 
 
@@ -4375,11 +4614,11 @@ def knife_mesh_installed(knife: Any) -> bool:
     )
 
 
-@dataclass
+@dataclass(kw_only=True)
 class TracyCuttingRun:
     """
-    Tracy's halving of the avocado, run to its end, with how far its gripper strayed
-    from the knife's handle after each step.
+    Tracy's halving of the avocado, run to its end, with how far each of its hands
+    strayed from what it holds after each step, and where its arms were.
     """
 
     demonstration: Any
@@ -4389,9 +4628,87 @@ class TracyCuttingRun:
 
     grip_errors: list[float]
     """
-    The largest difference between the gripper's pose and the pose holding the knife's
-    handle, after each step, as entries of their homogeneous transformations.
+    The largest difference between a hand's pose and the pose holding what it holds,
+    after each step and for each hand holding something, as entries of their
+    homogeneous transformations.
     """
+
+    hands_holding: list[str]
+    """
+    The names of the bodies held, for each entry of :attr:`grip_errors`.
+    """
+
+    arm_positions: list[list[np.ndarray]]
+    """
+    The joint positions of each of Tracy's led arms after every 25th step.
+    """
+
+    hand_offset_at_hold: np.ndarray
+    """
+    How far the tip of Tracy's left hand is from the middle of the halving's circuit
+    along the floor's axes when the hand takes hold of the avocado, in metres.
+    """
+
+
+def tracy_demonstration() -> Any:
+    """
+    :return: Tracy halving the avocado of seed 7 in MuJoCo, headless, without a world
+        of the pieces.
+    """
+    if not Tracy.is_description_installed():
+        pytest.skip("Tracy's description is not installed")
+    demo = importlib.import_module("demos.tracy_cutting_demo")
+    if not knife_mesh_installed(demo.MeshKnife()):
+        pytest.skip("The ROS package of the knife's mesh is not installed")
+    return demo.TracyCuttingDemonstration(headless=True, pit_seed=7, fruit_world=None)
+
+
+def run_tracy_cutting(*, demonstration: Any) -> TracyCuttingRun:
+    """
+    :param demonstration: Tracy's demonstration, not yet run.
+    :return: The demonstration run to its end, measured.
+    """
+    run = TracyCuttingRun(
+        demonstration=demonstration,
+        grip_errors=[],
+        hands_holding=[],
+        arm_positions=[],
+        hand_offset_at_hold=np.full(2, np.nan),
+    )
+    step = demonstration.step
+    take_hold_of_avocado = demonstration.take_hold_of_avocado
+    robot = demonstration.robot
+
+    def step_and_measure_the_grips() -> None:
+        step()
+        for arm in robot.arms:
+            if arm.held is None:
+                continue
+            body = demonstration.simulation.led_body_pose(body_name=arm.held.body_name)
+            holding = body.transformation() @ arm.held.tip_in_body
+            run.grip_errors.append(
+                float(np.abs(robot.tip_pose(arm=arm) - holding).max())
+            )
+            run.hands_holding.append(arm.held.body_name)
+        if (
+            round(demonstration.simulated_time / demonstration.simulation.time_step)
+            % 25
+            == 0
+        ):
+            run.arm_positions.append([arm.joint_positions.copy() for arm in robot.arms])
+
+    def take_hold_and_measure_where() -> None:
+        take_hold_of_avocado()
+        circuit = demonstration.halving.circuit(
+            demonstration=demonstration, fruit_pose=demonstration.whole_fruit
+        )
+        tip = robot.tip_pose(arm=demonstration.holding_arm)[:3, 3]
+        run.hand_offset_at_hold = tip[:2] - circuit.centre[:2]
+
+    demonstration.step = step_and_measure_the_grips
+    demonstration.take_hold_of_avocado = take_hold_and_measure_where
+    demonstration.run()
+    return run
 
 
 @pytest.fixture(scope="module")
@@ -4400,33 +4717,37 @@ def tracy_cutting_run(cutting: ModuleType) -> TracyCuttingRun:
     Tracy halving the avocado of seed 7 in MuJoCo, headless, without a world of the
     pieces.
     """
-    if not Tracy.is_description_installed():
-        pytest.skip("Tracy's description is not installed")
-    demo = importlib.import_module("demos.tracy_cutting_demo")
-    if not knife_mesh_installed(demo.MeshKnife()):
-        pytest.skip("The ROS package of the knife's mesh is not installed")
-    demonstration = demo.TracyCuttingDemonstration(
-        headless=True, pit_seed=7, fruit_world=None
-    )
-    run = TracyCuttingRun(demonstration=demonstration, grip_errors=[])
+    return run_tracy_cutting(demonstration=tracy_demonstration())
+
+
+@pytest.fixture(scope="module")
+def tracy_cutting_run_with_the_avocado_pushed(cutting: ModuleType) -> TracyCuttingRun:
+    """
+    Tracy's run of :func:`tracy_cutting_run`, the avocado pushed 3 cm away from Tracy
+    two seconds after it has come to rest, while Tracy's left hand comes down onto it.
+    """
+    demonstration = tracy_demonstration()
     step = demonstration.step
+    pushed = []
 
-    def step_and_measure_the_grip() -> None:
+    def step_and_push_the_avocado_once() -> None:
         step()
-        knife = demonstration.simulation.led_body_pose(
-            body_name=importlib.import_module("demos.studio").SceneName.KNIFE
+        if pushed or demonstration.simulated_time < demonstration.rest_duration + 2.0:
+            return
+        piece = demonstration.fruit.pieces[0]
+        pose = demonstration.fruit.pose_of(piece=piece)
+        demonstration.simulation.put_free_body(
+            body_name=piece.body_name,
+            pose=cutting.BodyPose(
+                position=pose.position + np.array([0.03, 0.0, 0.0]),
+                quaternion=pose.quaternion,
+                velocity=np.zeros(6),
+            ),
         )
-        holding = (
-            np.vstack([knife.placement(), [0.0, 0.0, 0.0, 1.0]])
-            @ demonstration.knife_grip
-        )
-        run.grip_errors.append(
-            float(np.abs(demonstration.robot.tip_pose() - holding).max())
-        )
+        pushed.append(pose)
 
-    demonstration.step = step_and_measure_the_grip
-    demonstration.run()
-    return run
+    demonstration.step = step_and_push_the_avocado_once
+    return run_tracy_cutting(demonstration=demonstration)
 
 
 def test_tracy_halves_the_avocado(tracy_cutting_run):
@@ -4436,27 +4757,154 @@ def test_tracy_halves_the_avocado(tracy_cutting_run):
     assert len(tracy_cutting_run.demonstration.fruit.pieces) == 2
 
 
+def test_tracy_presses_a_pushed_avocado_where_it_then_lies(
+    tracy_cutting_run, tracy_cutting_run_with_the_avocado_pushed
+):
+    """
+    An avocado pushed while Tracy's left hand comes down onto it is pressed where it
+    then lies, as near its middle as one never pushed.
+    """
+    pushed = tracy_cutting_run_with_the_avocado_pushed
+    assert (
+        np.linalg.norm(
+            pushed.hand_offset_at_hold - tracy_cutting_run.hand_offset_at_hold
+        )
+        <= pushed.demonstration.replanning_distance
+    )
+
+
+def test_tracy_halves_a_pushed_avocado(tracy_cutting_run_with_the_avocado_pushed):
+    """
+    Tracy still halves an avocado pushed while its left hand comes down onto it.
+    """
+    assert (
+        len(tracy_cutting_run_with_the_avocado_pushed.demonstration.fruit.pieces) == 2
+    )
+
+
+def test_tracy_gives_up_on_an_avocado_that_keeps_moving(cutting):
+    """
+    An avocado pushed again every half second while Tracy's left hand comes down onto
+    it stops the run once Tracy has replanned as often as it may.
+    """
+    demonstration = tracy_demonstration()
+    demonstration.replanning_limit = 1
+    exceptions = importlib.import_module("demos.exceptions")
+    step = demonstration.step
+    pushes = []
+
+    def step_and_push_the_avocado_every_half_second() -> None:
+        step()
+        due = (demonstration.simulated_time - demonstration.rest_duration) // 0.5
+        if due <= len(pushes):
+            return
+        piece = demonstration.fruit.pieces[0]
+        pose = demonstration.fruit.pose_of(piece=piece)
+        demonstration.simulation.put_free_body(
+            body_name=piece.body_name,
+            pose=cutting.BodyPose(
+                position=pose.position + np.array([0.0, 0.02, 0.0]),
+                quaternion=pose.quaternion,
+                velocity=np.zeros(6),
+            ),
+        )
+        pushes.append(pose)
+
+    demonstration.step = step_and_push_the_avocado_every_half_second
+    with pytest.raises(exceptions.AvocadoKeepsMoving):
+        demonstration.run()
+
+
 def test_tracy_holds_the_knife_by_its_handle_all_through(tracy_cutting_run):
     """
-    After every step of the run, Tracy's gripper holds the knife's handle where the
-    knife is, within the tolerance of its arm's kinematics.
+    After every step of the run, Tracy's right gripper holds the knife's handle where
+    the knife is, within the tolerance of its arm's kinematics.
     """
-    tolerance = tracy_cutting_run.demonstration.robot.kinematics.tolerance
-    assert len(tracy_cutting_run.grip_errors) > 0
-    assert max(tracy_cutting_run.grip_errors) <= tolerance
+    knife_arm = tracy_cutting_run.demonstration.knife_arm
+    errors = [
+        error
+        for error, held in zip(
+            tracy_cutting_run.grip_errors, tracy_cutting_run.hands_holding
+        )
+        if held == knife_arm.held.body_name
+    ]
+    assert len(errors) > 0
+    assert max(errors) <= knife_arm.kinematics.tolerance
 
 
-def test_links_of_tracys_arm_are_where_its_joints_put_them(tracy_cutting_run):
+def test_tracys_left_hand_stays_on_the_avocado_while_it_turns_it(tracy_cutting_run):
     """
-    Each link of Tracy's right arm is led to where the arm's joints put it.
+    While Tracy's left hand presses the avocado onto the board and turns it under the
+    knife, the hand stays where it took hold of the avocado, within the tolerance of its
+    arm's kinematics.
+    """
+    demonstration = tracy_cutting_run.demonstration
+    studio = importlib.import_module("demos.studio")
+    errors = [
+        error
+        for error, held in zip(
+            tracy_cutting_run.grip_errors, tracy_cutting_run.hands_holding
+        )
+        if held == studio.SceneName.AVOCADO
+    ]
+    assert len(errors) > 0
+    assert max(errors) <= demonstration.holding_arm.kinematics.tolerance
+
+
+def test_tracys_arms_keep_apart_all_through(tracy_cutting_run):
+    """
+    Tracy's two arms never come closer to each other than its planner's least distance
+    between them, all through the run.
+    """
+    demonstration = tracy_cutting_run.demonstration
+    world = deepcopy(demonstration.knife_arm.kinematics.world)
+    tracy = world.get_semantic_annotations_by_type(semantic_annotation_type=Tracy)[0]
+    sides = [
+        [
+            body
+            for body in world.get_kinematic_structure_entities_of_branch(
+                root=arm.active_connections[0].child
+            )
+            if isinstance(body, Body) and body.collision.shapes
+        ]
+        for arm in (tracy.right_arm, tracy.left_arm)
+    ]
+    least_distance = demonstration.planner.arm_clearance
+    checks = {
+        CollisionCheck.create_and_validate(
+            body_a=right, body_b=left, distance=least_distance
+        )
+        for right in sides[0]
+        for left in sides[1]
+    }
+    assert len(tracy_cutting_run.arm_positions) > 0
+    for knife_arm_positions, holding_arm_positions in tracy_cutting_run.arm_positions:
+        with world.batch_state_changes():
+            for arm, positions in (
+                (tracy.right_arm, knife_arm_positions),
+                (tracy.left_arm, holding_arm_positions),
+            ):
+                for connection, position in zip(arm.active_connections, positions):
+                    connection.position = position
+        contacts = world.collision_manager.collision_detector.check_collisions(
+            collision_matrix=CollisionMatrix(collision_checks=checks)
+        ).contacts
+        assert all(contact.distance >= least_distance for contact in contacts)
+
+
+def test_links_of_tracys_arms_are_where_their_joints_put_them(tracy_cutting_run):
+    """
+    Each link of each of Tracy's led arms is led to where the arm's joints put it.
     """
     demonstration = tracy_cutting_run.demonstration
     robot = demonstration.robot
-    for body in robot.moved_bodies:
-        led = demonstration.simulation.led_body_pose(body_name=body.name.name)
-        pose = robot.link_pose(body=body)
-        assert led.position == pytest.approx(pose.position, abs=1e-9)
-        assert abs(led.quaternion @ pose.quaternion) == pytest.approx(1.0, abs=1e-9)
+    for arm in robot.arms:
+        for body, pose in zip(
+            arm.moved_bodies, robot.link_poses(arm=arm, bodies=arm.moved_bodies)
+        ):
+            led = demonstration.simulation.led_body_pose(body_name=body.name.name)
+            assert led.position == pytest.approx(pose.position, abs=1e-9)
+            assert abs(led.quaternion @ pose.quaternion) == pytest.approx(1.0, abs=1e-9)
 
 
 def test_tracy_stands_with_its_table_top_under_the_board(tracy_cutting_run):

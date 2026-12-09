@@ -14,9 +14,15 @@ from dataclasses import dataclass, field
 import manifold3d
 import numpy as np
 from fruit.appearance import AvocadoAppearance
-from fruit.cutting import BodyPose, CuttableFruit, FruitPiece, KnifeBlade
+from fruit.cutting import (
+    BodyPose,
+    CuttableFruit,
+    CuttingPlane,
+    FruitPiece,
+    KnifeBlade,
+)
 from fruit.fruit_material import FruitMaterial
-from fruit.knife_strokes import KnifeStroke, StrokeAroundPit
+from fruit.knife_strokes import BladePose, KnifeStroke, StrokeAroundPit
 from fruit.random_pit import RandomPit
 from fruit.resistance import CuttingResistance, MaterialResistance
 from fruit.simulation import FruitSimulation, SimulationViewer
@@ -685,30 +691,59 @@ class SolidAvocadoDemonstration(ABC):
         for blade_pose in stroke.blade_path(
             demonstration=self, fruit_pose=self.whole_fruit
         ):
-            self.simulation.move_led_body(
-                body_name=SceneName.KNIFE,
-                position=blade_pose.edge,
-                quaternion=blade_pose.quaternion(),
-            )
-            self.step()
-            made = fruit.cut_with(blade=self.blade, pieces=uncut, materials=materials)
-            uncut = [piece for piece in uncut if piece in fruit.pieces]
-            if not made:
-                continue
-            for piece in made:
-                pose = fruit.pose_of(piece=piece)
-                centre = pose.to_world(points=piece.mass_distribution().centre[None])[0]
-                on_normal_side = bool((centre - plane.point) @ plane.normal > 0)
-                face_normal = pose.rotation().T @ plane.normal
-                cut_off.append(
-                    CutOff(
-                        piece=piece,
-                        face_normal=-face_normal if on_normal_side else face_normal,
-                        on_normal_side=on_normal_side,
-                    )
+            cut_off.extend(
+                self.advance_knife(
+                    blade_pose=blade_pose,
+                    plane=plane,
+                    pieces=uncut,
+                    materials=materials,
                 )
-            self.show_changes()
+            )
+            uncut = [piece for piece in uncut if piece in fruit.pieces]
         return [entry for entry in cut_off if entry.piece in fruit.pieces]
+
+    def advance_knife(
+        self,
+        *,
+        blade_pose: BladePose,
+        plane: CuttingPlane,
+        pieces: list[FruitPiece],
+        materials: frozenset[FruitMaterial],
+    ) -> list[CutOff]:
+        """
+        Lead the knife's blade into a pose, take a step and carry on its cut.
+
+        :param blade_pose: The pose.
+        :param plane: The plane the blade cuts along, in the world.
+        :param pieces: The pieces it may cut.
+        :param materials: The materials it cuts.
+        :return: The pieces the step cut off.
+        """
+        self.simulation.move_led_body(
+            body_name=SceneName.KNIFE,
+            position=blade_pose.edge,
+            quaternion=blade_pose.quaternion(),
+        )
+        self.step()
+        fruit = self.fruit
+        made = fruit.cut_with(blade=self.blade, pieces=pieces, materials=materials)
+        if not made:
+            return []
+        cut_off = []
+        for piece in made:
+            pose = fruit.pose_of(piece=piece)
+            centre = pose.to_world(points=piece.mass_distribution().centre[None])[0]
+            on_normal_side = bool((centre - plane.point) @ plane.normal > 0)
+            face_normal = pose.rotation().T @ plane.normal
+            cut_off.append(
+                CutOff(
+                    piece=piece,
+                    face_normal=-face_normal if on_normal_side else face_normal,
+                    on_normal_side=on_normal_side,
+                )
+            )
+        self.show_changes()
+        return cut_off
 
     def cut_in_half(self) -> list[CutOff]:
         """

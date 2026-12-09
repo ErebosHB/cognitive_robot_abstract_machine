@@ -642,8 +642,8 @@ def test_tracy_halves_the_avocado_in_isaac_sim_holding_the_knife_by_its_handle(
     demo_modules, isaac_app
 ):
     """
-    Tracy halves the avocado in Isaac Sim as in MuJoCo, its gripper on the knife's
-    handle at the end, and each link of its right arm led to where its joints put it.
+    Tracy halves the avocado in Isaac Sim as in MuJoCo, its right gripper on the knife's
+    handle at the end, and each link of its arms led to where its joints put it.
     """
     if not Tracy.is_description_installed():
         pytest.skip("Tracy's description is not installed")
@@ -652,14 +652,17 @@ def test_tracy_halves_the_avocado_in_isaac_sim_holding_the_knife_by_its_handle(
     demonstration = demonstration_in_isaac(demo_modules, isaac_app, "tracy_cutting")
     demonstration.run()
     assert len(demonstration.fruit.pieces) == 2
-    knife = demonstration.simulation.led_body_pose(
-        body_name=demo_modules["demos.studio"].SceneName.KNIFE
-    )
-    holding = (
-        np.vstack([knife.placement(), [0.0, 0.0, 0.0, 1.0]]) @ demonstration.knife_grip
-    )
+    knife_arm = demonstration.knife_arm
+    knife = demonstration.simulation.led_body_pose(body_name=knife_arm.held.body_name)
+    holding = knife.transformation() @ knife_arm.held.tip_in_body
     robot = demonstration.robot
-    assert np.abs(robot.tip_pose() - holding).max() <= robot.kinematics.tolerance
-    for body in robot.moved_bodies:
-        led = demonstration.simulation.body_pose(body_name=body.name.name)
-        assert led.position == pytest.approx(robot.link_pose(body=body).position)
+    assert (
+        np.abs(robot.tip_pose(arm=knife_arm) - holding).max()
+        <= knife_arm.kinematics.tolerance
+    )
+    for arm in robot.arms:
+        for body, pose in zip(
+            arm.moved_bodies, robot.link_poses(arm=arm, bodies=arm.moved_bodies)
+        ):
+            led = demonstration.simulation.body_pose(body_name=body.name.name)
+            assert led.position == pytest.approx(pose.position)

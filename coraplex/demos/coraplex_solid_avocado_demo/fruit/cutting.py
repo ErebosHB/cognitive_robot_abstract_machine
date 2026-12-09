@@ -170,6 +170,13 @@ class BodyPose:
         """
         return np.column_stack([self.rotation(), self.position])
 
+    def transformation(self) -> np.ndarray:
+        """
+        :return: The 4x4 homogeneous transformation from the body's frame into the
+            world.
+        """
+        return np.vstack([self.placement(), [0.0, 0.0, 0.0, 1.0]])
+
     def removal(self) -> np.ndarray:
         """
         :return: The 3x4 matrix that moves solids from the world into the body's

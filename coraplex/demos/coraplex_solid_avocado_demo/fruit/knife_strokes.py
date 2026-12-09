@@ -52,6 +52,18 @@ class BladePose:
             np.column_stack([self.along_edge, self.into_blade, across_blade])
         ).as_quat(scalar_first=True)
 
+    def rotated(self, *, rotation: Rotation, centre: np.ndarray) -> BladePose:
+        """
+        :param rotation: A rotation in the world.
+        :param centre: The point in the world it turns about, in metres.
+        :return: The blade carried along by the rotation.
+        """
+        return BladePose(
+            edge=centre + rotation.apply(self.edge - centre),
+            along_edge=rotation.apply(self.along_edge),
+            into_blade=rotation.apply(self.into_blade),
+        )
+
 
 # %% strokes
 
@@ -253,9 +265,14 @@ class CircuitStroke(KnifeStroke, ABC):
             far inside.
         """
 
-    def blade_path(
+    def circuit(
         self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
-    ) -> Iterator[BladePose]:
+    ) -> OutlineCircuit:
+        """
+        :param demonstration: The demonstration the stroke is made in.
+        :param fruit_pose: The pose of the whole fruit the stroke is given in.
+        :return: The way the edge goes once round the outline of the circled materials.
+        """
         plane = self.plane_in(fruit_pose=fruit_pose)
         fruit = demonstration.fruit
         circled = fruit.section_outline(
@@ -263,21 +280,39 @@ class CircuitStroke(KnifeStroke, ABC):
         )
         first_direction = fruit_pose.rotation() @ self.approach
         first_direction -= (first_direction @ plane.normal) * plane.normal
-        circuit = OutlineCircuit(
+        return OutlineCircuit(
             centre=circled.mean(axis=0),
             normal=plane.normal,
             first_direction=first_direction / np.linalg.norm(first_direction),
             outline=circled,
             clearance=self.clearance(demonstration=demonstration),
         )
+
+    def start_distance(
+        self, *, demonstration: SolidAvocadoDemonstration, circuit: OutlineCircuit
+    ) -> float:
+        """
+        :param demonstration: The demonstration the stroke is made in.
+        :param circuit: The stroke's way round the outline.
+        :return: How far from the circuit's centre the edge comes in from and goes out
+            to, :attr:`SolidAvocadoDemonstration.stroke_clearance` outside every piece
+            it cuts, in metres.
+        """
+        fruit = demonstration.fruit
         outline = np.vstack(
             [
                 fruit.pose_of(piece=piece).to_world(points=piece.outline.vertices)
                 for piece in self.pieces_to_cut(fruit=fruit)
             ]
         )
-        start = np.linalg.norm(outline - circuit.centre, axis=1).max()
-        start += demonstration.stroke_clearance
+        reach = np.linalg.norm(outline - circuit.centre, axis=1).max()
+        return float(reach) + demonstration.stroke_clearance
+
+    def blade_path(
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+    ) -> Iterator[BladePose]:
+        circuit = self.circuit(demonstration=demonstration, fruit_pose=fruit_pose)
+        start = self.start_distance(demonstration=demonstration, circuit=circuit)
         step_length = demonstration.step_length()
         direction = circuit.first_direction
         distance = start
@@ -312,6 +347,25 @@ class StrokeAroundPit(CircuitStroke):
 
     def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
         return [fruit.piece_with(material=FruitMaterial.PIT)]
+
+
+@dataclass(kw_only=True)
+class LevelStrokeAroundPit(StrokeAroundPit):
+    """
+    The knife cuts round the pit in the level plane through the stroke's point, however
+    the fruit lies, as a cook cuts level with the board.
+    """
+
+    def plane_in(self, *, fruit_pose: BodyPose) -> CuttingPlane:
+        """
+        The level plane through the point of the fruit's own plane, its normal pointing
+        up or down as that plane's does; see :meth:`KnifeStroke.plane_in`.
+        """
+        own_plane = super().plane_in(fruit_pose=fruit_pose)
+        return CuttingPlane(
+            point=own_plane.point,
+            normal=np.array([0.0, 0.0, np.sign(own_plane.normal[2])]),
+        )
 
 
 @dataclass(kw_only=True)
