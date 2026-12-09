@@ -41,7 +41,7 @@ also covers what the branch adds elsewhere in the repository.
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
 | `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` and `PhysicalThickness` now build on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
-| `test/coraplex_test/test_avocado_cutting.py` | 139 tests of the avocado. |
+| `test/coraplex_test/test_avocado_cutting.py` | 147 tests of the avocado. |
 | `test/coraplex_test/test_avocado_rl_package.py` | 12 tests of the force laws as numpy functions and of the package for reinforcement learning. |
 | `test/semantic_digital_twin_test` | `test_semantic_annotations/test_food_qualities.py` for the new qualities and mixins, and `test_adapters/test_knowrob_bridge.py` for the bridge. |
 | `.github/workflows/examples_and_demos.yml` | The first four demonstrations run headless in CI. |
@@ -163,12 +163,13 @@ A MuJoCo viewer opens on a cutting board in a small studio, plays the demonstrat
 real time and closes on its own 3 s after the last step. Every demo takes the same
 options:
 
-| Option         | Effect                                                               |
-|----------------|----------------------------------------------------------------------|
-| `--headless`   | Run without a viewer, as fast as the machine allows.                 |
-| `--speed X`    | Simulated seconds shown per second; `0.5` is half speed, `4` faster. |
-| `--seed N`     | Use the random pit, ripeness and look of seed `N` again.             |
-| `--firmness F` | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe).        |
+| Option              | Effect                                                               |
+|---------------------|----------------------------------------------------------------------|
+| `--headless`        | Run without a viewer, as fast as the machine allows.                 |
+| `--speed X`         | Simulated seconds shown per second; `0.5` is half speed, `4` faster. |
+| `--seed N`          | Use the random pit, ripeness and look of seed `N` again.             |
+| `--firmness F`      | Make the avocado `F` N firm, from 200 (hard) to 7 (overripe).        |
+| `--no-prepare-cuts` | Work out a cut only once the knife is through; it pauses longer.     |
 
 At the end each demo prints the seed and what the avocado's material put up against the
 tools, for example:
@@ -954,7 +955,7 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 
 | Test file | What it covers |
 |---|---|
-| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics, Tracy halving the avocado, and fetching the avocado's meshes from `private_meshes`. |
+| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics, Tracy halving the avocado, fetching the avocado's meshes from `private_meshes`, how the demos draw MuJoCo's viewer, and their command line. |
 | `test/coraplex_test/test_avocado_rl_package.py` | The force laws as numpy functions against the demos' own results, and the package for reinforcement learning: its own tests, and its contacts and fruits against the demos'. |
 | `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
 | `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |

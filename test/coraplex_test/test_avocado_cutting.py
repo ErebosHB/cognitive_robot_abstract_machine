@@ -18,6 +18,7 @@ from types import ModuleType
 
 import manifold3d
 import mujoco
+import mujoco.viewer
 import numpy as np
 import pytest
 import trimesh
@@ -25,6 +26,7 @@ from krrood.adapters.json_serializer import from_json, to_json
 from krrood.ormatic.data_access_objects.helper import to_dao
 from krrood.ormatic.utils import create_engine
 from krrood.patterns.called_positionally import called_positionally
+from scipy.spatial.transform import Rotation
 from semantic_digital_twin.adapters.package_resolver import PrefixPathPackageLocator
 from semantic_digital_twin.robots.tracy import Tracy, TracyJoint
 from semantic_digital_twin.semantic_annotations.qualities.quality import (
@@ -4045,6 +4047,207 @@ def test_mirrored_equipment_draws_a_mesh_as_its_own_surface(cutting, scene_with_
     assert np.array_equal(surface.faces, shape.surface.faces)
 
 
+# %% showing a run in MuJoCo's viewer
+
+
+@dataclass(kw_only=True)
+class ViewerCamera:
+    """
+    Where a viewer window's camera looks from, as a viewer points it.
+    """
+
+    lookat: np.ndarray = field(default_factory=lambda: np.zeros(3))
+    """
+    The point the camera looks at, in metres.
+    """
+
+    distance: float = 0.0
+    """
+    How far the camera stands from :attr:`lookat`, in metres.
+    """
+
+    azimuth: float = 0.0
+    """
+    The camera's direction about the vertical, in degrees.
+    """
+
+    elevation: float = 0.0
+    """
+    The camera's height angle, in degrees.
+    """
+
+
+@dataclass(kw_only=True)
+class ViewerWindowThatRecordsSyncs:
+    """
+    Stands in for a window of MuJoCo's passive viewer, keeping whether each drawing sent
+    the simulation's state alone and each model loaded into it.
+    """
+
+    cam: ViewerCamera = field(default_factory=ViewerCamera)
+    """
+    The window's camera.
+    """
+
+    state_only_syncs: list[bool] = field(default_factory=list)
+    """
+    For each sync, whether it sent the simulation's state alone, in order.
+    """
+
+    loaded_models: list[mujoco.MjModel] = field(default_factory=list)
+    """
+    The models loaded into the window after it opened, in order.
+    """
+
+    @called_positionally
+    def launch_passive(self, model: mujoco.MjModel, data: mujoco.MjData) -> Any:
+        """
+        :param model: The model the window opens on.
+        :param data: Its data.
+        :return: This window, open.
+        """
+        return self
+
+    def sync(self, *, state_only: bool = False) -> None:
+        """
+        :param state_only: Whether to send the simulation's state alone.
+        """
+        self.state_only_syncs.append(state_only)
+
+    def is_running(self) -> bool:
+        """
+        :return: Whether the window is open, which it always is.
+        """
+        return True
+
+    def _sim(self) -> Any:
+        """
+        :return: What loads models into the window: the window itself.
+        """
+        return self
+
+    @called_positionally
+    def load(self, model: mujoco.MjModel, data: mujoco.MjData, file_name: str) -> None:
+        """
+        :param model: The model to show.
+        :param data: Its data.
+        :param file_name: The file it came from, unused here.
+        """
+        self.loaded_models.append(model)
+
+
+@pytest.fixture
+def recording_window(monkeypatch: pytest.MonkeyPatch) -> ViewerWindowThatRecordsSyncs:
+    """
+    The window every viewer opened during the test draws into.
+    """
+    window = ViewerWindowThatRecordsSyncs()
+    monkeypatch.setattr(mujoco.viewer, "launch_passive", window.launch_passive)
+    return window
+
+
+def test_viewer_sends_the_whole_model_once_and_then_the_state_alone(
+    fruit, recording_window
+):
+    """
+    A viewer's first drawing sends its window the whole model, each drawing after it
+    the simulation's state alone, which is all that moves the bodies.
+    """
+    viewer = fruit.simulation.open_viewer(camera_target=np.zeros(3))
+    for _ in range(3):
+        viewer.draw()
+    assert recording_window.state_only_syncs == [False, True, True]
+
+
+def test_viewer_sends_the_whole_model_again_after_showing_a_changed_scene(
+    fruit, recording_window, slanted_plane
+):
+    """
+    Once the viewer shows the scene a cut has changed, its next drawing sends the whole
+    new model, and the drawings after it the state alone.
+    """
+    viewer = fruit.simulation.open_viewer(camera_target=np.zeros(3))
+    viewer.draw()
+    fruit.cut(plane=slanted_plane)
+    viewer.show_changes()
+    viewer.draw()
+    viewer.draw()
+    assert recording_window.loaded_models == [fruit.simulation.model]
+    assert recording_window.state_only_syncs == [False, False, True]
+
+
+@dataclass(kw_only=True)
+class ViewerThatRecordsDrawingTimes:
+    """
+    Stands in for a demonstration's viewer, keeping when in the playback each drawing
+    came.
+    """
+
+    demonstration: Any
+    """
+    The demonstration drawing into it.
+    """
+
+    drawn_at: list[float] = field(default_factory=list)
+    """
+    The playback time of each drawing, simulated time over playback speed, in seconds.
+    """
+
+    def draw(self) -> None:
+        """
+        Keep the playback time of this drawing.
+        """
+        demonstration = self.demonstration
+        self.drawn_at.append(
+            demonstration.simulated_time / demonstration.playback_speed
+        )
+
+
+def test_demo_draws_its_viewer_once_a_drawing_interval_has_passed(cutting):
+    """
+    A demonstration draws its viewer at the first step once its drawing interval of
+    playback time has passed since the last drawing, and at no other step.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    demonstration = demo.AvocadoCuttingDemonstration(
+        headless=True, pit_seed=7, fruit_world=None, playback_speed=4.0
+    )
+    viewer = ViewerThatRecordsDrawingTimes(demonstration=demonstration)
+    demonstration.viewer = viewer
+    for _ in range(100):
+        demonstration.step()
+    step = demonstration.simulation.time_step / demonstration.playback_speed
+    gaps = np.diff(viewer.drawn_at)
+    assert len(gaps) > 0
+    assert gaps.min() >= demonstration.drawing_interval - 1e-12
+    assert gaps.max() < demonstration.drawing_interval + step
+
+
+# %% the demos' command line
+
+
+@pytest.mark.parametrize(
+    "options, prepares_cuts",
+    [(["--headless"], True), (["--headless", "--no-prepare-cuts"], False)],
+    ids=["by default", "told not to"],
+)
+def test_demo_from_the_command_line_works_out_cuts_ahead(
+    cutting, options, prepares_cuts
+):
+    """
+    A demonstration started from the command line works out each begun cut in another
+    process, unless told not to.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    demonstration = demo.AvocadoCuttingDemonstration.from_command_line(
+        description="", arguments=options
+    )
+    try:
+        assert demonstration.fruit.prepares_cuts is prepares_cuts
+    finally:
+        demonstration.fruit.close()
+
+
 # %% an arm's kinematics
 
 
@@ -4083,6 +4286,28 @@ def right_arm_positions(
             tracy_arm_pose[connection.name.name]
             for connection in right_arm_kinematics.arm.active_connections
         ]
+    )
+
+
+def test_poses_of_several_transformations_at_once_are_the_poses_of_each(cutting):
+    """
+    Bodies at rest at several transformations at once each have the transformation's
+    translation as position and its rotation as quaternion, scalar first.
+    """
+    rotations = Rotation.from_euler(
+        "xyz", [[0.1, 0.2, 0.3], [1.0, -0.5, 2.0], [0.0, 0.0, 0.0]]
+    )
+    translations = np.array([[1.0, 2.0, 3.0], [0.0, 0.0, 0.0], [-1.0, 0.5, 0.0]])
+    transformations = np.tile(np.eye(4), (3, 1, 1))
+    transformations[:, :3, :3] = rotations.as_matrix()
+    transformations[:, :3, 3] = translations
+    poses = cutting.BodyPose.from_transformations(transformations=transformations)
+    assert np.array([pose.position for pose in poses]) == pytest.approx(translations)
+    assert np.array([pose.quaternion for pose in poses]) == pytest.approx(
+        rotations.as_quat(scalar_first=True)
+    )
+    assert np.array([pose.velocity for pose in poses]) == pytest.approx(
+        np.zeros((3, 6))
     )
 
 

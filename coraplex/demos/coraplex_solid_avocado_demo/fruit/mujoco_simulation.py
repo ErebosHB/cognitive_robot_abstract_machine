@@ -602,6 +602,12 @@ class MuJoCoViewer(SimulationViewer):
     The model the window shows.
     """
 
+    model_sent_whole: mujoco.MjModel | None = field(init=False, default=None)
+    """
+    The model a drawing last sent the window whole; the drawings after it send the
+    simulation's state alone while the window shows that model.
+    """
+
     def __post_init__(self) -> None:
         """
         Open the window and point the camera at :attr:`camera_target`.
@@ -625,7 +631,8 @@ class MuJoCoViewer(SimulationViewer):
         self.shown_model = self.simulation.model
 
     def draw(self) -> None:
-        self.handle.sync()
+        self.handle.sync(state_only=self.model_sent_whole is self.shown_model)
+        self.model_sent_whole = self.shown_model
 
     def close(self) -> None:
         """

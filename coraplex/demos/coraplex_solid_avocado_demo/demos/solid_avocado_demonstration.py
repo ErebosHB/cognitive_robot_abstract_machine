@@ -23,7 +23,7 @@ from fruit.simulation import FruitSimulation, SimulationViewer
 from fruit.texture import AvocadoTexture, FruitTexture
 from integrations.fruit_world import FruitWorld
 from scipy.spatial.transform import Rotation
-from typing_extensions import Iterator
+from typing_extensions import Iterator, Self
 
 from demos.exceptions import FruitNotCut
 from demos.mujoco_studio import MuJoCoStudio
@@ -90,6 +90,12 @@ class SolidAvocadoDemonstration(ABC):
     """
     Whether a run without a viewer keeps to :attr:`playback_speed` as well, for a viewer
     following it from elsewhere, such as cramera.
+    """
+
+    drawing_interval: float = 1.0 / 60.0
+    """
+    Playback time between two drawings of the viewer, in seconds, as often as a screen
+    shows a new picture.
     """
 
     prepares_cuts: bool = False
@@ -294,6 +300,12 @@ class SolidAvocadoDemonstration(ABC):
     Simulated time of the last update of :attr:`fruit_world`, in seconds.
     """
 
+    drawn_at: float = field(init=False, default=-np.inf)
+    """
+    Playback time of the last drawing of the viewer, simulated time over
+    :attr:`playback_speed`, in seconds.
+    """
+
     whole_fruit: BodyPose = field(init=False)
     """
     The pose of the whole avocado at rest, the frame the strokes are given in.
@@ -331,12 +343,14 @@ class SolidAvocadoDemonstration(ABC):
         self.largest_tool_forces = [0.0 for _ in self.resistances]
 
     @classmethod
-    def run_from_command_line(cls, *, description: str) -> None:
+    def from_command_line(
+        cls, *, description: str, arguments: list[str] | None
+    ) -> Self:
         """
-        Build the demonstration with the options given on the command line, run it, and
-        print the seed and what the avocado's material put up against the tools.
-
         :param description: What the demonstration does, for the command line's help.
+        :param arguments: The command line's options; None for those Python was started
+            with.
+        :return: The demonstration with those options, built and not run yet.
         """
         parser = argparse.ArgumentParser(description=description)
         parser.add_argument(
@@ -360,13 +374,31 @@ class SolidAvocadoDemonstration(ABC):
             default=None,
             help="how firm the avocado is in newtons, from 200 (hard) to 7 (overripe)",
         )
-        arguments = parser.parse_args()
-        demonstration = cls(
-            headless=arguments.headless,
-            playback_speed=arguments.speed,
-            pit_seed=arguments.seed,
-            firmness=arguments.firmness,
+        parser.add_argument(
+            "--prepare-cuts",
+            action=argparse.BooleanOptionalAction,
+            default=True,
+            help="work out each begun cut in another process while the knife goes "
+            "through, so a cut pauses the run only for adding the pieces' bodies",
         )
+        options = parser.parse_args(arguments)
+        return cls(
+            headless=options.headless,
+            playback_speed=options.speed,
+            pit_seed=options.seed,
+            firmness=options.firmness,
+            prepares_cuts=options.prepare_cuts,
+        )
+
+    @classmethod
+    def run_from_command_line(cls, *, description: str) -> None:
+        """
+        Build the demonstration with the options Python was started with, run it, and
+        print the seed and what the avocado's material put up against the tools.
+
+        :param description: What the demonstration does, for the command line's help.
+        """
+        demonstration = cls.from_command_line(description=description, arguments=None)
         demonstration.run()
         print(f"The avocado came from seed {demonstration.pit_seed}.")
         print(demonstration.texture_report())
@@ -588,7 +620,7 @@ class SolidAvocadoDemonstration(ABC):
         Advance the simulation by one step with the forces the avocado's material puts
         up against the tools, let go of the pieces pulled apart, record bruises, bring
         :attr:`fruit_world` up to date once :attr:`world_update_interval` has passed,
-        and show the step.
+        and draw the viewer once :attr:`drawing_interval` has.
 
         :raises UnstableSimulation: If the simulation reports diverging accelerations.
         """
@@ -604,12 +636,13 @@ class SolidAvocadoDemonstration(ABC):
         self.simulated_time += self.simulation.time_step
         if self.simulated_time - self.world_updated_at >= self.world_update_interval:
             self.update_fruit_world()
-        if self.viewer is not None:
-            self.viewer.draw()
-        elif not self.paced:
+        if self.viewer is None and not self.paced:
             return
-        shown_at = self.playback_start + self.simulated_time / self.playback_speed
-        time.sleep(max(0.0, shown_at - time.time()))
+        played = self.simulated_time / self.playback_speed
+        if self.viewer is not None and played - self.drawn_at >= self.drawing_interval:
+            self.viewer.draw()
+            self.drawn_at = played
+        time.sleep(max(0.0, self.playback_start + played - time.time()))
 
     def update_fruit_world(self) -> None:
         """

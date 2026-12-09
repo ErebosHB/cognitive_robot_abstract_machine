@@ -311,8 +311,9 @@ class RobotInScene:
         :return: The links the arm moves, each a tool led by hand where the arm has it.
         """
         tools = []
-        for body in self.moved_bodies:
-            pose = self.link_pose(body=body)
+        for body, pose in zip(
+            self.moved_bodies, self.link_poses(bodies=self.moved_bodies)
+        ):
             tools.append(
                 LedTool(
                     name=body.name.name,
@@ -354,10 +355,22 @@ class RobotInScene:
         :param body: A link the arm moves.
         :return: Where it is in the scene.
         """
-        return BodyPose.from_transformation(
-            transformation=self.placement
-            @ self.kinematics.frame_pose(
-                frame=body, joint_positions=self.joint_positions
+        return self.link_poses(bodies=[body])[0]
+
+    def link_poses(self, *, bodies: list[Body]) -> list[BodyPose]:
+        """
+        :param bodies: Links the arm moves.
+        :return: Where each is in the scene, in the same order.
+        """
+        return BodyPose.from_transformations(
+            transformations=np.stack(
+                [
+                    self.placement
+                    @ self.kinematics.frame_pose(
+                        frame=body, joint_positions=self.joint_positions
+                    )
+                    for body in bodies
+                ]
             )
         )
 
@@ -386,8 +399,9 @@ class RobotInScene:
         if np.array_equal(joint_positions, self.joint_positions):
             return
         self.joint_positions = joint_positions
-        for body in self.moved_bodies:
-            pose = self.link_pose(body=body)
+        for body, pose in zip(
+            self.moved_bodies, self.link_poses(bodies=self.moved_bodies)
+        ):
             simulation.move_led_body(
                 body_name=body.name.name,
                 position=pose.position,

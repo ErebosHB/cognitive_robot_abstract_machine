@@ -110,13 +110,26 @@ class BodyPose:
             into the world.
         :return: The body at rest there.
         """
-        return cls(
-            position=transformation[:3, 3].copy(),
-            quaternion=Rotation.from_matrix(transformation[:3, :3]).as_quat(
-                scalar_first=True
-            ),
-            velocity=np.zeros(6),
+        return cls.from_transformations(transformations=transformation[None])[0]
+
+    @classmethod
+    def from_transformations(cls, *, transformations: np.ndarray) -> list[BodyPose]:
+        """
+        :param transformations: The 4x4 homogeneous transformations from the frames of
+            bodies into the world, stacked along the first axis.
+        :return: The bodies at rest there, in the same order.
+        """
+        quaternions = Rotation.from_matrix(transformations[:, :3, :3]).as_quat(
+            scalar_first=True
         )
+        return [
+            cls(
+                position=transformation[:3, 3].copy(),
+                quaternion=quaternion,
+                velocity=np.zeros(6),
+            )
+            for transformation, quaternion in zip(transformations, quaternions)
+        ]
 
     def rotation(self) -> np.ndarray:
         """
