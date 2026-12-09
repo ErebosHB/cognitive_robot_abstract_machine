@@ -70,6 +70,12 @@ class MuJoCoStudio(Studio):
     enabled so that pieces at rest cost nothing to simulate.
     """
 
+    site_group: int = 4
+    """
+    The group of the tools' sites, one MuJoCo's viewer hides unless asked to show it,
+    as a site marks a point for the demonstrations alone.
+    """
+
     @classproperty
     def simulator_name(cls) -> SimulatorName:
         return SimulatorName.MUJOCO
@@ -100,7 +106,7 @@ class MuJoCoStudio(Studio):
                 quat=list(tool.quaternion),
             )
             for site_name in tool.site_names:
-                body.add_site(name=site_name)
+                body.add_site(name=site_name, group=self.site_group)
             for shape in tool.shapes:
                 self.add_shape(spec=spec, body=body, shape=shape)
         model = spec.compile()

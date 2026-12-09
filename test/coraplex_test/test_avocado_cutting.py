@@ -3995,6 +3995,23 @@ def mujoco_scene_with_a_mesh(scene_with_a_mesh: Any) -> Any:
     )
 
 
+def test_tool_sites_are_not_drawn_in_mujocos_viewer(scene_with_a_mesh):
+    """
+    A site of a tool marks a point for the demonstrations alone: MuJoCo's viewer does
+    not draw it unless asked to.
+    """
+    (tool,) = scene_with_a_mesh.tools
+    tool.site_names.append("marked_point")
+    model = (
+        importlib.import_module("demos.mujoco_studio")
+        .MuJoCoStudio()
+        .build(scene=scene_with_a_mesh)
+        .model
+    )
+    (group,) = model.site("marked_point").group
+    assert not mujoco.MjvOption().sitegroup[group]
+
+
 def test_mujoco_studio_lays_the_floor_at_the_height_the_scene_gives(
     mujoco_scene_with_a_mesh, scene_with_a_mesh
 ):
