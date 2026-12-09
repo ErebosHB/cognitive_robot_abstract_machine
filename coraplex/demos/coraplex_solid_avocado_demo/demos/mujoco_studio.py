@@ -70,6 +70,12 @@ class MuJoCoStudio(Studio):
     enabled so that pieces at rest cost nothing to simulate.
     """
 
+    visual_mesh_face_limit: int = 10_000
+    """
+    The most triangles a mesh that touches nothing keeps; a finer one is simplified to
+    that many, keeping its shape as closely as it can.
+    """
+
     @classproperty
     def simulator_name(cls) -> SimulatorName:
         return SimulatorName.MUJOCO
@@ -145,10 +151,18 @@ class MuJoCoStudio(Studio):
                     **options,
                 )
             case StudioMesh():
+                surface = shape.surface
+                if (
+                    not shape.collides
+                    and len(surface.faces) > self.visual_mesh_face_limit
+                ):
+                    surface = surface.simplify_quadric_decimation(
+                        face_count=self.visual_mesh_face_limit
+                    )
                 mesh = spec.add_mesh(
                     name=f"studio_mesh_{len(spec.meshes)}",
-                    uservert=np.asarray(shape.surface.vertices, dtype=float).ravel(),
-                    userface=np.asarray(shape.surface.faces, dtype=int).ravel(),
+                    uservert=np.asarray(surface.vertices, dtype=float).ravel(),
+                    userface=np.asarray(surface.faces, dtype=int).ravel(),
                     inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
                 )
                 body.add_geom(

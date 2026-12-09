@@ -3995,6 +3995,64 @@ def mujoco_scene_with_a_mesh(scene_with_a_mesh: Any) -> Any:
     )
 
 
+@pytest.fixture
+def fine_sphere() -> trimesh.Trimesh:
+    """
+    A sphere of 5120 triangles, a tenth of a metre across.
+    """
+    return trimesh.creation.icosphere(subdivisions=4, radius=0.05)
+
+
+@pytest.mark.parametrize("collides", [False, True], ids=["visual", "colliding"])
+def test_mujoco_studio_keeps_at_most_its_face_limit_of_a_visual_mesh(
+    scene_with_a_mesh, studio, fine_sphere, collides
+):
+    """
+    The MuJoCo studio simplifies a mesh that touches nothing, and has more triangles
+    than its face limit, to that many triangles, and keeps a colliding mesh whole.
+    """
+    scene_with_a_mesh.shapes.append(
+        studio.StudioMesh(
+            name="fine_sphere",
+            surface=fine_sphere,
+            material=studio.StudioMaterial.ROBOT,
+            collides=collides,
+        )
+    )
+    mujoco_studio = importlib.import_module("demos.mujoco_studio").MuJoCoStudio(
+        visual_mesh_face_limit=500
+    )
+    model = mujoco_studio.build(scene=scene_with_a_mesh).model
+    (mesh,) = model.geom("fine_sphere").dataid
+    expected = (
+        len(fine_sphere.faces) if collides else mujoco_studio.visual_mesh_face_limit
+    )
+    assert model.mesh_facenum[mesh] == expected
+
+
+def test_mujoco_studio_keeps_a_visual_mesh_within_its_face_limit_whole(
+    scene_with_a_mesh, studio, fine_sphere
+):
+    """
+    The MuJoCo studio keeps a mesh that touches nothing whole while it has no more
+    triangles than the studio's face limit.
+    """
+    scene_with_a_mesh.shapes.append(
+        studio.StudioMesh(
+            name="fine_sphere",
+            surface=fine_sphere,
+            material=studio.StudioMaterial.ROBOT,
+            collides=False,
+        )
+    )
+    mujoco_studio = importlib.import_module("demos.mujoco_studio").MuJoCoStudio(
+        visual_mesh_face_limit=len(fine_sphere.faces)
+    )
+    model = mujoco_studio.build(scene=scene_with_a_mesh).model
+    (mesh,) = model.geom("fine_sphere").dataid
+    assert model.mesh_facenum[mesh] == len(fine_sphere.faces)
+
+
 def test_mujoco_studio_lays_the_floor_at_the_height_the_scene_gives(
     mujoco_scene_with_a_mesh, scene_with_a_mesh
 ):

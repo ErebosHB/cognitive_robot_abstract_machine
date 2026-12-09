@@ -47,8 +47,9 @@ also covers what the branch adds elsewhere in the repository.
 | `.github/workflows/examples_and_demos.yml` | The first four demonstrations run headless in CI. |
 | `.gitignore` | The USD stages and paintings the export scripts write into this folder. |
 
-No dependency is added. MuJoCo, manifold3d, trimesh, SciPy, scikit-image and Pillow are
-already dependencies of the workspace. `usd-core` (an optional dependency of
+One dependency is added to `coraplex`: `fast-simplification`, which trimesh uses to
+simplify the robot's finest meshes in MuJoCo. MuJoCo, manifold3d, trimesh, SciPy,
+scikit-image and Pillow are already dependencies of the workspace. `usd-core` (an optional dependency of
 `semantic_digital_twin`), ROS 2 Jazzy and KnowRob, built from source, are needed only for
 writing USD, publishing and asking KnowRob.
 

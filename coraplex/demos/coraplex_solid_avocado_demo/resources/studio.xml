@@ -1,6 +1,6 @@
 <mujoco model="studio">
   <asset>
-    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.82 0.89 0.96" rgb2="0.34 0.42 0.52" width="512" height="3072" />
+    <texture name="sky" type="skybox" builtin="gradient" rgb1="0.82 0.89 0.96" rgb2="0.34 0.42 0.52" width="128" height="768" />
     <texture name="floor" type="2d" builtin="checker" rgb1="0.86 0.86 0.84" rgb2="0.78 0.78 0.76" width="512" height="512" />
     <material name="floor" texture="floor" texrepeat="12 12" reflectance="0.05" />
     <material name="wood" specular="0.15" shininess="0.25" />
