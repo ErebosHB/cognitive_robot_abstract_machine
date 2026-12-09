@@ -10,6 +10,7 @@ from __future__ import annotations
 import multiprocessing
 import tempfile
 from concurrent.futures import Future, ProcessPoolExecutor
+import dataclasses
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -839,6 +840,12 @@ class SolidMesh:
     The mesh's arrays; an empty one where the solid has none of that kind.
     """
 
+    tolerance: float
+    """
+    The distance in metres within which manifold3d's booleans treat the solid's
+    triangles as coplanar and its edges as negligible.
+    """
+
     @classmethod
     def from_solid(cls, *, solid: manifold3d.Manifold) -> SolidMesh:
         """
@@ -850,7 +857,8 @@ class SolidMesh:
             arrays={
                 array_field: np.array(getattr(mesh, array_field))
                 for array_field in SolidMeshField
-            }
+            },
+            tolerance=solid.get_tolerance(),
         )
 
     def to_solid(self) -> manifold3d.Manifold:
@@ -864,7 +872,7 @@ class SolidMesh:
                     for array_field, array in self.arrays.items()
                 }
             )
-        )
+        ).set_tolerance(self.tolerance)
 
 
 @dataclass(kw_only=True)
@@ -962,7 +970,7 @@ class CutGeometry:
             halves = part.solid.split_by_plane(plane.normal.tolist(), offset)
             for side, half in zip(sides, halves):
                 if half.volume() > self.negligible_volume:
-                    side.append(part.within(region=half))
+                    side.append(dataclasses.replace(part, solid=half))
         if not (sides[0] and sides[1]):
             return []
         groups = [

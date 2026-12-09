@@ -718,6 +718,25 @@ def test_parts_left_uncut_stay_together(cutting, fruit):
     )
 
 
+def test_scored_skin_is_each_side_as_the_plane_cuts_it(cutting, fruit, slanted_plane):
+    """
+    Scoring the skin gives the pieces the two sides the plane cuts off the skin, with no
+    triangles added, so skin scored again and again stays as fine as its cuts.
+    """
+    skin = frozenset({cutting.FruitMaterial.SKIN})
+    (whole,) = fruit.pieces
+    (whole_skin,) = whole.parts_of(materials=skin)
+    plane = slanted_plane.seen_from(pose=fruit.pose_of(piece=whole))
+    sides = whole_skin.solid.split_by_plane(
+        plane.normal.tolist(), float(plane.point @ plane.normal)
+    )
+    made = fruit.cut(plane=slanted_plane, materials=skin)
+    cut_skin = [part.solid for piece in made for part in piece.parts_of(materials=skin)]
+    assert sorted((solid.num_vert(), solid.num_tri()) for solid in cut_skin) == sorted(
+        (side.num_vert(), side.num_tri()) for side in sides
+    )
+
+
 def test_released_piece_moves_freely_from_where_it_was(held_fruit):
     """
     Releasing a held piece gives its body a free joint and leaves it where it was.
@@ -2229,6 +2248,19 @@ def test_piece_keeps_the_painting_of_where_it_lay_in_the_fruit(
                 assert difference == pytest.approx(np.zeros(2), abs=1e-6)
                 compared += 1
     assert compared > 0
+
+
+def test_solid_sent_as_its_mesh_comes_back_with_its_tolerance(cutting, fruit):
+    """
+    A cut skin rebuilt from its mesh keeps the tolerance manifold3d gave it, so another
+    process cuts and covers it as the solid itself would be.
+    """
+    (skin,) = fruit.pieces[0].parts_of(
+        materials=frozenset({cutting.FruitMaterial.SKIN})
+    )
+    side, _ = skin.solid.split_by_plane([1.0, 0.3, 0.4], 0.004)
+    rebuilt = cutting.SolidMesh.from_solid(solid=side).to_solid()
+    assert rebuilt.get_tolerance() == side.get_tolerance()
 
 
 def test_a_cut_worked_out_in_another_process_makes_what_a_cut_here_makes(
