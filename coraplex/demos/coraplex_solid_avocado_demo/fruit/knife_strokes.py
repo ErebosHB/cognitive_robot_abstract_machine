@@ -47,10 +47,25 @@ class BladePose:
         """
         :return: The orientation of the blade's site in the world, scalar first.
         """
-        across_blade = np.cross(self.along_edge, self.into_blade)
-        return Rotation.from_matrix(
-            np.column_stack([self.along_edge, self.into_blade, across_blade])
-        ).as_quat(scalar_first=True)
+        return Rotation.from_matrix(self.transformation()[:3, :3]).as_quat(
+            scalar_first=True
+        )
+
+    def transformation(self) -> np.ndarray:
+        """
+        :return: The pose of the blade's site in the world, as a 4x4 homogeneous
+            transformation.
+        """
+        transformation = np.eye(4)
+        transformation[:3, :3] = np.column_stack(
+            [
+                self.along_edge,
+                self.into_blade,
+                np.cross(self.along_edge, self.into_blade),
+            ]
+        )
+        transformation[:3, 3] = self.edge
+        return transformation
 
     def rotated(self, *, rotation: Rotation, centre: np.ndarray) -> BladePose:
         """

@@ -1279,6 +1279,36 @@ class AvocadoAppearance:
     How the pit looks.
     """
 
+    bruise: FleshPainting = field(
+        default_factory=lambda: FleshPainting(
+            roughness=0.6,
+            colours=[
+                DepthColour(
+                    depth=0.0,
+                    colour=Color.from_red_green_blue(
+                        red=0.22, green=0.13, blue=0.05, opacity=1.0
+                    ),
+                ),
+                DepthColour(
+                    depth=0.003,
+                    colour=Color.from_red_green_blue(
+                        red=0.4, green=0.27, blue=0.1, opacity=1.0
+                    ),
+                ),
+                DepthColour(
+                    depth=0.008,
+                    colour=Color.from_red_green_blue(
+                        red=0.52, green=0.4, blue=0.18, opacity=1.0
+                    ),
+                ),
+            ],
+        )
+    )
+    """
+    How bruised flesh looks: brown, darkest just under the skin, and dull; it lies in
+    its painting as the flesh lies in the flesh's.
+    """
+
     refinement: CutFaceRefinement = field(default_factory=CutFaceRefinement)
     """
     The points added inside cut faces, so that their painting shows across them.
@@ -1339,6 +1369,11 @@ class FruitLook:
     How each material of the fruit looks.
     """
 
+    bruise: TissueLook
+    """
+    How the fruit's bruised flesh looks.
+    """
+
     @classmethod
     def from_solids(
         cls,
@@ -1372,6 +1407,9 @@ class FruitLook:
                 )
                 for material in solids
             },
+            bruise=appearance.bruise.paint(
+                shape=shape, ripening=ripening, generator=generator
+            ),
         )
 
     def part_surface(
@@ -1466,17 +1504,28 @@ class FruitLook:
         return np.where(use_smooth[..., None], smooth, normals[:, None, :])
 
     def add_textures(
-        self, *, spec: mujoco.MjSpec, material_names: dict[FruitMaterial, str]
+        self,
+        *,
+        spec: mujoco.MjSpec,
+        material_names: dict[FruitMaterial, str],
+        bruise_material_name: str,
     ) -> None:
         """
-        Add each material's painting to a scene, and let the scene's material that draws
-        that material of the fruit show it.
+        Add each material's painting and the bruise's to a scene, and let the scene's
+        material that draws that material of the fruit, or its bruised flesh, show it.
 
         :param spec: The scene.
         :param material_names: The name of the scene's material drawing each material.
+        :param bruise_material_name: The name of the scene's material drawing bruised
+            flesh.
         """
-        for material, tissue in self.tissues.items():
-            name = f"{material_names[material]}_painting"
+        paintings = [
+            (material_names[material], tissue)
+            for material, tissue in self.tissues.items()
+        ]
+        paintings.append((bruise_material_name, self.bruise))
+        for material_name, tissue in paintings:
+            name = f"{material_name}_painting"
             height, width, channels = tissue.colour.shape
             texture = spec.add_texture(
                 name=name,
@@ -1486,6 +1535,6 @@ class FruitLook:
                 nchannel=channels,
             )
             texture.data = np.flipud(tissue.colour).tobytes()
-            scene_material = spec.material(material_names[material])
+            scene_material = spec.material(material_name)
             scene_material.rgba = [1.0, 1.0, 1.0, 1.0]
             scene_material.textures[mujoco.mjtTextureRole.mjTEXROLE_RGB] = name

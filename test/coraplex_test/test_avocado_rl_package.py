@@ -383,8 +383,8 @@ def test_package_gives_as_a_cuttable_fruit_as_firm(
     cutting, texture, rl_package, package_randomize
 ):
     """
-    At 15 N the package's whole avocado collides with the ``solref`` and ``solimp`` a
-    cuttable fruit as firm, grown from the same pit, sets.
+    At 15 N the package's whole avocado collides with the ``solref``, ``solimp`` and
+    ``solmix`` a cuttable fruit as firm, grown from the same pit, sets.
     """
     scene_name = importlib.import_module("demos.studio").SceneName
     spec = avocado_spec()
@@ -408,6 +408,7 @@ def test_package_gives_as_a_cuttable_fruit_as_firm(
     )
     assert actual.solref == pytest.approx(expected.solref)
     assert actual.solimp == pytest.approx(expected.solimp)
+    assert actual.solmix == pytest.approx(expected.solmix)
 
 
 def test_package_draws_a_fruit_as_the_texture_does(

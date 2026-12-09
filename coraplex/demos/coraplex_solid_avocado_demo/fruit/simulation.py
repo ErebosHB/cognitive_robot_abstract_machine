@@ -108,6 +108,12 @@ class PieceBody:
     The convex shapes the piece collides through, in the frame of its body.
     """
 
+    bruised_flesh: PartSurface | None = None
+    """
+    The piece's bruised flesh as it is shown, in the frame of its body, which its
+    painted flesh leaves out; None where nothing shows bruised.
+    """
+
     texture: FruitTexture | None
     """
     How soft the fruit is, which its convex shapes give as under a press; None for

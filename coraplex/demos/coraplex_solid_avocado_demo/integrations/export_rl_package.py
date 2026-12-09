@@ -629,6 +629,7 @@ class RlPackage:
                     impedance=fruit.simulation.contact_impedance,
                     crushed_impedance=fruit.simulation.crushed_impedance,
                 ),
+                solmix=fruit.simulation.softness_weight,
                 rgba=collision.rgba,
             ),
             ModelName.PIT_COLLISION: dict(

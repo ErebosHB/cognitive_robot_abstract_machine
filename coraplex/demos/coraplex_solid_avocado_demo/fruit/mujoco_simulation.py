@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
+from enum import StrEnum
 
 import avocado_physics
 import mujoco
@@ -33,6 +34,18 @@ if TYPE_CHECKING:
     from fruit.adhesion import Adhesion
     from fruit.appearance import FruitLook
     from fruit.texture import FruitTexture
+
+# %% names
+
+
+class ShownTissue(StrEnum):
+    """
+    Tissue a piece's body shows besides its parts; the value ends the name of the geom
+    showing it and of the material drawing it.
+    """
+
+    BRUISE = "bruise"
+
 
 # %% the simulation
 
@@ -71,6 +84,12 @@ class MuJoCoFruitSimulation(FruitSimulation):
     crushed_impedance: float = 0.99
     """
     Share of a press a contact resists at once beyond the standard press's depth.
+    """
+
+    softness_weight: float = 1000.0
+    """
+    How much the fruit's contact time constant and impedance outweigh those of what it
+    touches where MuJoCo mixes the two, as its ``solmix``; high, so the fruit's govern.
     """
 
     fastest_contact_steps: int = 2
@@ -148,6 +167,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
     def paint_fruit(
         self, *, body_name: str, look: FruitLook, parts: list[PaintedPart]
     ) -> None:
+        """
+        Add a material drawing bruised flesh besides; see
+        :meth:`FruitSimulation.paint_fruit`.
+        """
+        bruise_material = self.spec.add_material(
+            name=self.bruise_material_name(parts=parts)
+        )
         look.add_textures(
             spec=self.spec,
             material_names={
@@ -156,6 +182,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 ).geom.material
                 for painted in parts
             },
+            bruise_material_name=bruise_material.name,
         )
         surfaces = {
             f"{body_name}_{painted.part.material}": painted.surface for painted in parts
@@ -171,12 +198,28 @@ class MuJoCoFruitSimulation(FruitSimulation):
         self.model, self.data = self.spec.recompile(self.model, self.data)
         mujoco.mj_forward(self.model, self.data)
 
+    def bruise_material_name(self, *, parts: list[PaintedPart]) -> str:
+        """
+        :param parts: The parts of a piece of the fruit, its flesh among them.
+        :return: The name of the scene's material drawing the fruit's bruised flesh.
+        """
+        flesh = next(
+            painted.part
+            for painted in parts
+            if painted.part.material == FruitMaterial.FLESH
+        )
+        return (
+            f"{self.spec.find_default(flesh.geom_class).geom.material}_"
+            f"{ShownTissue.BRUISE}"
+        )
+
     def soften_fruit(
         self, *, body_name: str, mass: float, texture: FruitTexture
     ) -> None:
         """
         Set the time constant and impedance of the contacts of the fruit's convex shapes
-        and of their default class; see :meth:`FruitSimulation.soften_fruit`.
+        and of their default class, outweighing those of what they touch by
+        :attr:`softness_weight`; see :meth:`FruitSimulation.soften_fruit`.
         """
         time_constant = self.contact_time_constant(mass=mass, texture=texture)
         geoms = [self.spec.find_default(self.collision_class).geom] + [
@@ -186,6 +229,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
         ]
         for geom in geoms:
             geom.solref = [time_constant, 1.0]
+            geom.solmix = self.softness_weight
             geom.solimp[:3] = [
                 self.contact_impedance,
                 self.crushed_impedance,
@@ -382,7 +426,8 @@ class MuJoCoFruitSimulation(FruitSimulation):
 
     def add_piece_body(self, *, body: PieceBody) -> None:
         """
-        Add a body with a mesh geom for each part and for each convex shape; see
+        Add a body with a mesh geom for each part, for each convex shape and for its
+        bruised flesh, which collides with nothing; see
         :meth:`FruitSimulation.add_piece_body`.
         """
         distribution = body.distribution
@@ -426,6 +471,24 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 name=name,
                 type=mujoco.mjtGeom.mjGEOM_MESH,
                 meshname=name,
+            )
+        if body.bruised_flesh is not None:
+            name = f"{body.name}_{ShownTissue.BRUISE}"
+            body.bruised_flesh.add_mesh(spec=self.spec, name=name)
+            self.meshes[body.name].append(name)
+            flesh_class = next(
+                painted.part.geom_class
+                for painted in body.parts
+                if painted.part.material == FruitMaterial.FLESH
+            )
+            added.add_geom(
+                self.spec.find_default(flesh_class),
+                name=name,
+                type=mujoco.mjtGeom.mjGEOM_MESH,
+                meshname=name,
+                material=self.bruise_material_name(parts=body.parts),
+                contype=0,
+                conaffinity=0,
             )
         if body.texture is None:
             return

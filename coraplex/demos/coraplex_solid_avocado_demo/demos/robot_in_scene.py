@@ -68,6 +68,18 @@ class ArmKinematics:
     its turn in radians taken together.
     """
 
+    waypoint_turn: float = 0.25
+    """
+    The most the tip turns between two poses on its way to a pose it is to reach, in
+    radians.
+    """
+
+    waypoint_distance: float = 0.05
+    """
+    The farthest the tip moves between two poses on its way to a pose it is to reach, in
+    metres.
+    """
+
     step_limit: int = 50
     """
     How many steps the arm takes towards a pose at most.
@@ -168,9 +180,50 @@ class ArmKinematics:
         :param tip_pose: The pose the tip is to reach in the world, as a 4x4 homogeneous
             transformation.
         :param start: Positions of the arm's joints to start from, from its root to its
-            tip; the positions found are the ones nearest to them the steps lead to.
+            tip; the positions found are the ones the arm reaches by bringing the tip
+            straight from where they put it to the pose, turning it evenly.
         :return: Positions of the arm's joints within their limits that bring the tip
             within :attr:`tolerance` of the pose.
+        :raises PoseOutOfReach: If the arm cannot follow the tip there.
+        """
+        begin = self.frame_pose(frame=self.tip, joint_positions=start)
+        turn = Rotation.from_matrix(tip_pose[:3, :3] @ begin[:3, :3].T).as_rotvec()
+        shift = tip_pose[:3, 3] - begin[:3, 3]
+        waypoint_count = max(
+            1,
+            int(
+                np.ceil(
+                    max(
+                        np.linalg.norm(turn) / self.waypoint_turn,
+                        np.linalg.norm(shift) / self.waypoint_distance,
+                    )
+                )
+            ),
+        )
+        joint_positions = np.array(start, dtype=float)
+        for index in range(1, waypoint_count + 1):
+            fraction = index / waypoint_count
+            waypoint = np.eye(4)
+            waypoint[:3, :3] = (
+                Rotation.from_rotvec(fraction * turn).as_matrix() @ begin[:3, :3]
+            )
+            waypoint[:3, 3] = begin[:3, 3] + fraction * shift
+            joint_positions = self.joint_positions_near(
+                tip_pose=tip_pose if index == waypoint_count else waypoint,
+                start=joint_positions,
+            )
+        return joint_positions
+
+    def joint_positions_near(
+        self, *, tip_pose: np.ndarray, start: np.ndarray
+    ) -> np.ndarray:
+        """
+        :param tip_pose: A pose of the tip in the world, as a 4x4 homogeneous
+            transformation.
+        :param start: Positions of the arm's joints, from its root to its tip.
+        :return: The positions within their joint limits nearest to *start* that damped
+            least-squares steps lead to, bringing the tip within :attr:`tolerance` of
+            the pose.
         :raises PoseOutOfReach: If :attr:`step_limit` steps do not bring it there.
         """
         joint_positions = np.array(start, dtype=float)
@@ -260,6 +313,12 @@ class LedArm:
     The body the arm's hand holds and follows; None while it holds nothing it follows.
     """
 
+    carried: HeldBody | None = None
+    """
+    A body what the hand holds has picked up, led with the hand but never followed; None
+    while it carries nothing.
+    """
+
     joint_positions: np.ndarray = field(init=False)
     """
     Where the arm's joints are, from its root to its tip.
@@ -312,6 +371,12 @@ class RobotInScene:
     placement: np.ndarray
     """
     Where the robot's world lies in the scene, as a 4x4 homogeneous transformation.
+    """
+
+    touching_links: frozenset[KinematicStructureEntity] = frozenset()
+    """
+    The links whose meshes touch what they meet in the scene; every other link touches
+    nothing.
     """
 
     gripper_bodies: set[KinematicStructureEntity] = field(init=False)
@@ -372,7 +437,8 @@ class RobotInScene:
         :param body: A link of the robot.
         :param placement: The 4x4 homogeneous transformation from the link's frame
             into the frame its meshes are to be given in.
-        :return: The meshes the link is seen as, touching nothing.
+        :return: The meshes the link is seen as, touching what they meet only if it
+            is one of :attr:`touching_links`.
         """
         material = (
             StudioMaterial.GRIPPER
@@ -388,7 +454,7 @@ class RobotInScene:
                     name=f"{body.name.name}_{number}",
                     surface=surface,
                     material=material,
-                    collides=False,
+                    collides=body in self.touching_links,
                 )
             )
         return meshes
@@ -397,14 +463,26 @@ class RobotInScene:
         """
         :param arm: A led arm.
         :param bodies: Links the arm moves.
-        :return: Where each is in the scene, in the same order.
+        :return: Where each is in the scene, in the same order, a gripper's links where
+            its knuckles are now.
         """
+        kinematics = arm.kinematics
+        tip = kinematics.frame_pose(
+            frame=kinematics.tip, joint_positions=arm.joint_positions
+        )
         return BodyPose.from_transformations(
             transformations=np.stack(
                 [
                     self.placement
-                    @ arm.kinematics.frame_pose(
-                        frame=body, joint_positions=arm.joint_positions
+                    @ (
+                        tip
+                        @ self.world.compute_forward_kinematics_np(
+                            root=kinematics.tip, tip=body
+                        )
+                        if body in self.gripper_bodies
+                        else kinematics.frame_pose(
+                            frame=body, joint_positions=arm.joint_positions
+                        )
                     )
                     for body in bodies
                 ]
@@ -456,6 +534,30 @@ class RobotInScene:
         if np.array_equal(joint_positions, arm.joint_positions):
             return
         arm.joint_positions = np.array(joint_positions, dtype=float)
+        self.lead_links(arm=arm, simulation=simulation)
+
+    def close_gripper(
+        self, *, arm: LedArm, closure: float, simulation: FruitSimulation
+    ) -> None:
+        """
+        Turn the knuckles of an arm's gripper to a position and move its fingers there
+        in the simulation.
+
+        :param arm: The led arm.
+        :param simulation: The simulation leading the links.
+        :param closure: The knuckles' position, in radians; 0 opens the gripper wide.
+        """
+        arm.kinematics.arm.end_effector.knuckle_joint.position = closure
+        self.lead_links(arm=arm, simulation=simulation)
+
+    def lead_links(self, *, arm: LedArm, simulation: FruitSimulation) -> None:
+        """
+        Move the links an arm moves to where its joints and its gripper's knuckles put
+        them, in the simulation.
+
+        :param arm: The led arm.
+        :param simulation: The simulation leading the links.
+        """
         for body, pose in zip(
             arm.moved_bodies, self.link_poses(arm=arm, bodies=arm.moved_bodies)
         ):
@@ -484,16 +586,21 @@ class RobotInScene:
 
     def lead_held_body(self, *, arm: LedArm, simulation: FruitSimulation) -> None:
         """
-        Lead the body an arm's hand holds to where the hand is.
+        Lead the body an arm's hand holds, and the body it carries, to where the hand
+        is.
 
         :param arm: A led arm holding a body.
-        :param simulation: The simulation leading the body.
+        :param simulation: The simulation leading the bodies.
         """
-        body = BodyPose.from_transformation(
-            transformation=self.tip_pose(arm=arm) @ np.linalg.inv(arm.held.tip_in_body)
-        )
-        simulation.move_led_body(
-            body_name=arm.held.body_name,
-            position=body.position,
-            quaternion=body.quaternion,
-        )
+        tip = self.tip_pose(arm=arm)
+        for held in (arm.held, arm.carried):
+            if held is None:
+                continue
+            body = BodyPose.from_transformation(
+                transformation=tip @ np.linalg.inv(held.tip_in_body)
+            )
+            simulation.move_led_body(
+                body_name=held.body_name,
+                position=body.position,
+                quaternion=body.quaternion,
+            )

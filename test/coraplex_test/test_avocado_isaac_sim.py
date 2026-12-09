@@ -48,6 +48,7 @@ def demo_modules(isaac_app: Any) -> Iterator[dict[str, ModuleType]]:
             "demos.demonstrations",
             "demos.studio",
             "demos.tracy_cutting_demo",
+            "demos.tracy_demonstration",
             "integrations.isaac_studio",
             "integrations.fruit_prims",
             "integrations.stage_recording",
@@ -647,7 +648,7 @@ def test_tracy_halves_the_avocado_in_isaac_sim_holding_the_knife_by_its_handle(
     """
     if not Tracy.is_description_installed():
         pytest.skip("Tracy's description is not installed")
-    if not knife_mesh_installed(demo_modules["demos.tracy_cutting_demo"].MeshKnife()):
+    if not knife_mesh_installed(demo_modules["demos.tracy_demonstration"].MeshKnife()):
         pytest.skip("The ROS package of the knife's mesh is not installed")
     demonstration = demonstration_in_isaac(demo_modules, isaac_app, "tracy_cutting")
     demonstration.run()

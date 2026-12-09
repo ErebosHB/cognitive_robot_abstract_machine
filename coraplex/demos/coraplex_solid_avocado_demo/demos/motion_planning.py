@@ -14,11 +14,7 @@ from cramph.statechart import Statechart
 from giskardpy.motion_control import MotionControl
 from giskardpy.motion_statechart.graph_node import EndMotion, Task
 from giskardpy.motion_statechart.monitors.monitors import LocalMinimumReached
-from giskardpy.motion_statechart.tasks.align_planes import AlignPlanes
-from giskardpy.motion_statechart.tasks.cartesian_tasks import (
-    CartesianPose,
-    CartesianPosition,
-)
+from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPose
 from giskardpy.motion_statechart.tasks.collision_avoidance import (
     ExternalCollisionAvoidance,
     SelfCollisionAvoidance,
@@ -28,8 +24,6 @@ from giskardpy.motion_statechart.tasks.joint_tasks import JointPositionList
 from giskardpy.motion_statechart.weights import DefaultWeights
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
-    Point3Dimensional,
-    Vector3Dimensional,
 )
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
@@ -376,54 +370,6 @@ class MotionPlanner:
                         data=pose, reference_frame=root
                     ),
                 )
-            ],
-            touched=touched,
-        )
-
-    def lower_hand_onto(
-        self,
-        *,
-        arm: Arm,
-        point: np.ndarray,
-        last_joint_position: float,
-        touched: list[Body],
-    ) -> JointTrajectory:
-        """
-        :param arm: The arm to move.
-        :param point: The point its hand's tool frame is to reach in the world, in
-            metres.
-        :param last_joint_position: The position the arm's last joint is to end in,
-            which turns the hand about its approach axis.
-        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
-        :return: The motion bringing the tool frame there with the hand's approach axis
-            pointing straight down, after which the robot stands where it ends.
-        """
-        root = self.world.root
-        tool_frame = arm.end_effector.tool_frame
-        chain = KinematicChain(root=root, tip=tool_frame)
-        return self.plan(
-            arm=arm,
-            goals=[
-                CartesianPosition(
-                    kinematic_chain=chain,
-                    goal_point=Point3Dimensional(
-                        x=point[0], y=point[1], z=point[2], reference_frame=root
-                    ),
-                ),
-                AlignPlanes(
-                    kinematic_chain=chain,
-                    tip_normal=Vector3Dimensional(
-                        x=0, y=0, z=1, reference_frame=tool_frame
-                    ),
-                    reference_normal=Vector3Dimensional(
-                        x=0, y=0, z=-1, reference_frame=root
-                    ),
-                ),
-                JointPositionList(
-                    goal_state=JointState.from_mapping(
-                        mapping={arm.active_connections[-1]: last_joint_position}
-                    )
-                ),
             ],
             touched=touched,
         )

@@ -14,7 +14,13 @@ from integrations.fruit_world import FruitWorld
 from demos.slicing_demo import AvocadoSlicingDemonstration
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 from demos.studio import Studio
+from demos.tracy_bruising_demo import TracyBruisingDemonstration
 from demos.tracy_cutting_demo import TracyCuttingDemonstration
+from demos.tracy_dicing_demo import TracyDicingDemonstration
+from demos.tracy_knife_peeling_demo import TracyKnifePeelingDemonstration
+from demos.tracy_opening_demo import TracyOpeningDemonstration
+from demos.tracy_pit_removal_demo import TracyPitRemovalDemonstration
+from demos.tracy_squeezing_demo import TracySqueezingDemonstration
 
 # %% the demonstrations
 
@@ -29,6 +35,12 @@ class Demonstration(StrEnum):
     SLICING = "slicing"
     SCOOPING = "scooping"
     TRACY_CUTTING = "tracy_cutting"
+    TRACY_OPENING = "tracy_opening"
+    TRACY_PIT_REMOVAL = "tracy_pit_removal"
+    TRACY_DICING = "tracy_dicing"
+    TRACY_KNIFE_PEELING = "tracy_knife_peeling"
+    TRACY_SQUEEZING = "tracy_squeezing"
+    TRACY_BRUISING = "tracy_bruising"
 
     def create(
         self,
@@ -67,6 +79,18 @@ class Demonstration(StrEnum):
                 demonstration_type = AvocadoScoopingDemonstration
             case Demonstration.TRACY_CUTTING:
                 demonstration_type = TracyCuttingDemonstration
+            case Demonstration.TRACY_OPENING:
+                demonstration_type = TracyOpeningDemonstration
+            case Demonstration.TRACY_PIT_REMOVAL:
+                demonstration_type = TracyPitRemovalDemonstration
+            case Demonstration.TRACY_DICING:
+                demonstration_type = TracyDicingDemonstration
+            case Demonstration.TRACY_KNIFE_PEELING:
+                demonstration_type = TracyKnifePeelingDemonstration
+            case Demonstration.TRACY_SQUEEZING:
+                demonstration_type = TracySqueezingDemonstration
+            case Demonstration.TRACY_BRUISING:
+                demonstration_type = TracyBruisingDemonstration
         return demonstration_type(
             headless=headless,
             playback_speed=playback_speed,

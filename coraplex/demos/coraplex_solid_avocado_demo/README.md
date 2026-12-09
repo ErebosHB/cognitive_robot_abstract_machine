@@ -37,11 +37,11 @@ also covers what the branch adds elsewhere in the repository.
 | Where | What it adds |
 |---|---|
 | `coraplex/resources/objects/solid_avocado` | The avocado's MuJoCo model, `model.xml`. Its three watertight meshes are not in this repository: they are the produce avocado of `private_meshes` (`objects/produce/avocado`), which `demos/avocado_model.py` downloads at a pinned commit, checks and keeps in the user's cache. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
-| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, five demonstrations, one of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, eleven demonstrations, seven of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
 | `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` and `PhysicalThickness` now build on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
-| `test/coraplex_test/test_avocado_cutting.py` | 163 tests of the avocado. |
+| `test/coraplex_test/test_avocado_cutting.py` | 201 tests of the avocado. |
 | `test/coraplex_test/test_avocado_rl_package.py` | 12 tests of the force laws as numpy functions and of the package for reinforcement learning. |
 | `test/semantic_digital_twin_test` | `test_semantic_annotations/test_food_qualities.py` for the new qualities and mixins, and `test_adapters/test_knowrob_bridge.py` for the bridge. |
 | `.github/workflows/examples_and_demos.yml` | The first four demonstrations run headless in CI. |
@@ -194,7 +194,13 @@ The demonstrations are short examples, each showing one thing once:
 | `skin_peeling_demo.py` | Score the skin into strips, peel two off and lay them on the board. | 45 s |
 | `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 22 s   |
 | `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of a half.   | 22 s   |
-| `tracy_cutting_demo.py` | Tracy presses the avocado onto the board with its left hand and turns it under the knife in its right. | 62 s |
+| `tracy_cutting_demo.py` | Tracy presses the avocado onto the board with its left hand and turns it under the knife in its right. | 63 s |
+| `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
+| `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
+| `tracy_dicing_demo.py` | Tracy opens the avocado and dices the upper half with straight cuts down, crosswise. | 150 s |
+| `tracy_knife_peeling_demo.py` | Tracy opens the avocado, turns the upper half under the knife to cut the skin off, and lays the skin aside. | 179 s |
+| `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
+| `tracy_bruising_demo.py` | Tracy grips an overripe avocado too hard, halves and opens it; the bruises show brown on the cut faces. | 103 s |
 
 Every demo begins by halving the avocado round its pit, except peeling: the knife goes
 round the pit just clear of it, the upper half is laid aside cut face up and the pit is
@@ -250,6 +256,48 @@ cd ~/workspace/src/ros_ws && colcon build --merge-install --packages-select iai_
 source install/setup.bash
 python -m demos.tracy_cutting_demo --seed 7                        # MuJoCo
 python -m integrations.run_in_isaac_sim tracy_cutting --seed 7     # Isaac Sim
+```
+
+### Tracy's other demos
+
+The other six Tracy demos build on halving (`demos/tracy_demonstration.py` holds what
+they share). A hand moves to a pose by inverse kinematics and a planned joint motion
+(`move_tip_to`). The kinematics walk the tip there in waypoints, so a far turn is
+reachable too.
+
+- **Opening** (`tracy_opening_demo.py`): after halving, the lower half, which keeps the
+  pit, is held as a second hand would hold it. The left gripper closes round the upper
+  half at half its height, twists it by 0.4 rad and back, and sets it down 9 cm away.
+- **Pit removal** (`tracy_pit_removal_demo.py`): after opening, the knife comes down edge
+  first above the middle of the pit and bites 3 mm into it. The pit comes away from the
+  flesh and sticks to the blade. The right hand twists it out and lowers it onto the
+  board on Tracy's right, where its arm reaches without strain.
+- **Dicing** (`tracy_dicing_demo.py`): after opening, the knife cuts the upper half
+  straight down, 16 mm apart, first along one direction and then across it. Each slice is
+  held where it lies once it is cut, so the next cut goes through it. The edge reaches
+  5 mm past the half, so its far end never rests on the lower half.
+- **Knife peeling** (`tracy_knife_peeling_demo.py`): after opening, the left hand presses
+  the upper half, cut face down, onto the board and turns it once round. The knife
+  stands on Tracy's right side, leaning 0.4 rad, and cuts the skin off round the flesh's
+  outline 4 mm above the board. The left hand then picks the skin up and lays it
+  aside. This uses the upper half because lifting the skin off a half lying cut face up
+  would lift the flesh with it.
+- **Squeezing** (`tracy_squeezing_demo.py`): the links of the left gripper collide with
+  the avocado. The hand comes down at 1 mm/s until its fingertips press with 5 N
+  together. Each fingertip gives a firmness: its force times the standard press depth
+  divided by how far the hand went since that fingertip touched. Tracy states the mean
+  firmness and the stage of ripeness it gives. Squeezing an unripe, a ripe and an
+  overripe avocado gives the right stage each time, within half of the true firmness.
+- **Bruising** (`tracy_bruising_demo.py`): an overripe avocado, 7 N firm. The left
+  gripper closes round it across its width, at the height the knife will cut. It closes
+  until each pad presses with 235 N, the most a Robotiq 2F-85 grips with. Tracy then
+  halves and opens it. Wherever a press goes past the flesh's yield stress, the flesh
+  shows brown on the cut faces. Whether a grip bruises depends on the fruit: the 235 N
+  grip bruises the overripe avocados of seeds 0 and 2, not those of most other seeds.
+
+```bash
+python -m demos.tracy_opening_demo --seed 7
+python -m demos.tracy_bruising_demo --seed 0
 ```
 
 ### The held avocado
@@ -332,7 +380,9 @@ time constant τ = √(c · m · d / (1 − d)),  no faster than 2 steps (4 ms)
 Here `m` is the piece's mass and `d = 0.9` the share of a light press the contact
 resists at once (`solimp`). Beyond the depth of the standard press the share rises to
 0.99, so the fruit stiffens. A light piece gets a faster contact, so every piece cut
-from the fruit gives as far per newton as the whole fruit did.
+from the fruit gives as far per newton as the whole fruit did. The fruit's `solref`
+and `solimp` outweigh those of whatever it touches 1000 to 1 (`solmix`,
+`softness_weight`), so it gives the same against a fingertip as against the board.
 
 ### The knife
 
@@ -404,7 +454,9 @@ mean pressure  p = force / (π a²)
 `E` is the flesh's elastic modulus and `ν = 0.35` its Poisson ratio. Where `p` exceeds
 the flesh's bruising pressure, its yield stress, a bruise is recorded at the patch, in
 the fruit's frame. A press within 4 mm of a bruise deepens it to the higher pressure. The
-worst bruise pressure reaches the flesh's annotation, and so KnowRob.
+worst bruise pressure reaches the flesh's annotation, and so KnowRob. A painted piece cut
+afterwards shows its flesh within 4 mm of a bruise in brown (`AvocadoAppearance.bruise`),
+darkest just under the skin. So far only in MuJoCo.
 
 ### Where the numbers come from
 
@@ -949,8 +1001,9 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
 | `demos/studio.py`                         | The scene, described apart from any simulator.           |
 | `demos/mujoco_studio.py`                  | The scene built in MuJoCo.                               |
-| `demos/demonstrations.py`                 | The five demonstrations, chosen by name.                 |
-| `demos/*_demo.py`                         | The five demonstrations.                                 |
+| `demos/demonstrations.py`                 | The eleven demonstrations, chosen by name.               |
+| `demos/*_demo.py`                         | The eleven demonstrations.                               |
+| `demos/tracy_demonstration.py`            | What Tracy's demos share: the knife, turning the avocado, gripping, moving a hand to a pose, the left hand touching the avocado. |
 | `demos/robot_in_scene.py`                 | A robot in the scene: its arms' kinematics, what their hands hold, their links as shapes and tools. |
 | `demos/motion_planning.py`                | A robot's arm motions planned with `giskardpy`, clear of obstacles and of its other arms. |
 | `demos/exceptions.py`                     | The errors the demonstrations raise.                     |
@@ -975,7 +1028,7 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 
 | Test file | What it covers |
 |---|---|
-| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics, planning Tracy's arm motions, Tracy pressing and turning the avocado under the knife, also after it is pushed, fetching the avocado's meshes from `private_meshes`, how the demos draw MuJoCo's viewer, and their command line. |
+| `test/coraplex_test/test_avocado_cutting.py` | Cutting, holding, separating, scooping, hinges, gripping, the random pit, the texture over ripening, adhesion, bruising, the knife's and spoon's resistance, how the avocado looks, the world, its annotations, storing it in a database, publishing it on ROS 2, bridging it to KnowRob, the USD stage, which the semantic digital twin's USD parser reads back, the avocado at every stage of ripeness side by side, meshes in the scene, an arm's kinematics, planning Tracy's arm motions, Tracy pressing and turning the avocado under the knife, also after it is pushed, opening it, taking the pit out, dicing, peeling with the knife, squeezing it to tell how ripe it is, bruised flesh showing on a cut face, fetching the avocado's meshes from `private_meshes`, how the demos draw MuJoCo's viewer, and their command line. |
 | `test/coraplex_test/test_avocado_rl_package.py` | The force laws as numpy functions against the demos' own results, and the package for reinforcement learning: its own tests, and its contacts and fruits against the demos'. |
 | `test/semantic_digital_twin_test/test_semantic_annotations/test_food_qualities.py` | The new qualities and the mixins for what can be cut and what sticks. |
 | `test/semantic_digital_twin_test/test_adapters/test_knowrob_bridge.py` | What the bridge tells KnowRob and makes it forget. |

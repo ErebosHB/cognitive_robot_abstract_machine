@@ -564,15 +564,18 @@ class Bruise:
     Depth into the fruit the bruise reaches from :attr:`point`, in metres.
     """
 
+    def region(self) -> manifold3d.Manifold:
+        """
+        :return: The ball the bruise reaches through, in the frame of the fruit.
+        """
+        return manifold3d.Manifold.sphere(self.reach, 12).translate(self.point.tolist())
+
     def affects(self, *, part: FruitPart) -> bool:
         """
         :param part: A part of a piece of the fruit.
         :return: Whether the bruise reaches into the part.
         """
-        reached = manifold3d.Manifold.sphere(self.reach, 12).translate(
-            self.point.tolist()
-        )
-        return (part.solid ^ reached).volume() > 0.0
+        return (part.solid ^ self.region()).volume() > 0.0
 
 
 @dataclass(kw_only=True)
@@ -1711,16 +1714,59 @@ class CuttableFruit:
             ],
         )
 
-    def part_surface(self, *, part: FruitPart) -> PartSurface:
+    def part_surface(
+        self, *, part: FruitPart, bruised: manifold3d.Manifold | None = None
+    ) -> PartSurface:
         """
         :param part: A part of a piece of this fruit.
-        :return: The part's surface, painted as :attr:`look` paints it if there is one.
+        :param bruised: Where the part is shown as bruised instead, in the fruit's
+            frame; None for nowhere.
+        :return: The part's surface, painted as :attr:`look` paints it if there is one,
+            leaving out where it is bruised.
         """
         if self.look is None:
             return PartSurface.from_triangle_mesh(
                 mesh=FruitPart.triangle_mesh_of(solid=part.solid)
             )
-        return self.look.part_surface(material=part.material, solid=part.solid)
+        solid = part.solid if bruised is None else part.solid - bruised
+        return self.look.part_surface(material=part.material, solid=solid)
+
+    def bruised_region(self, *, piece: FruitPiece) -> manifold3d.Manifold | None:
+        """
+        :param piece: A piece of this fruit.
+        :return: The balls :attr:`bruises` reach through, in the fruit's frame; None
+            where they reach none of the piece's flesh, or the fruit is not painted, so
+            nothing shows bruised.
+        """
+        if self.look is None or not self.bruises:
+            return None
+        region = manifold3d.Manifold.batch_boolean(
+            [bruise.region() for bruise in self.bruises], manifold3d.OpType.Add
+        )
+        flesh = [part for part in piece.parts if part.material == FruitMaterial.FLESH]
+        if all((part.solid ^ region).is_empty() for part in flesh):
+            return None
+        return region
+
+    def bruised_flesh_surface(
+        self, *, piece: FruitPiece, region: manifold3d.Manifold
+    ) -> PartSurface:
+        """
+        :param piece: A painted piece of this fruit.
+        :param region: The balls its bruises reach through, in the fruit's frame.
+        :return: The surface of the piece's flesh within them, painted as flesh.
+        """
+        flesh = manifold3d.Manifold.batch_boolean(
+            [
+                part.solid
+                for part in piece.parts
+                if part.material == FruitMaterial.FLESH
+            ],
+            manifold3d.OpType.Add,
+        )
+        return self.look.part_surface(
+            material=FruitMaterial.FLESH, solid=flesh ^ region
+        )
 
     # %% state
 
@@ -2590,14 +2636,15 @@ class CuttableFruit:
 
     def add_body(self, *, piece: FruitPiece, pose: BodyPose, held: bool) -> None:
         """
-        Add a body for a piece to :attr:`simulation`, showing its parts and colliding
-        through its convex shapes, which give under a press as :attr:`texture` makes
-        them.
+        Add a body for a piece to :attr:`simulation`, showing its parts, its flesh
+        brown where :attr:`bruises` reach it, and colliding through its convex shapes,
+        which give under a press as :attr:`texture` makes them.
 
         :param piece: The piece.
         :param pose: Where the body goes.
         :param held: Whether the body is fixed there instead of free.
         """
+        bruised = self.bruised_region(piece=piece)
         self.simulation.add_piece_body(
             body=PieceBody(
                 name=piece.body_name,
@@ -2605,7 +2652,17 @@ class CuttableFruit:
                 held=held,
                 distribution=piece.mass_distribution(),
                 parts=[
-                    PaintedPart(part=part, surface=self.part_surface(part=part))
+                    PaintedPart(
+                        part=part,
+                        surface=self.part_surface(
+                            part=part,
+                            bruised=(
+                                bruised
+                                if part.material == FruitMaterial.FLESH
+                                else None
+                            ),
+                        ),
+                    )
                     for part in piece.parts
                 ],
                 collision_surfaces=[
@@ -2613,6 +2670,11 @@ class CuttableFruit:
                     for hull in self.collision_shapes(piece=piece)
                 ],
                 texture=self.texture,
+                bruised_flesh=(
+                    None
+                    if bruised is None
+                    else self.bruised_flesh_surface(piece=piece, region=bruised)
+                ),
             )
         )
 
