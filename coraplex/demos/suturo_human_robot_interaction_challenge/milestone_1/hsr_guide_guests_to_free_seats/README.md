@@ -1,40 +1,87 @@
 # HSR guide guests to free seats demo
 
-The HSR guides the guests arriving at the door of the kitchen lab to the free seats of
-the sofa, in MuJoCo, until the sofa is full:
+The HSR receives the guests arriving at the door of the kitchen lab one after the other
+and guides each to a free seat of the sofa, in MuJoCo, one guest for every seat free at
+the start:
 
-1. It starts at the door and drives to the sofa, its head camera looking at the sofa
-   the whole way, and scans the two seat places for people sitting on them.
-2. While a seat is free, it drives back to the door looking at the door, where a guest
-   waits, says which seats are free and asks the guest to follow it to the first free
-   seat. It drives back to the sofa looking at that seat, asks the guest, now standing
-   beside it, to sit down, and scans the sofa again.
-3. Once the sofa is full, it drives back to the door, tells the waiting guest that no
-   seat is left, and sums up what it found out during the run.
+1. It turns to the door, looking at the guest waiting there, and sees what the guest
+   wears.
+2. Following the guest's face the whole time, it describes every guest who came before
+   by what they wear, so the guest can recognize them, greets the guest and asks for
+   their name and favourite drink, and asks the guest to follow it to the sofa. It asks
+   again only for what it did not catch, never to confirm what it understood.
+3. It drives to the sofa, its head camera looking at the sofa the whole way, scans the
+   two seat places for people sitting on them and offers the guest, now standing beside
+   it, the first free one.
+4. Once the guest sat down, it introduces the guest and every guest it seated before to
+   each other by name and favourite drink, looking at the guest it introduces.
+5. It returns to the door for the next guest.
 
 Whenever the robot talks to a guest, it first looks to where the guest stands and then
-follows the guest's face with its head camera while it speaks, for at least 3 seconds.
+follows the guest's face with its head camera, for at least 3 seconds and until the
+conversation ended. The guests' names and drinks come from a script here: Anna likes
+iced tea, Ben likes milk. The
+[introduce seated guests demo](../hsr_introduce_seated_guests/README.md) also lets you
+answer for them into the microphone.
+
+On an empty sofa:
 
 ```
-Robot: The left seat of the sofa is free.
-Robot: Please follow me to the left seat.
+Robot: Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?
+Anna: I'm Anna and I really like iced tea.
+Robot: Hmmm... I can't drink iced tea, but nice to meet you, Anna.
+Robot: Please follow me to the sofa.
 Robot: Please take the left seat.
-Robot: I am sorry, no seat on the sofa is left for you.
-Robot: I looked at the sofa 2 times. At first, one of its 2 seats was free. I guided one guest, to the left seat. No seat on the sofa is free. That took me 3 minutes.
-0:51  looked at the sofa: left free, right taken
-2:14  seated guest 1 on the left seat
-2:29  looked at the sofa: left taken, right taken
-3:00  done
+Robot: A guest who came before you is wearing a blue shirt.
+Robot: Hi, I'm Toya, nice to meet you. What's your name and what is your favourite drink?
+Ben: I'm Ben and I really like milk.
+Robot: Hmmm... I can't drink milk, but nice to meet you, Ben.
+Robot: Please follow me to the sofa.
+Robot: Please take the right seat.
+Robot: Ben, this is Anna. Their favourite drink is iced tea.
+Robot: Anna, this is Ben. Their favourite drink is milk.
+0:40  saw guest 1 at the door, wearing a blue shirt
+2:31  looked at the sofa: left free, right free
+2:46  seated guest 1 on the left seat
+3:42  saw guest 2 at the door, wearing a green shirt
+5:41  looked at the sofa: left taken, right free
+5:57  seated guest 2 on the right seat
+6:26  done
 ```
 
-The robot speaks through the computer's speakers with speech-dispatcher (`spd-say`) and
-prints every sentence. The written report at the end lists each scan and each guest with
-the time since the start.
+The robot speaks out loud with a Piper voice and prints every sentence, the guests'
+scripted answers too. The written report at the end lists what each guest wore, each
+scan and each seating with the time since the start.
+
+## What the robot sees
+
+A window shows what the HSR's head camera (the Xtion) sees in MuJoCo, every time the
+seat detection looks at a seat place and every time the robot is back at the door
+looking at the waiting guest. The seat places the detection finds in view are outlined in
+green when free and in red when taken, the people the camera sees in light blue. In
+simulation the detection reads the seats and the people from the world model, not from
+the image, so the outlines show what it decided about the image it would have looked at.
+
+## Before the first run
+
+The voice needs the `speech` extra, PortAudio and the `piper` program. From the
+repository root, in the virtual environment of `cram_suturo`:
+
+```bash
+sudo apt install libportaudio2
+uv sync --extra dev --extra speech --active --inexact
+uv tool install piper-tts
+```
+
+The Piper voice (`en_GB-jenny_dioco-medium`, credited as "Jenny (Dioco)") is downloaded
+into `~/.cache/huggingface/hub` on the first sentence.
 
 ## In simulation
 
-Guests are blue boxes queuing in front of the door, outside the room, so the robot
-keeps clear of them: one for every free seat and one more, who finds the sofa full. When
+Guests are boxes queuing in front of the door, outside the room, so the robot keeps
+clear of them: one for every free seat. Each box has the color of what the guest wears,
+the first guest a blue shirt, the second a green one, and in simulation that is what the
+robot sees at the door. When
 the robot arrives at the sofa, the guest it guides appears beside it, as if it had
 followed the robot; when the robot asks the guest to sit down, the guest moves onto the
 seat and the queue moves up. The guests float where they are put and nothing
@@ -45,7 +92,7 @@ command line, as in the milestone 0 demos; case does not matter:
 ```bash
 python guide_guests_in_mujoco.py              # empty sofa: two guests are guided
 python guide_guests_in_mujoco.py right        # right seat taken: one guest
-python guide_guests_in_mujoco.py LEFT RIGHT   # full sofa: no guest
+python guide_guests_in_mujoco.py LEFT RIGHT   # full sofa: no guest, nothing happens
 ```
 
 ## Running it
@@ -55,11 +102,11 @@ of `cram_suturo` active (`workon suturo-cram-env`):
 
 | Run | What you see |
 |---|---|
-| `python guide_guests_in_mujoco.py [LEFT] [RIGHT]` | A MuJoCo viewer, the robot's voice, and the report at the end. |
+| `python guide_guests_in_mujoco.py [LEFT] [RIGHT]` | A MuJoCo viewer, the camera window, the robot's voice, and the report at the end. |
 | `cramera-live guide_guests_in_mujoco.py [LEFT] [RIGHT]` | The same, also published to the cramera viewer, see below. |
-| `python test_guide_guests.py` | No viewer, no voice; exit code 0 if one guest is guided to the left seat with a person on the right seat. |
+| `python test_guide_guests.py` | No viewer, no camera window, no voice; exit code 0 if, with a person on the right seat, Anna is welcomed and guided to the left seat. |
 
-One guest takes about 3 minutes in MuJoCo, an empty sofa about 4; publishing to cramera adds about a minute.
+An empty sofa takes about 6 minutes in MuJoCo, about 3 per guest; publishing to cramera adds about a minute.
 
 ### Watching it in cramera
 
@@ -96,17 +143,14 @@ every drive the robot parks its arm and turns its base to what it looks at, so t
 head never has to turn round to a target behind it:
 
 ```
-drive to the sofa:   ParkArmsAction, FaceAndLookAtAction(sofa),
-                     NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
-scan:                MoveTorsoAction(high), DetectSeatsAction(each seat), MoveTorsoAction(low)
 return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest)
-talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, at least 3 s), while the robot speaks
-guide the guest:     ParkArmsAction, FaceAndLookAtAction(seat), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the seat)
+talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, 3 s), repeated while the conversation goes on
+guide the guest:     ParkArmsAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
+scan:                MoveTorsoAction(high), DetectSeatsAction(each seat), MoveTorsoAction(low)
+offer the seat:      LookAtAction(guest), FollowFaceAction(guest, 3 s), while the robot speaks
 ```
 
-The robot talks to the guest at the door before guiding them, beside it at the sofa
-before they sit down, and at the door once no seat is left. In simulation the face of a
-guest is where its box is; following it is `FollowFaceAction` in
+In simulation the face of a guest is where its box is; following it is `FollowFaceAction` in
 `coraplex/src/coraplex/robot_plans/actions/core/misc.py`.
 
 The demonstration is `GuestGuidingDemonstration` in

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import pytest
 import sounddevice
+from cramspeech.human_robot_interaction import Conversation, LoudspeakerVoice
 from cramspeech.microphone import Microphone, Recording
 from cramspeech.speech_recognizer import SpeechDetector, SpeechRecognizer
 from cramspeech.transcription import Transcript
@@ -18,7 +19,6 @@ from .dataset.conversation_stand_ins import (
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
-from .dataset.demo_modules import HumanRobotInteractionDemoModule
 from .dataset.non_speech import NonSpeechRecording, NonSpeechSound, SoundSequence
 from .dataset.stand_ins import (
     ModelReturningSegments,
@@ -26,11 +26,6 @@ from .dataset.stand_ins import (
     ReplayingInputDevice,
     VoiceRepositoryServingTestFiles,
 )
-
-
-demo = HumanRobotInteractionDemoModule.DEMO.load()
-Conversation = demo.Conversation
-LoudspeakerVoice = demo.LoudspeakerVoice
 
 
 # %% Fixtures

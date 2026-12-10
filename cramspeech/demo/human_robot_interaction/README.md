@@ -11,8 +11,9 @@ answers, and tells every later guest about the guests who came before:
 > **Second guest:** Ben, and I love milk.\
 > **Toya:** Hmmm... I can't drink milk, but nice to meet you, Ben. Ben, this is Anna. Their favourite drink is iced tea.
 
-`demo.py` holds what Toya says and in which order, the voices it speaks with and the
-conversation turns, and starts it with the settings of the command line.
+What Toya says and in which order, the loudspeaker voice and the conversation turns are
+in `cramspeech.human_robot_interaction`. `demo.py` holds the voices that speak through
+ROS and starts the interaction with the settings of the command line.
 
 ## Voices
 

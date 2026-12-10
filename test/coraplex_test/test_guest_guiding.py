@@ -1,5 +1,6 @@
 """
-Tests for guiding the guests arriving at the door to the free seats of the sofa.
+Tests for receiving the guests arriving at the door and guiding them to the free seats
+of the sofa.
 """
 
 from __future__ import annotations
@@ -7,15 +8,17 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+import time
+
 import numpy as np
 import pytest
 
+from coraplex.exceptions import NoScriptedGuestLeft, TooFewGuestLooks
 from coraplex.guest_guiding import (
     GuestGuidingDemonstration,
     GuestName,
     GuidingReport,
     GuidingSentence,
-    ReportSentence,
     SofaLook,
 )
 from coraplex.robot_plans.actions.composite.facing import (
@@ -25,7 +28,6 @@ from coraplex.robot_plans.actions.composite.facing import (
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
-from coraplex.sofa_demonstrations import FreeSeatSentence
 from coraplex.voice import RobotVoice
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.robots.hsrb import HSRB
@@ -88,6 +90,21 @@ class RecordingGuidingDemonstration(RunRecording, GuestGuidingDemonstration):
 
 
 @dataclass(kw_only=True)
+class GuidingOneGuestMoreThanSeats(RecordingGuidingDemonstration):
+    """
+    Receives one guest more than seat places are free at the start, so the last guest
+    finds the sofa full.
+    """
+
+    @property
+    def guest_count(self) -> int:
+        """
+        Differs from :attr:`GuestGuidingDemonstration.guest_count` in one guest more.
+        """
+        return super().guest_count + 1
+
+
+@dataclass(kw_only=True)
 class GuidedRun:
     """
     A demonstration that guided guests until the sofa was full, and its world.
@@ -104,11 +121,19 @@ class GuidedRun:
     """
 
     @classmethod
-    def from_occupied_seats(cls, *, occupied_seats: list[SofaSeat]) -> GuidedRun:
+    def from_occupied_seats(
+        cls,
+        *,
+        occupied_seats: list[SofaSeat],
+        demonstration_type: type[
+            RecordingGuidingDemonstration
+        ] = RecordingGuidingDemonstration,
+    ) -> GuidedRun:
         """
         :param occupied_seats: The seat places a person sits on from the start.
+        :param demonstration_type: The kind of demonstration that guides the guests.
         """
-        demonstration = RecordingGuidingDemonstration(
+        demonstration = demonstration_type(
             occupied_seats=occupied_seats, voice=RecordingVoice(), clock=lambda: 0.0
         )
         world = demonstration.build_simulated_world()
@@ -129,8 +154,8 @@ def seat_name(seat: SofaSeat) -> str:
 @requires_hsr
 def test_a_guest_is_guided_to_the_one_free_seat():
     """
-    With the right seat taken, the waiting guest is told the left seat is free and is
-    guided there; the next guest is told that no seat is left.
+    With the right seat taken, the one guest is asked to follow the robot and offered
+    the left seat at the sofa.
     """
     run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
     demonstration, world = run.demonstration, run.world
@@ -140,18 +165,16 @@ def test_a_guest_is_guided_to_the_one_free_seat():
     ]
     assert SofaSeat.free_in(world) == []
     assert demonstration.voice.sentences == [
-        FreeSeatSentence.describe(free_seats=[SofaSeat.LEFT]),
-        GuidingSentence.FOLLOW_ME.format(seat=seat_name(SofaSeat.LEFT)),
+        GuidingSentence.FOLLOW_ME,
         GuidingSentence.TAKE_SEAT.format(seat=seat_name(SofaSeat.LEFT)),
-        GuidingSentence.NO_SEAT_LEFT,
-        demonstration.report.spoken_summary(),
     ]
 
 
 @requires_hsr
 def test_guests_fill_an_empty_sofa_from_left_to_right():
     """
-    An empty sofa takes two guests, the first on the left seat, after three looks.
+    An empty sofa takes two guests, the first on the left seat, with a look at the sofa
+    for each.
     """
     run = GuidedRun.from_occupied_seats(occupied_seats=[])
     demonstration, world = run.demonstration, run.world
@@ -160,35 +183,112 @@ def test_guests_fill_an_empty_sofa_from_left_to_right():
         SofaSeat.LEFT,
         SofaSeat.RIGHT,
     ]
-    assert len(demonstration.report.looks) == 3
+    assert len(demonstration.report.looks) == 2
     assert SofaSeat.free_in(world) == []
 
 
 @requires_hsr
 def test_a_full_sofa_takes_no_guest():
     """
-    With both seats taken, the robot only tells the waiting guest and sums up.
+    With both seats taken, no guest arrives and the robot does nothing.
     """
     demonstration = GuidedRun.from_occupied_seats(
         occupied_seats=list(SofaSeat)
     ).demonstration
 
     assert demonstration.report.seatings == []
+    assert demonstration.voice.sentences == []
+    assert demonstration.performed == []
+
+
+@requires_hsr
+def test_a_guest_finding_the_sofa_full_is_told_so():
+    """
+    A guest who follows the robot to a sofa found full is told no seat is left and does
+    not sit down.
+    """
+    demonstration = GuidedRun.from_occupied_seats(
+        occupied_seats=[SofaSeat.RIGHT],
+        demonstration_type=GuidingOneGuestMoreThanSeats,
+    ).demonstration
+
+    assert [seating.guest_number for seating in demonstration.report.seatings] == [1]
+    assert demonstration.voice.sentences[-1] == GuidingSentence.NO_SEAT_LEFT
+
+
+# %% describing the guests who came before
+
+
+@requires_hsr
+def test_the_second_guest_hears_what_the_first_wears():
+    """
+    At the door, the second guest is told what the first guest wears before being asked
+    to follow the robot.
+    """
+    demonstration = GuidedRun.from_occupied_seats(occupied_seats=[]).demonstration
+    first_look = demonstration.guest_looks[0]
+
     assert demonstration.voice.sentences == [
-        GuidingSentence.NO_SEAT_LEFT,
-        demonstration.report.spoken_summary(),
+        GuidingSentence.FOLLOW_ME,
+        GuidingSentence.TAKE_SEAT.format(seat=seat_name(SofaSeat.LEFT)),
+        GuidingSentence.EARLIER_GUEST_LOOK.format(clothing=first_look.clothing),
+        GuidingSentence.FOLLOW_ME,
+        GuidingSentence.TAKE_SEAT.format(seat=seat_name(SofaSeat.RIGHT)),
     ]
 
 
 @requires_hsr
-def test_one_guest_takes_nine_runs():
+def test_each_guest_is_seen_in_their_look_at_the_door():
     """
-    Driving to the sofa looking at it, scanning, returning to the door, talking to the
-    guest, guiding the guest, talking to the guest at the sofa, scanning again,
-    returning to the door and talking to the next guest are a run each.
+    The report notes for every guest the look the guest was given.
+    """
+    demonstration = GuidedRun.from_occupied_seats(occupied_seats=[]).demonstration
 
-    Every drive starts with parking the arm and turning to what the robot looks at,
-    which may be behind it.
+    assert [
+        (sighting.guest_number, sighting.look)
+        for sighting in demonstration.report.sightings
+    ] == list(enumerate(demonstration.guest_looks, start=1))
+
+
+@requires_hsr
+def test_guests_are_drawn_in_the_color_of_their_look():
+    """
+    Each guest's box has the color of the guest's look.
+    """
+    demonstration = GuestGuidingDemonstration()
+    guests = GuestGuidingDemonstration.guests_by_name(
+        world=demonstration.build_simulated_world()
+    )
+
+    assert [
+        guests[GuestName.NUMBERED.format(number=number)].root.visual[0].color
+        for number in (1, 2)
+    ] == [look.color for look in demonstration.guest_looks]
+
+
+@requires_hsr
+def test_too_few_looks_for_the_guests_is_refused():
+    """
+    A guest without a look to wear cannot be drawn.
+    """
+    demonstration = GuestGuidingDemonstration()
+    demonstration.guest_looks = demonstration.guest_looks[:1]
+
+    with pytest.raises(TooFewGuestLooks):
+        demonstration.build_simulated_world()
+
+
+# %% moving and looking
+
+
+@requires_hsr
+def test_one_guest_takes_five_runs():
+    """
+    Returning to the door, talking to the guest there, driving to the sofa, scanning it
+    and offering the guest a seat are a run each.
+
+    The robot drives to the door looking at the guest and to the sofa looking at the
+    sofa, turning to what it looks at first.
     """
     demonstration = GuidedRun.from_occupied_seats(
         occupied_seats=[SofaSeat.RIGHT]
@@ -203,33 +303,50 @@ def test_one_guest_takes_nine_runs():
 
     assert demonstration.performed == [
         driving_while_looking,
-        scanning,
-        driving_while_looking,
         talking,
         driving_while_looking,
-        talking,
         scanning,
-        driving_while_looking,
         talking,
     ]
 
 
 @requires_hsr
+def test_the_robot_looks_at_the_sofa_while_driving_to_it():
+    """
+    Each drive before a scan of the sofa turns to the sofa and keeps the camera on it.
+    """
+    run = GuidedRun.from_occupied_seats(occupied_seats=[])
+    demonstration, world = run.demonstration, run.world
+    sofa = demonstration.sofa_look_target(world=world).position.to_np()
+    drives_to_sofa = [
+        drive
+        for drive, following in zip(
+            demonstration.run_nodes, demonstration.run_nodes[1:]
+        )
+        if any(isinstance(node, DetectSeatsAction) for node in following)
+    ]
+
+    assert len(drives_to_sofa) == demonstration.guest_count
+    for _, face_and_look, navigate_and_look in drives_to_sofa:
+        assert face_and_look.look_at.look_target.position.to_np() == pytest.approx(sofa)
+        assert navigate_and_look.look_at.look_target.position.to_np() == pytest.approx(
+            sofa
+        )
+
+
+@requires_hsr
 def test_the_robot_follows_the_face_of_the_guest_it_talks_to():
     """
-    The robot follows the face of the first guest at the door and at the sofa, and that
-    of the second guest when it tells them no seat is left.
+    The robot follows the face of each guest at the door and at the sofa.
     """
-    demonstration = GuidedRun.from_occupied_seats(
-        occupied_seats=[SofaSeat.RIGHT]
-    ).demonstration
+    demonstration = GuidedRun.from_occupied_seats(occupied_seats=[]).demonstration
 
     assert [
         node.person_name
         for nodes in demonstration.run_nodes
         for node in nodes
         if isinstance(node, FollowFaceAction)
-    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 1, 2)]
+    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 1, 2, 2)]
 
 
 @requires_hsr
@@ -255,163 +372,129 @@ def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
             if isinstance(node, LookAtAction)
         ]
     ) == pytest.approx(
-        np.array([target.position.to_np() for target in (at_door, at_sofa, at_door)])
+        np.array([target.position.to_np() for target in (at_door, at_sofa)])
     )
 
 
 @requires_hsr
-def test_the_queue_holds_a_guest_per_free_seat_and_one_more():
+def test_the_face_is_followed_until_the_conversation_ended():
     """
-    With one seat free, two guests queue at the door: one is guided, one finds the sofa
-    full.
+    While the conversation goes on, the robot keeps following the guest's face, one run
+    after the other; it looks at the guest only before the first.
     """
-    demonstration = GuestGuidingDemonstration(occupied_seats=[SofaSeat.RIGHT])
+    demonstration = RecordingGuidingDemonstration(
+        conversation_check_interval=timedelta(seconds=0.01)
+    )
+    world = demonstration.build_simulated_world()
+
+    def converse_for_three_runs() -> None:
+        """
+        Go on talking until three runs were performed.
+        """
+        while len(demonstration.performed) < 3:
+            time.sleep(0.01)
+
+    demonstration.talk_to_guest(
+        world=world,
+        guest_number=1,
+        world_T_guest=demonstration.queue_place(world=world, index=0),
+        conversation=converse_for_three_runs,
+    )
+
+    assert demonstration.performed == [
+        [LookAtAction, FollowFaceAction],
+        [FollowFaceAction],
+        [FollowFaceAction],
+    ]
+
+
+@requires_hsr
+def test_what_the_conversation_raised_is_raised():
+    """
+    A conversation that fails makes talking to the guest fail with its exception.
+    """
+    demonstration = RecordingGuidingDemonstration()
+    world = demonstration.build_simulated_world()
+
+    def fail() -> None:
+        """
+        Fail as a scripted conversation without a guest left does.
+        """
+        raise NoScriptedGuestLeft(scripted_guest_count=0)
+
+    with pytest.raises(NoScriptedGuestLeft):
+        demonstration.talk_to_guest(
+            world=world,
+            guest_number=1,
+            world_T_guest=demonstration.queue_place(world=world, index=0),
+            conversation=fail,
+        )
+
+
+# %% the queue
+
+
+@requires_hsr
+@pytest.mark.parametrize(
+    "occupied_seats, guest_count", [([], 2), ([SofaSeat.RIGHT], 1)]
+)
+def test_the_queue_holds_a_guest_per_free_seat(occupied_seats, guest_count):
+    """
+    One guest queues at the door for every seat place free at the start.
+    """
+    demonstration = GuestGuidingDemonstration(occupied_seats=occupied_seats)
     world = demonstration.build_simulated_world()
 
     assert [
         human.root.name.name
         for human in world.get_semantic_annotations_by_type(Human)
         if human.root.name.name.startswith(GuestName.NUMBERED.format(number=""))
-    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 2)]
+    ] == [
+        GuestName.NUMBERED.format(number=number) for number in range(1, guest_count + 1)
+    ]
 
 
 @requires_hsr
 def test_the_queue_moves_up_once_a_guest_sits():
     """
-    The guest guided to the left seat sits there, and the guest behind it moves to the
+    The guest seated on the left seat sits there, and the guest behind it moves to the
     head of the queue.
-    """
-    run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
-    guests = {
-        human.root.name.name: human
-        for human in run.world.get_semantic_annotations_by_type(Human)
-    }
-    second_guest = guests[GuestName.NUMBERED.format(number=2)]
-
-    assert guests[GuestName.NUMBERED.format(number=1)] in Human.get_instances_in_region(
-        SofaSeat.LEFT.region_in(run.world)
-    )
-    assert second_guest.root.global_transform.position.to_np() == pytest.approx(
-        run.demonstration.queue_place(world=run.world, index=0).position.to_np()
-    )
-
-
-@requires_hsr
-@pytest.mark.parametrize("seat", list(SofaSeat))
-def test_a_seat_is_looked_at_in_world_coordinates(seat):
-    """
-    The look target on a seat is the origin of its region, given in the frame of the
-    world's root, so a plan shows where it is.
     """
     demonstration = GuestGuidingDemonstration()
     world = demonstration.build_simulated_world()
 
-    look_target = demonstration.seat_look_target(world=world, seat=seat)
+    demonstration.seat_guest(world=world, guest_number=1, seat=SofaSeat.LEFT)
 
-    assert look_target.reference_frame == world.root
-    assert look_target.position.to_np() == pytest.approx(
-        seat.region_in(world).global_transform.position.to_np()
+    guests = GuestGuidingDemonstration.guests_by_name(world=world)
+    assert guests[GuestName.NUMBERED.format(number=1)] in Human.get_instances_in_region(
+        SofaSeat.LEFT.region_in(world)
+    )
+    assert guests[
+        GuestName.NUMBERED.format(number=2)
+    ].root.global_transform.position.to_np() == pytest.approx(
+        demonstration.queue_place(world=world, index=0).position.to_np()
     )
 
 
 # %% the report
 
 
-def test_summary_of_one_guest():
-    """
-    The summary counts the looks, names the free seats of the first look, the seat the
-    guest was guided to, that the sofa is full and how long it took.
-    """
-    report = GuidingReport(clock=SteppingClock(step=0.0))
-    report.record_look(free_seats=[SofaSeat.LEFT])
-    report.record_seating(seat=SofaSeat.LEFT)
-    report.record_look(free_seats=[])
-
-    assert report.spoken_summary() == " ".join(
-        [
-            ReportSentence.LOOKED_SEVERAL_TIMES.format(count=2),
-            ReportSentence.FIRST_LOOK_ONE.format(total=len(SofaSeat)),
-            ReportSentence.GUIDED_ONE.format(seat=seat_name(SofaSeat.LEFT)),
-            FreeSeatSentence.NONE,
-            ReportSentence.DURATION.format(
-                duration=GuidingReport.spoken_duration(elapsed=timedelta())
-            ),
-        ]
-    )
-
-
-def test_summary_of_two_guests():
-    """
-    Several guests are named by their seats, in the order they were guided.
-    """
-    report = GuidingReport(clock=SteppingClock(step=0.0))
-    report.record_look(free_seats=list(SofaSeat))
-    report.record_seating(seat=SofaSeat.LEFT)
-    report.record_seating(seat=SofaSeat.RIGHT)
-
-    assert (
-        ReportSentence.FIRST_LOOK_SEVERAL.format(
-            free=len(SofaSeat), total=len(SofaSeat)
-        )
-        in report.spoken_summary()
-    )
-    assert (
-        ReportSentence.GUIDED_SEVERAL.format(
-            count=2,
-            seats=f"{seat_name(SofaSeat.LEFT)} and {seat_name(SofaSeat.RIGHT)}",
-        )
-        in report.spoken_summary()
-    )
-
-
-def test_summary_of_a_full_sofa():
-    """
-    A sofa full from the start is looked at once, and nobody is guided.
-    """
-    report = GuidingReport(clock=SteppingClock(step=0.0))
-    report.record_look(free_seats=[])
-
-    assert report.spoken_summary().startswith(
-        " ".join(
-            [
-                ReportSentence.LOOKED_ONCE,
-                ReportSentence.FIRST_LOOK_NONE,
-                ReportSentence.GUIDED_NONE,
-            ]
-        )
-    )
-
-
-@pytest.mark.parametrize(
-    "seconds, spoken",
-    [
-        (0, "0 seconds"),
-        (1, "1 second"),
-        (60, "1 minute"),
-        (61, "1 minute and 1 second"),
-        (125, "2 minutes and 5 seconds"),
-    ],
-)
-def test_spoken_duration(seconds, spoken):
-    """
-    A duration is spoken in whole minutes and seconds, leaving out a zero part.
-    """
-    assert GuidingReport.spoken_duration(elapsed=timedelta(seconds=seconds)) == spoken
-
-
 def test_report_lists_every_event_at_its_time():
     """
-    The written report has a line per look and seating, at the time it happened, and
-    ends with the time the run took.
+    The written report has a line per sighting, look and seating, at the time it
+    happened, and ends with the time the run took.
     """
+    look = GuestGuidingDemonstration().guest_looks[0]
     report = GuidingReport(clock=SteppingClock(step=65.0))
+    report.record_sighting(guest_number=1, look=look)
     report.record_look(free_seats=[SofaSeat.LEFT])
-    report.record_seating(seat=SofaSeat.LEFT)
+    report.record_seating(guest_number=1, seat=SofaSeat.LEFT)
 
     assert report.to_text().splitlines() == [
-        f"1:05  looked at the sofa: {report.looks[0].describe()}",
-        f"2:10  seated guest 1 on the {seat_name(SofaSeat.LEFT)} seat",
-        "3:15  done",
+        f"1:05  saw guest 1 at the door, wearing {look.clothing}",
+        f"2:10  looked at the sofa: {report.looks[0].describe()}",
+        f"3:15  seated guest 1 on the {seat_name(SofaSeat.LEFT)} seat",
+        "4:20  done",
     ]
 
 

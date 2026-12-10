@@ -1186,6 +1186,23 @@ class MujocoCamera(MultiSimCamera):
         camera.root.add_simulator_property(mujoco_camera)
         return mujoco_camera
 
+    @classmethod
+    def unmount(cls, *, camera: Camera[FieldOfViewCameraModel]) -> None:
+        """
+        Detach the MuJoCo cameras :meth:`mount` attached to ``camera``, once the
+        simulation holding them is built: the running simulation renders them by name,
+        while a MuJoCo camera on a body keeps its world from being copied.
+
+        :param camera: The semantic camera whose MuJoCo cameras to detach.
+        """
+        properties = camera.root.simulator_additional_properties
+        for mujoco_camera in [
+            simulator_property
+            for simulator_property in properties
+            if isinstance(simulator_property, cls)
+        ]:
+            properties.remove(mujoco_camera)
+
     @staticmethod
     def _look_at_rotation(
         camera_position: Point3, target_position: Point3

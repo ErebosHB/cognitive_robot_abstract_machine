@@ -8,6 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from cramspeech.human_robot_interaction import HumanRobotInteraction, LoudspeakerVoice
 from cramspeech.microphone import InputDevice
 from rclpy.node import Node
 
@@ -56,7 +57,7 @@ def test_command_line_defaults_to_the_robots_voice_and_the_downloaded_model() ->
     assert settings == demo.HumanRobotInteractionDemo()
     assert settings.voice_kind is demo.VoiceKind.ROBOT
     assert settings.introduction_model_path is None
-    assert settings.guest_count == demo.HumanRobotInteraction.guest_count
+    assert settings.guest_count == HumanRobotInteraction.guest_count
 
 
 def test_command_line_lists_the_input_devices_without_a_model(
@@ -112,5 +113,5 @@ def test_loudspeaker_voice_mutes_the_recognizers_microphone(rclpy_node: Node) ->
     interaction = settings.human_robot_interaction(context=rclpy_node.context)
 
     voice = interaction.conversation.voice
-    assert isinstance(voice, demo.LoudspeakerVoice)
+    assert isinstance(voice, LoudspeakerVoice)
     assert voice.microphone is interaction.conversation.recognizer.microphone

@@ -282,14 +282,7 @@ class RoboKudoSimulatedPerception(SimulatedPerception):
 
     def start_perceiving(self, *, simulation: MujocoSim, ros_node: Node) -> None:
         camera = self._find_camera(world=simulation.world)
-        # The running simulation renders the camera by its name, while the MuJoCo camera
-        # on its body would keep the world from being copied.
-        for mujoco_camera in [
-            simulator_property
-            for simulator_property in camera.root.simulator_additional_properties
-            if isinstance(simulator_property, MujocoCamera)
-        ]:
-            camera.root.simulator_additional_properties.remove(mujoco_camera)
+        MujocoCamera.unmount(camera=camera)
         self.camera_publisher = SimulatedCameraPublisher(
             camera=camera,
             simulation=simulation,

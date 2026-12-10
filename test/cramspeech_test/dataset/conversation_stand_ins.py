@@ -9,15 +9,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
+from cramspeech.human_robot_interaction import Voice
 from cramspeech.microphone import Microphone
 from krrood.patterns.called_positionally import called_positionally
 from cramspeech.speech_recognizer import SpeechRecognizer
 from cramspeech.transcription import Transcript, WhisperTranscriber
 from typing_extensions import Iterator
-
-from .demo_modules import HumanRobotInteractionDemoModule
-
-demo = HumanRobotInteractionDemoModule.DEMO.load()
 
 
 # %% Mute
@@ -31,7 +28,7 @@ def is_muted(microphone: Microphone) -> bool:
 
 # %% Voice
 @dataclass(kw_only=True)
-class VoiceWritingDownSentences(demo.Voice):
+class VoiceWritingDownSentences(Voice):
     """
     Keeps every sentence instead of saying it.
     """

@@ -592,3 +592,18 @@ def test_a_simulated_camera_of_the_hsrb_renders_square_pixels_as_hsr_description
     assert mujoco_camera.resolution == resolution
     assert camera.field_of_view.horizontal_angle == pytest.approx(horizontal_angle)
     assert focal_length_x == pytest.approx(focal_length_y, rel=1e-4)
+
+
+def test_an_unmounted_camera_keeps_no_mujoco_camera_on_its_body(hsrb: HSRB) -> None:
+    """
+    Unmounting takes away the MuJoCo camera that mounting attached to the camera's body.
+    """
+    [camera] = hsrb._world.get_semantic_annotations_by_type(HSRBHeadRGBDCamera)
+    MujocoCamera.mount(camera=camera)
+
+    MujocoCamera.unmount(camera=camera)
+
+    assert not any(
+        isinstance(simulator_property, MujocoCamera)
+        for simulator_property in camera.root.simulator_additional_properties
+    )

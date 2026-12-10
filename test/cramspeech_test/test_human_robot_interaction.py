@@ -8,21 +8,20 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from cramspeech.exceptions import GuestNotUnderstood
+from cramspeech.human_robot_interaction import (
+    Conversation,
+    Guest,
+    HumanRobotInteraction,
+    InteractionSentence,
+)
 from cramspeech.inference.introduction_model import GuestDetail, IntroductionModel
 
 from .dataset.conversation_stand_ins import (
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
-from .dataset.demo_modules import HumanRobotInteractionDemoModule
 from .dataset.language_model_stand_ins import LanguageModelWritingTextsInTurn
-
-demo = HumanRobotInteractionDemoModule.DEMO.load()
-Conversation = demo.Conversation
-Guest = demo.Guest
-GuestNotUnderstood = demo.GuestNotUnderstood
-HumanRobotInteraction = demo.HumanRobotInteraction
-InteractionSentence = demo.InteractionSentence
 
 
 # %% Fixtures
@@ -98,9 +97,9 @@ def test_second_guest_learns_the_first_guests_name_and_drink(
     interaction.welcome_guests()
 
     greeting = InteractionSentence.GREETING.format(robot_name=interaction.robot_name)
-    introduction_of_anna = InteractionSentence.EARLIER_GUEST_INTRODUCTION.format(
-        new_guest_name=ben.name,
-        earlier_guest_name=anna.name,
+    introduction_of_anna = InteractionSentence.GUEST_INTRODUCTION.format(
+        listener_name=ben.name,
+        guest_name=anna.name,
         favourite_drink=anna.favourite_drink,
     )
     assert interaction.conversation.voice.sentences == [
