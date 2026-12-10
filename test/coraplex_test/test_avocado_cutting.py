@@ -4150,6 +4150,55 @@ def test_spoon_dragging_a_die_gives_it_no_energy(
     assert min(energies) < 0.99 * mass * spoon_velocity @ spoon_velocity / 2
 
 
+def test_die_tumbling_freely_gains_no_energy(cutting, knife):
+    """
+    A die cut far from the fruit's frame, tumbling freely about its centre of mass,
+    never turns faster than the energy it started with allows.
+    """
+    fruit = floating_fruit(cutting, knife, [])
+    simulation = fruit.simulation
+    die = fruit.carve(
+        piece=fruit.pieces[0],
+        region=manifold3d.Manifold.cube([0.01, 0.006, 0.008], center=True).translate(
+            [0.0, 0.0, 0.085]
+        ),
+        materials=frozenset({cutting.FruitMaterial.FLESH}),
+    )
+    resting = simulation.body_pose(body_name=die.body_name)
+    centre = simulation.centre_of_mass(body_name=die.body_name)
+    spin = np.array([80.0, 60.0, 50.0])
+    simulation.put_free_body(
+        body_name=die.body_name,
+        pose=cutting.BodyPose(
+            position=resting.position + [0.1, 0.0, 0.0],
+            quaternion=resting.quaternion,
+            velocity=np.concatenate(
+                [np.cross(resting.rotation() @ spin, resting.position - centre), spin]
+            ),
+        ),
+    )
+    mujoco.mj_forward(simulation.model, simulation.data)
+
+    def energy() -> float:
+        pose = simulation.body_pose(body_name=die.body_name)
+        moving = simulation.point_velocity(
+            body_name=die.body_name,
+            point=simulation.centre_of_mass(body_name=die.body_name),
+        )
+        turning = pose.rotation() @ pose.velocity[3:]
+        return (
+            simulation.body_mass(body_name=die.body_name) * moving @ moving / 2
+            + turning @ simulation.body_inertia(body_name=die.body_name) @ turning / 2
+        )
+
+    start = energy()
+    energies = []
+    for _ in range(500):
+        simulation.step()
+        energies.append(energy())
+    assert max(energies) <= 1.01 * start
+
+
 def test_annotations_state_the_texture(cutting, fruit_world, ripe_fruit):
     """
     The whole avocado's annotation states how firm and ripe the fruit is, and its parts'

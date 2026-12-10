@@ -108,6 +108,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
     The names of the meshes of each piece's body, by the body's name.
     """
 
+    centres: dict[str, np.ndarray] = field(init=False, default_factory=dict)
+    """
+    The centre of mass of each piece's body in the piece's frame, by the body's name:
+
+    where MuJoCo's body has its frame, so that its free joint turns about it.
+    """
+
     def __post_init__(self) -> None:
         """
         Bring the state's positions in line with the scene.
@@ -292,7 +299,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
     def mesh_in_body_frame(self, *, geom_id: int) -> trimesh.Trimesh:
         """
         :param geom_id: The id of a mesh geom of :attr:`model`.
-        :return: The geom's mesh in the frame of its body.
+        :return: The geom's mesh in the frame of its body, as :meth:`body_pose` gives it.
         """
         model = self.model
         mesh_id = model.geom_dataid[geom_id]
@@ -304,11 +311,36 @@ class MuJoCoFruitSimulation(FruitSimulation):
         ]
         rotation = np.zeros(9)
         mujoco.mju_quat2Mat(rotation, model.geom_quat[geom_id])
+        body_name = mujoco.mj_id2name(
+            model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[geom_id]
+        )
         return trimesh.Trimesh(
-            vertices @ rotation.reshape(3, 3).T + model.geom_pos[geom_id], faces
+            vertices @ rotation.reshape(3, 3).T
+            + model.geom_pos[geom_id]
+            + self.body_frame_offset(body_name=body_name),
+            faces,
         )
 
     # %% bodies
+
+    def body_frame_offset(self, *, body_name: str) -> np.ndarray:
+        """
+        :param body_name: The name of a body.
+        :return: Where MuJoCo's body has its frame, in the frame :meth:`body_pose`
+            gives; zero for a body that is no piece.
+        """
+        return self.centres.get(body_name, np.zeros(3))
+
+    def frame_shift(self, *, body_name: str, quaternion: np.ndarray) -> np.ndarray:
+        """
+        :param body_name: The name of a body.
+        :param quaternion: The orientation of its frame.
+        :return: The vector from its frame, as :meth:`body_pose` gives it, to MuJoCo's
+            body frame, in the world's axes.
+        """
+        rotation = np.zeros(9)
+        mujoco.mju_quat2Mat(rotation, quaternion)
+        return rotation.reshape(3, 3) @ self.body_frame_offset(body_name=body_name)
 
     def body_id(self, *, body_name: str) -> int:
         """
@@ -324,14 +356,16 @@ class MuJoCoFruitSimulation(FruitSimulation):
         """
         body_id = self.body_id(body_name=body_name)
         first_dof = self.model.body_dofadr[body_id]
-        velocity = (
-            self.data.qvel[first_dof : first_dof + 6].copy()
-            if self.model.body_jntnum[body_id] and self.model.body_dofnum[body_id] == 6
-            else np.zeros(6)
-        )
+        quaternion = self.data.xquat[body_id].copy()
+        shift = self.frame_shift(body_name=body_name, quaternion=quaternion)
+        velocity = np.zeros(6)
+        if self.model.body_jntnum[body_id] and self.model.body_dofnum[body_id] == 6:
+            velocity = self.data.qvel[first_dof : first_dof + 6].copy()
+            turning = self.data.xmat[body_id].reshape(3, 3) @ velocity[3:]
+            velocity[:3] -= np.cross(turning, shift)
         return BodyPose(
-            position=self.data.xpos[body_id].copy(),
-            quaternion=self.data.xquat[body_id].copy(),
+            position=self.data.xpos[body_id] - shift,
+            quaternion=quaternion,
             velocity=velocity,
         )
 
@@ -375,9 +409,11 @@ class MuJoCoFruitSimulation(FruitSimulation):
 
     def led_body_pose(self, *, body_name: str) -> BodyPose:
         mocap_id = self.mocap_id(body_name=body_name)
+        quaternion = self.data.mocap_quat[mocap_id].copy()
         return BodyPose(
-            position=self.data.mocap_pos[mocap_id].copy(),
-            quaternion=self.data.mocap_quat[mocap_id].copy(),
+            position=self.data.mocap_pos[mocap_id]
+            - self.frame_shift(body_name=body_name, quaternion=quaternion),
+            quaternion=quaternion,
             velocity=np.zeros(6),
         )
 
@@ -385,16 +421,23 @@ class MuJoCoFruitSimulation(FruitSimulation):
         self, *, body_name: str, position: np.ndarray, quaternion: np.ndarray
     ) -> None:
         mocap_id = self.mocap_id(body_name=body_name)
-        self.data.mocap_pos[mocap_id] = position
+        self.data.mocap_pos[mocap_id] = position + self.frame_shift(
+            body_name=body_name, quaternion=quaternion
+        )
         self.data.mocap_quat[mocap_id] = quaternion
 
     def put_free_body(self, *, body_name: str, pose: BodyPose) -> None:
         joint_id = self.model.body_jntadr[self.body_id(body_name=body_name)]
         first_position = self.model.jnt_qposadr[joint_id]
         first_dof = self.model.jnt_dofadr[joint_id]
-        self.data.qpos[first_position : first_position + 3] = pose.position
+        shift = self.frame_shift(body_name=body_name, quaternion=pose.quaternion)
+        turning = pose.rotation() @ pose.velocity[3:]
+        self.data.qpos[first_position : first_position + 3] = pose.position + shift
         self.data.qpos[first_position + 3 : first_position + 7] = pose.quaternion
-        self.data.qvel[first_dof : first_dof + 6] = pose.velocity
+        self.data.qvel[first_dof : first_dof + 3] = pose.velocity[:3] + np.cross(
+            turning, shift
+        )
+        self.data.qvel[first_dof + 3 : first_dof + 6] = pose.velocity[3:]
 
     def apply_wrench(
         self, *, body_name: str, force: np.ndarray, torque: np.ndarray
@@ -446,12 +489,14 @@ class MuJoCoFruitSimulation(FruitSimulation):
         """
         distribution = body.distribution
         inertia = distribution.inertia
+        self.centres[body.name] = np.asarray(distribution.centre, dtype=float)
         added = self.spec.worldbody.add_body(
             name=body.name,
-            pos=body.pose.position,
+            pos=body.pose.position
+            + self.frame_shift(body_name=body.name, quaternion=body.pose.quaternion),
             quat=body.pose.quaternion,
             mass=distribution.mass,
-            ipos=distribution.centre,
+            ipos=np.zeros(3),
             fullinertia=[
                 inertia[0, 0],
                 inertia[1, 1],
@@ -485,6 +530,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 name=name,
                 type=mujoco.mjtGeom.mjGEOM_MESH,
                 meshname=name,
+                pos=-self.centres[body.name],
             )
         if body.bruised_flesh is not None:
             name = f"{body.name}_{ShownTissue.BRUISE}"
@@ -503,6 +549,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 material=self.bruise_material_name(parts=body.parts),
                 contype=0,
                 conaffinity=0,
+                pos=-self.centres[body.name],
             )
         if body.texture is None:
             return
@@ -515,6 +562,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
 
     def remove_body(self, *, body_name: str) -> None:
         self.spec.delete(self.spec.body(body_name))
+        self.centres.pop(body_name, None)
         for mesh_name in self.meshes.pop(body_name, []):
             self.spec.delete(self.spec.mesh(mesh_name))
 
@@ -522,10 +570,10 @@ class MuJoCoFruitSimulation(FruitSimulation):
         for body_name in body_names:
             if self.model.body_jntnum[self.body_id(body_name=body_name)] == 0:
                 continue
-            pose = self.body_pose(body_name=body_name)
+            body_id = self.body_id(body_name=body_name)
             body = self.spec.body(body_name)
-            body.pos = pose.position
-            body.quat = pose.quaternion
+            body.pos = self.data.xpos[body_id].copy()
+            body.quat = self.data.xquat[body_id].copy()
             for joint in body.joints:
                 self.spec.delete(joint)
 
@@ -543,7 +591,15 @@ class MuJoCoFruitSimulation(FruitSimulation):
             body.add_freejoint(name=f"{body_name}_free")
 
     def add_adhesion(self, *, adhesion: Adhesion) -> None:
-        weld = [*adhesion.anchor, *adhesion.anchor, 1.0, 0.0, 0.0, 0.0, 1.0]
+        weld = [
+            *(adhesion.anchor - self.body_frame_offset(body_name=adhesion.holder)),
+            *(adhesion.anchor - self.body_frame_offset(body_name=adhesion.held)),
+            1.0,
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+        ]
         self.spec.add_equality(
             type=mujoco.mjtEq.mjEQ_WELD,
             objtype=mujoco.mjtObj.mjOBJ_BODY,
@@ -597,7 +653,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 objtype=mujoco.mjtObj.mjOBJ_BODY,
                 name1=first,
                 name2=second,
-                data=np.pad([*anchor, *anchor], (0, mujoco.mjNEQDATA - 6)),
+                data=np.pad(
+                    [
+                        *(anchor - self.body_frame_offset(body_name=first)),
+                        *(anchor - self.body_frame_offset(body_name=second)),
+                    ],
+                    (0, mujoco.mjNEQDATA - 6),
+                ),
                 solref=[time_constant, 1.0],
             )
         self.spec.add_exclude(bodyname1=first, bodyname2=second)
@@ -606,7 +668,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
         model = self.model
         body_ids = (self.body_id(body_name=first), self.body_id(body_name=second))
         return [
-            model.eq_data[equality][:3].copy()
+            model.eq_data[equality][:3] + self.body_frame_offset(body_name=first)
             for equality in range(model.neq)
             if model.eq_type[equality] == mujoco.mjtEq.mjEQ_CONNECT
             and (model.eq_obj1id[equality], model.eq_obj2id[equality]) == body_ids
