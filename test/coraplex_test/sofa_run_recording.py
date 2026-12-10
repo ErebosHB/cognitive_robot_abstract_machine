@@ -40,16 +40,22 @@ class RunRecording(SofaDemonstration):
     The kinds of nodes of each run, and the drives between them, in order.
     """
 
+    run_nodes: list[list[StatechartNode]] = field(default_factory=list)
+    """
+    The nodes of each run, in order.
+    """
+
     def execute_statechart(
         self,
         world: World,
         build_statechart: Callable[[StatechartContext], Statechart],
     ) -> None:
         """
-        Record the kinds of nodes in the sequence of the statechart.
+        Record the nodes in the sequence of the statechart and their kinds.
         """
         context = StatechartContext.with_extensions(
             world=world, extensions=self.build_context_extensions(world=world)
         )
         [sequence] = build_statechart(context).top_level_nodes
         self.performed.append([type(node) for node in sequence.nodes])
+        self.run_nodes.append(list(sequence.nodes))

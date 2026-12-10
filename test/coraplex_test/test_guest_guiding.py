@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import timedelta
 
+import numpy as np
 import pytest
 
 from coraplex.guest_guiding import (
@@ -21,7 +22,8 @@ from coraplex.robot_plans.actions.composite.facing import (
     FaceAndLookAtAction,
     NavigateAndLookAtAction,
 )
-from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
+from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
+from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from coraplex.sofa_demonstrations import FreeSeatSentence
 from coraplex.voice import RobotVoice
@@ -179,10 +181,11 @@ def test_a_full_sofa_takes_no_guest():
 
 
 @requires_hsr
-def test_one_guest_takes_six_runs():
+def test_one_guest_takes_nine_runs():
     """
-    Driving to the sofa looking at it, scanning, returning to the door, guiding the
-    guest, scanning again and returning to the door are a run each.
+    Driving to the sofa looking at it, scanning, returning to the door, talking to the
+    guest, guiding the guest, talking to the guest at the sofa, scanning again,
+    returning to the door and talking to the next guest are a run each.
 
     Every drive starts with parking the arm and turning to what the robot looks at,
     which may be behind it.
@@ -196,15 +199,64 @@ def test_one_guest_takes_six_runs():
         NavigateAndLookAtAction,
     ]
     scanning = [MoveTorsoAction, DetectSeatsAction, MoveTorsoAction]
+    talking = [LookAtAction, FollowFaceAction]
 
     assert demonstration.performed == [
         driving_while_looking,
         scanning,
         driving_while_looking,
+        talking,
         driving_while_looking,
+        talking,
         scanning,
         driving_while_looking,
+        talking,
     ]
+
+
+@requires_hsr
+def test_the_robot_follows_the_face_of_the_guest_it_talks_to():
+    """
+    The robot follows the face of the first guest at the door and at the sofa, and that
+    of the second guest when it tells them no seat is left.
+    """
+    demonstration = GuidedRun.from_occupied_seats(
+        occupied_seats=[SofaSeat.RIGHT]
+    ).demonstration
+
+    assert [
+        node.person_name
+        for nodes in demonstration.run_nodes
+        for node in nodes
+        if isinstance(node, FollowFaceAction)
+    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 1, 2)]
+
+
+@requires_hsr
+def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
+    """
+    Before following a face, the robot looks at the guest at the head of the queue at
+    the door, and at the guest beside it at the sofa.
+    """
+    run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
+    demonstration, world = run.demonstration, run.world
+    at_door = demonstration.guest_look_target(
+        world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
+    )
+    at_sofa = demonstration.guest_look_target(
+        world=world, world_T_guest=demonstration.guest_spot_at_sofa(world=world)
+    )
+
+    assert np.array(
+        [
+            node.look_target.position.to_np()
+            for nodes in demonstration.run_nodes
+            for node in nodes
+            if isinstance(node, LookAtAction)
+        ]
+    ) == pytest.approx(
+        np.array([target.position.to_np() for target in (at_door, at_sofa, at_door)])
+    )
 
 
 @requires_hsr

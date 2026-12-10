@@ -7,10 +7,13 @@ the sofa, in MuJoCo, until the sofa is full:
    the whole way, and scans the two seat places for people sitting on them.
 2. While a seat is free, it drives back to the door looking at the door, where a guest
    waits, says which seats are free and asks the guest to follow it to the first free
-   seat. It drives back to the sofa looking at that seat, asks the guest to sit down,
-   and scans the sofa again.
+   seat. It drives back to the sofa looking at that seat, asks the guest, now standing
+   beside it, to sit down, and scans the sofa again.
 3. Once the sofa is full, it drives back to the door, tells the waiting guest that no
    seat is left, and sums up what it found out during the run.
+
+Whenever the robot talks to a guest, it first looks to where the guest stands and then
+follows the guest's face with its head camera while it speaks, for at least 3 seconds.
 
 ```
 Robot: The left seat of the sofa is free.
@@ -32,8 +35,9 @@ the time since the start.
 
 Guests are blue boxes queuing in front of the door, outside the room, so the robot
 keeps clear of them: one for every free seat and one more, who finds the sofa full. When
-the robot asks the guest at the head of the queue to sit down, that guest moves straight
-onto the seat and the queue moves up. The guests float where they are put and nothing
+the robot arrives at the sofa, the guest it guides appears beside it, as if it had
+followed the robot; when the robot asks the guest to sit down, the guest moves onto the
+seat and the queue moves up. The guests float where they are put and nothing
 in MuJoCo collides with them, so they neither fall nor get pushed off the seat. The
 people sitting on the sofa from the start are red boxes. Name their seat places on the
 command line, as in the milestone 0 demos; case does not matter:
@@ -96,8 +100,14 @@ drive to the sofa:   ParkArmsAction, FaceAndLookAtAction(sofa),
                      NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
 scan:                MoveTorsoAction(high), DetectSeatsAction(each seat), MoveTorsoAction(low)
 return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest)
+talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, at least 3 s), while the robot speaks
 guide the guest:     ParkArmsAction, FaceAndLookAtAction(seat), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the seat)
 ```
+
+The robot talks to the guest at the door before guiding them, beside it at the sofa
+before they sit down, and at the door once no seat is left. In simulation the face of a
+guest is where its box is; following it is `FollowFaceAction` in
+`coraplex/src/coraplex/robot_plans/actions/core/misc.py`.
 
 The demonstration is `GuestGuidingDemonstration` in
 `coraplex/src/coraplex/guest_guiding.py`; the scene, the drives and the scan are shared

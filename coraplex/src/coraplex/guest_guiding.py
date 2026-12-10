@@ -6,6 +6,7 @@ the sofa, one after the other, until the sofa is full.
 from __future__ import annotations
 
 import time
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
@@ -14,6 +15,8 @@ import numpy as np
 from typing_extensions import Callable
 
 from coraplex.plans.executors import ForwardDrivingPlanExecutor, PlanExecutor
+from coraplex.robot_plans.actions.core.misc import FollowFaceAction
+from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.sofa_demonstrations import DoorToSofaDemonstration, FreeSeatSentence
 from coraplex.voice import PrintedVoice, RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
@@ -384,6 +387,21 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     the start.
     """
 
+    guest_spot_beside_robot: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=0.3, y=0.8
+        )
+    )
+    """
+    Where on the floor a guest who followed the robot to the sofa stands in simulation,
+    relative to the robot's base standing at :meth:`scanning_pose`.
+    """
+
+    guest_following_duration: timedelta = timedelta(seconds=3)
+    """
+    How long the robot follows the face of the guest it talks to, at least.
+    """
+
     report: GuidingReport | None = field(init=False, default=None)
     """
     What the robot found out and did during the last run, None before the first.
@@ -420,8 +438,12 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             self.guide_guest(world=world, free_seats=free_seats)
             free_seats = self.scan_sofa(world=world)
         self.return_to_door(world=world)
-        self.voice.say(sentence=GuidingSentence.NO_SEAT_LEFT)
-        self.voice.say(sentence=self.report.spoken_summary())
+        self.talk_to_guest(
+            world=world,
+            guest_number=len(self.report.seatings) + 1,
+            world_T_guest=self.queue_place(world=world, index=0),
+            sentences=[GuidingSentence.NO_SEAT_LEFT, self.report.spoken_summary()],
+        )
 
     def scan_sofa(self, *, world: World) -> list[SofaSeat]:
         """
@@ -447,21 +469,32 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             build_nodes=lambda context: self.drive_while_looking_at(
                 context=context,
                 goal=self.greeting_pose(world=world),
-                look_target=self.guest_look_target(world=world),
+                look_target=self.guest_look_target(
+                    world=world, world_T_guest=self.queue_place(world=world, index=0)
+                ),
             ),
         )
 
     def guide_guest(self, *, world: World, free_seats: list[SofaSeat]) -> None:
         """
         Tell the waiting guest which seat places are free, drive to the sofa looking at
-        the first of them and let the guest sit down on it.
+        the first of them and, with the guest standing beside the robot, let the guest
+        sit down on it.
 
         :param free_seats: The free seat places, from left to right.
         """
         seat = free_seats[0]
         seat_name = seat.name.lower()
-        self.voice.say(sentence=FreeSeatSentence.describe(free_seats=free_seats))
-        self.voice.say(sentence=GuidingSentence.FOLLOW_ME.format(seat=seat_name))
+        guest_number = len(self.report.seatings) + 1
+        self.talk_to_guest(
+            world=world,
+            guest_number=guest_number,
+            world_T_guest=self.queue_place(world=world, index=0),
+            sentences=[
+                FreeSeatSentence.describe(free_seats=free_seats),
+                GuidingSentence.FOLLOW_ME.format(seat=seat_name),
+            ],
+        )
         self.execute_sequence(
             world=world,
             build_nodes=lambda context: self.drive_while_looking_at(
@@ -470,21 +503,74 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 look_target=self.seat_look_target(world=world, seat=seat),
             ),
         )
-        self.voice.say(sentence=GuidingSentence.TAKE_SEAT.format(seat=seat_name))
+        world_T_guest = self.guest_spot_at_sofa(world=world)
+        self.guests_by_name(world=world)[
+            GuestName.NUMBERED.format(number=guest_number)
+        ].root.parent_connection.origin = world_T_guest
+        self.talk_to_guest(
+            world=world,
+            guest_number=guest_number,
+            world_T_guest=world_T_guest,
+            sentences=[GuidingSentence.TAKE_SEAT.format(seat=seat_name)],
+        )
         seating = self.report.record_seating(seat=seat)
         self.seat_guest(world=world, guest_number=seating.guest_number, seat=seat)
 
-    def seat_guest(self, *, world: World, guest_number: int, seat: SofaSeat) -> None:
+    def talk_to_guest(
+        self,
+        *,
+        world: World,
+        guest_number: int,
+        world_T_guest: HomogeneousTransformationMatrix,
+        sentences: list[str],
+    ) -> None:
         """
-        Move the guest at the head of the queue onto ``seat``, and the guests behind it
-        one place forward.
+        Say ``sentences`` while following the face of a guest, see
+        :class:`~coraplex.robot_plans.actions.core.misc.FollowFaceAction`, for at least
+        :attr:`guest_following_duration`, after looking to where the guest stands.
 
-        :param guest_number: Which guest sits down, counted from one.
+        :param guest_number: Which guest the robot talks to, counted from one.
+        :param world_T_guest: Where the body of the guest is expected to be.
         """
-        guests = {
+        with ThreadPoolExecutor(max_workers=1) as speaker:
+            spoken = speaker.map(
+                lambda sentence: self.voice.say(sentence=sentence), sentences
+            )
+            self.execute_sequence(
+                world=world,
+                build_nodes=lambda context: [
+                    LookAtAction(
+                        look_target=self.guest_look_target(
+                            world=world, world_T_guest=world_T_guest
+                        )
+                    ),
+                    FollowFaceAction(
+                        person_name=GuestName.NUMBERED.format(number=guest_number),
+                        duration=self.guest_following_duration,
+                    ),
+                ],
+            )
+            # Reading the results raises what the voice raised.
+            list(spoken)
+
+    @staticmethod
+    def guests_by_name(*, world: World) -> dict[str, Human]:
+        """
+        :return: Every person in ``world``, guests and those sitting on the sofa from the
+            start, by the name of their body.
+        """
+        return {
             human.root.name.name: human
             for human in world.get_semantic_annotations_by_type(Human)
         }
+
+    def seat_guest(self, *, world: World, guest_number: int, seat: SofaSeat) -> None:
+        """
+        Move a guest onto ``seat``, and the guests queuing behind it one place forward.
+
+        :param guest_number: Which guest sits down, counted from one.
+        """
+        guests = self.guests_by_name(world=world)
         guests[
             GuestName.NUMBERED.format(number=guest_number)
         ].root.parent_connection.origin = seat.region_in(world).global_transform
@@ -563,12 +649,29 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             x=start.x, y=start.y, yaw=start.yaw + np.pi, reference_frame=world.root
         )
 
-    def guest_look_target(self, *, world: World) -> Pose:
+    def guest_spot_at_sofa(self, *, world: World) -> HomogeneousTransformationMatrix:
         """
         :param world: The world the robot drives in.
-        :return: The top of the guest waiting at the head of the queue.
+        :return: Where the body of a guest who followed the robot to the sofa is, at
+            :attr:`guest_spot_beside_robot`, in the frame of the root of ``world``.
         """
-        place = self.queue_place(world=world, index=0).position.to_np()
+        world_T_spot = (
+            self.scanning_pose(world=world).homogeneous_matrix
+            @ self.guest_spot_beside_robot
+            @ HomogeneousTransformationMatrix.from_xyz_rpy(z=self.person_size.z / 2)
+        )
+        world_T_spot.reference_frame = world.root
+        return world_T_spot
+
+    def guest_look_target(
+        self, *, world: World, world_T_guest: HomogeneousTransformationMatrix
+    ) -> Pose:
+        """
+        :param world: The world the robot drives in.
+        :param world_T_guest: Where the body of the guest is.
+        :return: The top of the guest.
+        """
+        place = world_T_guest.position.to_np()
         return Pose.from_xyz_rpy(
             x=place[0],
             y=place[1],
