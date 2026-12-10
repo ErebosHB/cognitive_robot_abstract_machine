@@ -1611,6 +1611,14 @@ class MujocoBodyConverter(MujocoKinematicStructureEntityConverter, BodyConverter
     def _post_convert(
         self, entity: Body, body_props: dict[str, Any], **kwargs
     ) -> dict[str, Any]:
+        """
+        Adds the :class:`GravityCompensation` of the body, if it has one.
+        """
+        gravity_compensation = entity.get_simulator_property_of_type(
+            GravityCompensation
+        )
+        if gravity_compensation is not None:
+            body_props["gravcomp"] = gravity_compensation.fraction
         return body_props
 
 
@@ -2899,13 +2907,7 @@ class MujocoBuilder(MultiSimBuilder):
         tree.write(file_path, encoding="utf-8", xml_declaration=True)
 
     def _build_body(self, body: Body):
-        gravity_compensation = body.get_simulator_property_of_type(GravityCompensation)
-        additional_properties = {}
-        if gravity_compensation is not None:
-            additional_properties["gravcomp"] = gravity_compensation.fraction
-        self._build_mujoco_body(
-            entity=body, additional_properties=additional_properties
-        )
+        self._build_mujoco_body(entity=body)
 
     def _build_region(self, region: Region):
         self._build_mujoco_body(entity=region)
@@ -3349,26 +3351,18 @@ class MujocoBuilder(MultiSimBuilder):
                 action="add",
             )
 
-    def _build_mujoco_body(
-        self,
-        entity: KinematicStructureEntity,
-        additional_properties: dict[str, Any] | None = None,
-    ):
+    def _build_mujoco_body(self, *, entity: KinematicStructureEntity) -> None:
         """
         Builds a kinematic structure entity as a body in the Mujoco spec: MuJoCo has no
         regions, so a region is a body like any other.
 
         :param entity: The entity to build.
-        :param additional_properties: Properties only one kind of entity carries, such
-            as a body's gravity compensation, merged in by the caller that knows its
-            kind.
         """
         body_name = self.element_names.of(entity)
         if entity is self.world.root:
             return
         body_props = MujocoKinematicStructureEntityConverter.convert(entity)
         body_props["name"] = body_name
-        body_props.update(additional_properties or {})
         mujoco_body = entity.get_simulator_property_of_type(MujocoBody)
         if mujoco_body is not None:
             body_props["mocap"] = mujoco_body.motion_capture

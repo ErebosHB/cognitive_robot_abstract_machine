@@ -6,11 +6,13 @@ from __future__ import annotations
 
 # %% imports
 
+import time
 from datetime import timedelta
 
 import numpy as np
 import pytest
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from semantic_digital_twin.adapters.multi_sim import MujocoSim
 from semantic_digital_twin.predefined_maps.kitchen_environment import (
     KitchenEnvironment,
 )
@@ -186,3 +188,25 @@ def test_camera_turns_to_the_new_speaker(hsr_facing_the_sofa):
     )
 
     assert gaze_angle(robot, bob.root) < np.deg2rad(10.0)
+
+
+def test_gaze_target_stays_put_in_a_physics_simulation(hsr_facing_the_sofa):
+    """
+    A gaze target created while MuJoCo runs stays where it was put, instead of falling.
+    """
+    world, robot = hsr_facing_the_sofa
+    simulation = MujocoSim(world=world, headless=True)
+    simulation.start_simulation()
+    action = FollowFaceAction(person_name="alice")
+    expand(action, robot_extensions(robot))
+    [tracking] = [
+        node for node in action.descendants if isinstance(node, FaceTrackingTask)
+    ]
+    created_at = tracking.gaze_target.global_transform.to_np()[:3, 3]
+
+    time.sleep(1.0)
+    simulation.stop_simulation()
+
+    assert tracking.gaze_target.global_transform.to_np()[:3, 3] == pytest.approx(
+        created_at, abs=1e-3
+    )
