@@ -165,3 +165,59 @@ class RobotVoiceMessagesUnavailable(RoboKudoError, ImportError):
 
     def suggest_correction(self) -> str:
         return "source the robot's ROS workspace, e.g. ~/hsr_core/install/setup.bash."
+
+
+# %% Queries
+@dataclass(kw_only=True)
+class QueryServerMissing(RoboKudoError, RuntimeError):
+    """
+    An annotator that reads queries runs before the query action server was set up.
+    """
+
+    annotator_name: str
+    """
+    The name of the annotator.
+    """
+
+    def error_message(self) -> str:
+        return f"The annotator {self.annotator_name} found no query action server."
+
+    def suggest_correction(self) -> str:
+        return "Start the query action server before the pipeline is ticked."
+
+
+# %% Face identification
+@dataclass(kw_only=True)
+class InvalidPersonName(RoboKudoError, ValueError):
+    """
+    A face is to be remembered under a name that cannot name its directory.
+    """
+
+    person_name: str
+    """
+    The name the face was to be remembered under.
+    """
+
+    def error_message(self) -> str:
+        return f"The person name {self.person_name!r} is empty or contains a path."
+
+    def suggest_correction(self) -> str:
+        return "Query with the plain name the person introduced themselves with."
+
+
+@dataclass(kw_only=True)
+class KnownFacesMissing(RoboKudoError, RuntimeError):
+    """
+    An annotator of faces has no remembered faces to read.
+    """
+
+    annotator_name: str
+    """
+    The name of the annotator.
+    """
+
+    def error_message(self) -> str:
+        return f"The annotator {self.annotator_name} has no remembered faces."
+
+    def suggest_correction(self) -> str:
+        return "Set the known faces in the descriptor parameters of the annotator."

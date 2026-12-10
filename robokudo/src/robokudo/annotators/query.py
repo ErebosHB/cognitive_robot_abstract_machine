@@ -35,6 +35,7 @@ from robokudo_msgs.msg import ObjectDesignator
 from typing_extensions import Any
 
 from robokudo.annotators.core import BaseAnnotator
+from robokudo.annotators.exceptions import QueryServerMissing
 from robokudo.cas import CASViews
 from robokudo.defs import LOGGING_IDENTIFIER_QUERY, PACKAGE_NAME
 from robokudo.identifier import BBIdentifier
@@ -136,9 +137,8 @@ class QueryAnnotator(BaseAnnotator):
         """
         self.rk_logger.debug(f"{self.__class__.__name__}.update()")
 
-        assert (
-            self.action_server is not None
-        ), "Action server should be initialized by now."
+        if self.action_server is None:
+            raise QueryServerMissing(annotator_name=self.name)
         query = self.action_server.new_query
         self.rk_logger.debug(f"self.action_server.new_query: {query}")
 
@@ -505,6 +505,13 @@ class QueryActionServer(Node):
         :return: True if query active, False otherwise
         """
         return self.query is not None
+
+    def is_processing(self) -> bool:
+        """
+        :return: Whether the pipeline took up the current query and has not answered it
+            yet; a query the pipeline has not taken up yet is not being processed.
+        """
+        return self.is_active() and self.new_query is None
 
     async def execute_cb(self, goal_handle: ServerGoalHandle) -> Query.Result | None:
         """

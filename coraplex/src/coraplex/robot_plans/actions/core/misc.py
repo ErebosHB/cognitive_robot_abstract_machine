@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from abc import ABC
 from dataclasses import dataclass, field
+from datetime import timedelta
 
 from krrood.patterns.classproperty import classproperty
 from coraplex.datastructures.enums import (
@@ -13,9 +14,10 @@ from coraplex.datastructures.enums import (
     DetectionTechnique,
     PerceptionSource,
 )
+from coraplex.face_tracking import FaceTrackingTask
 from coraplex.perception import PerceptionQuery, PerceptionTask, SeatPerceptionTask
 from cramph.node import StatechartNode
-from coraplex.robot_plans.actions.base import Action, SequentialAction
+from coraplex.robot_plans.actions.base import Action, ParallelAction, SequentialAction
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
 from coraplex.robot_plans.actions.core.navigation import LookAtAction, NavigateAction
 from coraplex.robot_plans.actions.core.robot_body import MoveManipulatorAction
@@ -28,8 +30,13 @@ from krrood_spatial_math.spatial_types import (
     Point3,
     Pose2D,
 )
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world_description.connections import Connection6DoF
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
-from semantic_digital_twin.world_description.world_entity import SemanticAnnotation
+from semantic_digital_twin.world_description.world_entity import (
+    Body,
+    SemanticAnnotation,
+)
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     SemanticEnvironmentAnnotation,
 )
@@ -180,6 +187,75 @@ class DetectSeatsAction(Perceives, SequentialAction):
                 ),
             )
         ]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class FollowFaceAction(Perceives, ParallelAction):
+    """
+    Looks at the face of a person and keeps following it as the person moves, see
+    :class:`~coraplex.face_tracking.FaceTrackingTask`.
+
+    The robot looks at a body of the world, the gaze target, that the tracking moves to
+    the face; until the face is seen, the gaze target stays where the camera looked when
+    the action started, :attr:`initial_gaze_distance` ahead of it.
+    """
+
+    person_name: str
+    """
+    The name the person introduced themselves with.
+    """
+
+    duration: timedelta | None = None
+    """
+    How long the face is followed, None to follow it until the action is ended from
+    outside, such as by a parallel step that ends the conversation.
+    """
+
+    initial_gaze_distance: float = 2.0
+    """
+    Distance in meters ahead of the camera the gaze target is put at when it is created.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        gaze_target = self.gaze_target()
+        return [
+            FaceTrackingTask(
+                person_name=self.person_name,
+                robot=self.robot,
+                gaze_target=gaze_target,
+                duration=self.duration,
+                answered_by=self.perception_source,
+            ),
+            LookAtAction(look_target=Pose(reference_frame=gaze_target)),
+        ]
+
+    def gaze_target(self) -> Body:
+        """
+        :return: The body the robot looks at to follow the face of :attr:`person_name`,
+            added to the world ahead of the camera if it is not in it yet.
+        """
+        name = PrefixedName(name=f"{self.person_name}_gaze_target")
+        existing = self.world.get_bodies_by_name(name)
+        if existing:
+            return existing[0]
+        camera = self.robot.get_default_camera()
+        world_T_camera = camera.root.global_transform.to_np()
+        camera_V_view = camera.viewing_direction.to_np()[:3]
+        world_P_target = (
+            world_T_camera[:3, 3]
+            + world_T_camera[:3, :3] @ camera_V_view * self.initial_gaze_distance
+        )
+        gaze_target = Body(name=name)
+        with self.world.modify_world():
+            self.world.add_kinematic_structure_entity(gaze_target)
+            connection = Connection6DoF.create_with_dofs(
+                world=self.world, parent=self.world.root, child=gaze_target
+            )
+            self.world.add_connection(connection)
+        connection.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+            *world_P_target, reference_frame=self.world.root
+        )
+        return gaze_target
 
 
 # %% reaching
