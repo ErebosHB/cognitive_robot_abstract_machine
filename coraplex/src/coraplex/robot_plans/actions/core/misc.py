@@ -39,6 +39,7 @@ from semantic_digital_twin.world_description.connections import Connection6DoF
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.world_entity import (
     Body,
+    GravityCompensation,
     SemanticAnnotation,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -237,7 +238,8 @@ class FollowFaceAction(Perceives, ParallelAction):
     def gaze_target(self) -> Body:
         """
         :return: The body the robot looks at to follow the face of :attr:`person_name`,
-            added to the world ahead of the camera if it is not in it yet.
+            added to the world ahead of the camera if it is not in it yet. A physics
+            simulation does not let it fall.
         """
         name = PrefixedName(name=f"{self.person_name}_gaze_target")
         existing = self.world.get_bodies_by_name(name)
@@ -251,6 +253,7 @@ class FollowFaceAction(Perceives, ParallelAction):
             + world_T_camera[:3, :3] @ camera_V_view * self.initial_gaze_distance
         )
         gaze_target = Body(name=name)
+        gaze_target.add_simulator_property(GravityCompensation(fraction=1.0))
         with self.world.modify_world():
             self.world.add_kinematic_structure_entity(gaze_target)
             connection = Connection6DoF.create_with_dofs(
