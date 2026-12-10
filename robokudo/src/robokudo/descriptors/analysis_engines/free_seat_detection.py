@@ -68,12 +68,6 @@ class AnalysisEngine(AnalysisEngineInterface):
             HsrRos2CameraConfig.registry_name
         )
 
-        human_descriptor = HumanAndPoseAnnotator.Descriptor()
-        human_descriptor.parameters.global_with_depth = True
-
-        sitting_descriptor = HumanSittingAnnotator.Descriptor()
-        sitting_descriptor.parameters.knee_at_hip_height_is_sitting = True
-
         seq = Pipeline("FreeSeatDetectionPipeline")
         seq.add_children(
             [
@@ -81,18 +75,34 @@ class AnalysisEngine(AnalysisEngineInterface):
                 QueryAnnotator(),
                 CollectionReaderAnnotator(descriptor=hsr_config),
                 ImagePreprocessorAnnotator("ImagePreprocessor"),
-                *self.chair_detection(),
-                HumanAndPoseAnnotator(descriptor=human_descriptor),
-                ClusterPositionAnnotator(),
-                HumanStandingAnnotator(),
-                HumanSittingAnnotator(descriptor=sitting_descriptor),
-                WorldSeatRegionAnnotator(),
-                SeatOccupancyAnnotator(),
-                SeatQueryAnswerAnnotator(),
+                *self.seat_behaviours(),
                 ActionServerCheck(),
             ]
         )
         return seq
+
+    def seat_behaviours(self) -> list[Behaviour]:
+        """
+        :return: The behaviours that take the seats in the camera image, detect the
+            humans and their posture, annotate every seat with whether a sitting human
+            occupies it and answer the query with the seats.
+        """
+        human_descriptor = HumanAndPoseAnnotator.Descriptor()
+        human_descriptor.parameters.global_with_depth = True
+
+        sitting_descriptor = HumanSittingAnnotator.Descriptor()
+        sitting_descriptor.parameters.knee_at_hip_height_is_sitting = True
+
+        return [
+            *self.chair_detection(),
+            HumanAndPoseAnnotator(descriptor=human_descriptor),
+            ClusterPositionAnnotator(),
+            HumanStandingAnnotator(),
+            HumanSittingAnnotator(descriptor=sitting_descriptor),
+            WorldSeatRegionAnnotator(),
+            SeatOccupancyAnnotator(),
+            SeatQueryAnswerAnnotator(),
+        ]
 
     def chair_detection(self) -> list[Behaviour]:
         """

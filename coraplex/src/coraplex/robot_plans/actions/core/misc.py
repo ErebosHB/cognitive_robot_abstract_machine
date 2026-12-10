@@ -21,7 +21,11 @@ from coraplex.robot_plans.actions.base import Action, ParallelAction, Sequential
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
 from coraplex.robot_plans.actions.core.navigation import LookAtAction, NavigateAction
 from coraplex.robot_plans.actions.core.robot_body import MoveManipulatorAction
-from coraplex.robot_plans.mixins import HasArmParameter, MovesToolCenterPoint
+from coraplex.robot_plans.mixins import (
+    HasArmParameter,
+    HasCameraParameter,
+    MovesToolCenterPoint,
+)
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     RotationMatrix,
@@ -35,6 +39,7 @@ from semantic_digital_twin.world_description.connections import Connection6DoF
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.world_entity import (
     Body,
+    GravityCompensation,
     SemanticAnnotation,
 )
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -60,7 +65,7 @@ class Perceives(Action, ABC):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class DetectAction(Perceives, SequentialAction):
+class DetectAction(Perceives, SequentialAction, HasCameraParameter):
     """
     Detects an object and writes the pose it is seen at into the world.
 
@@ -145,6 +150,7 @@ class DetectAction(Perceives, SequentialAction):
             self.robot,
             self.world,
             trust_detected_orientation=self.trust_detected_orientation,
+            camera=self.camera,
         )
 
     def _box_around_robot(self) -> VolumetricBoundingBox:
@@ -216,6 +222,13 @@ class FollowFaceAction(Perceives, ParallelAction):
     Distance in meters ahead of the camera the gaze target is put at when it is created.
     """
 
+    remembers_face: bool = False
+    """
+    Whether the robot meets the person: the largest face in view is remembered as
+    theirs, so it is followed by :attr:`person_name` from then on, see
+    :attr:`~coraplex.face_tracking.FaceTrackingTask.remembers_face`.
+    """
+
     def create_steps(self) -> list[StatechartNode]:
         gaze_target = self.gaze_target()
         return [
@@ -224,6 +237,7 @@ class FollowFaceAction(Perceives, ParallelAction):
                 robot=self.robot,
                 gaze_target=gaze_target,
                 duration=self.duration,
+                remembers_face=self.remembers_face,
                 answered_by=self.perception_source,
             ),
             LookAtAction(look_target=Pose(reference_frame=gaze_target)),
@@ -232,7 +246,8 @@ class FollowFaceAction(Perceives, ParallelAction):
     def gaze_target(self) -> Body:
         """
         :return: The body the robot looks at to follow the face of :attr:`person_name`,
-            added to the world ahead of the camera if it is not in it yet.
+            added to the world ahead of the camera if it is not in it yet. A physics
+            simulation does not let it fall.
         """
         name = PrefixedName(name=f"{self.person_name}_gaze_target")
         existing = self.world.get_bodies_by_name(name)
@@ -246,6 +261,7 @@ class FollowFaceAction(Perceives, ParallelAction):
             + world_T_camera[:3, :3] @ camera_V_view * self.initial_gaze_distance
         )
         gaze_target = Body(name=name)
+        gaze_target.add_simulator_property(GravityCompensation(fraction=1.0))
         with self.world.modify_world():
             self.world.add_kinematic_structure_entity(gaze_target)
             connection = Connection6DoF.create_with_dofs(

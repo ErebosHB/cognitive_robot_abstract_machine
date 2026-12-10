@@ -19,6 +19,7 @@ from coraplex.robot_plans.actions.base import (
     ParallelAction,
     SequentialAction,
 )
+from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
 from coraplex.robot_plans.mixins import (
     HasCameraParameter,
     HasLookTargetParameter,
@@ -37,6 +38,7 @@ from giskardpy.motion_statechart.monitors.joint_monitors import (
 )
 from giskardpy.motion_statechart.tasks.cartesian_tasks import CartesianPosition
 from giskardpy.motion_statechart.tasks.pointing import Pointing
+from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.exceptions import MissingMovableJointError
 from semantic_digital_twin.reasoning.predicates import InsideOf
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
@@ -44,15 +46,20 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Elevator,
     Floor,
 )
+from krrood.symbolic_math.symbolic_math import Scalar
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Point2,
     Point3,
+    Pose,
     Pose2D,
     Vector3,
 )
 from semantic_digital_twin.world_description.geometry import VolumetricBoundingBox
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
+from semantic_digital_twin.world_description.world_entity import (
+    KinematicStructureEntity,
+)
 from semantic_digital_twin.world_description.graph_of_convex_sets.adjoining import (
     AdjoiningFreeSpaces,
     PlaceInFreeSpace,
@@ -104,28 +111,127 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
     """
 
     def create_steps(self) -> list[StatechartNode]:
-        camera = self.pointed_camera(robot=self.robot)
-        pointing = Pointing(
-            kinematic_chain=KinematicChain(
-                root=self.robot.get_torso().root, tip=camera.root
-            ),
-            goal_point=self._world_P_target(),
-            pointing_axis=camera.viewing_direction,
-        )
-        return [pointing, *self.keep_base_still()]
+        return [
+            self._point_camera(root=self.robot.get_torso().root),
+            *self.keep_base_still(),
+        ]
 
-    def _world_P_target(self) -> Point3:
+    def _point_camera(self, *, root: KinematicStructureEntity) -> Pointing:
         """
-        :return: Where :attr:`look_target` is in the world frame, as an expression of where
-            the body it is given relative to stands while the look runs.
+        :param root: The entity the camera is moved relative to, which has to stand still
+            in the world while the look runs.
+        :return: The task pointing the camera at :attr:`look_target`.
         """
+        camera = self.pointed_camera(robot=self.robot)
         target_frame = self.look_target.reference_frame or self.world.root
         world_T_target_frame = self.world.compose_forward_kinematics_expression(
             self.world.root, target_frame
         )
         world_T_target_frame.reference_frame = self.world.root
         world_T_target_frame.child_frame = target_frame
-        return world_T_target_frame @ self.look_target.position
+        return Pointing(
+            kinematic_chain=KinematicChain(root=root, tip=camera.root),
+            goal_point=world_T_target_frame @ self.look_target.position,
+            pointing_axis=camera.viewing_direction,
+        )
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class LookAtWhileDrivingAction(LookAtAction):
+    """
+    Lets the robot look at a position and keep looking at it while its base drives, until
+    its owner ends the look.
+    """
+
+    @property
+    def inherent_success_condition(self) -> Scalar:
+        """
+        Differs from :attr:`ParallelAction.inherent_success_condition` in leaving the
+        end to the owner, since a look that ended would lose the target as the base
+        drives on.
+        """
+        return Scalar.const_false()
+
+    def create_steps(self) -> list[StatechartNode]:
+        """
+        Differs from :meth:`LookAtAction.create_steps` in moving the camera relative to
+        the world root and leaving the base free to drive.
+        """
+        return [self._point_camera(root=self.world.root)]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
+    """
+    Lowers the torso of the robot and looks straight ahead of its base, the way the
+    robot is about to drive.
+    """
+
+    look_distance: float = 10.0
+    """
+    How far ahead of the base the robot looks, in meters.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        camera = self.pointed_camera(robot=self.robot)
+        camera_height = self.world.compute_forward_kinematics_np(
+            self.robot.root, camera.root
+        )[2, 3]
+        robot_T_base = self.world.compute_forward_kinematics_np(
+            self.robot.root, self.robot.mobile_base.root
+        )
+        forward = (
+            robot_T_base[:3, :3]
+            @ self.robot.mobile_base.forward_axis.to_np()[:3].flatten()
+        )
+        look_position = robot_T_base[:3, 3] + forward * self.look_distance
+        look_ahead = LookAtAction(
+            look_target=Pose.from_xyz_rpy(
+                x=float(look_position[0]),
+                y=float(look_position[1]),
+                z=float(camera_height),
+                reference_frame=self.robot.root,
+            ),
+            camera=self.camera,
+        )
+        return [MoveTorsoAction(torso_state=TorsoState.LOW), look_ahead]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
+    """
+    Lowers the torso of the robot and looks straight ahead of its base, the way the
+    robot is about to drive.
+    """
+
+    look_distance: float = 10.0
+    """
+    How far ahead of the base the robot looks, in meters.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        camera = self.pointed_camera(robot=self.robot)
+        camera_height = self.world.compute_forward_kinematics_np(
+            self.robot.root, camera.root
+        )[2, 3]
+        robot_T_base = self.world.compute_forward_kinematics_np(
+            self.robot.root, self.robot.mobile_base.root
+        )
+        forward = (
+            robot_T_base[:3, :3]
+            @ self.robot.mobile_base.forward_axis.to_np()[:3].flatten()
+        )
+        look_position = robot_T_base[:3, 3] + forward * self.look_distance
+        look_ahead = LookAtAction(
+            look_target=Pose.from_xyz_rpy(
+                x=float(look_position[0]),
+                y=float(look_position[1]),
+                z=float(camera_height),
+                reference_frame=self.robot.root,
+            ),
+            camera=self.camera,
+        )
+        return [MoveTorsoAction(torso_state=TorsoState.LOW), look_ahead]
 
 
 @dataclass(eq=False, repr=False, kw_only=True)

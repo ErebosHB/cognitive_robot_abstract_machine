@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from coraplex.robot_plans.actions.base import Action
     from coraplex.robot_plans.task_definitions import Command
     from cramph.node import StatechartNode
-    from krrood_spatial_math.spatial_types import Pose
+    from krrood_spatial_math.spatial_types import Point3
     from semantic_digital_twin.robots.robot_parts import AbstractRobot, Arm
     from semantic_digital_twin.semantic_annotations.semantic_annotations import Room
     from semantic_digital_twin.world_description.world_entity import (
@@ -497,7 +497,7 @@ class NavigationTimedOut(DataclassException):
     The base did not reach the goal it was sent to in time.
     """
 
-    goal: Pose
+    goal_position: Point3
     """
     Where the base was sent to, in the map frame.
     """
@@ -509,7 +509,8 @@ class NavigationTimedOut(DataclassException):
 
     def error_message(self) -> str:
         return (
-            f"The base did not reach ({float(self.goal.x):.2f}, {float(self.goal.y):.2f}) within "
+            f"The base did not reach ({float(self.goal_position.x):.2f}, "
+            f"{float(self.goal_position.y):.2f}) within "
             f"{self.timeout.total_seconds()} s."
         )
 
@@ -517,4 +518,81 @@ class NavigationTimedOut(DataclassException):
         return (
             "Check that the path is free (the safety limiter stops for anything closer "
             "than 0.6 m), that AMCL is localized and that the robot clock is synced."
+        )
+
+
+# %% speaking
+
+
+@dataclass(kw_only=True)
+class SpeechDispatcherMissing(DataclassException):
+    """
+    The robot was to speak out loud, but speech-dispatcher's client is not installed.
+    """
+
+    program: str
+    """
+    The client program that was looked for.
+    """
+
+    def error_message(self) -> str:
+        return f"The robot cannot speak: the program {self.program} was not found."
+
+    def suggest_correction(self) -> str:
+        return (
+            "Install speech-dispatcher (sudo apt install speech-dispatcher) or let the "
+            "demonstration print its sentences with a PrintedVoice."
+        )
+
+
+# %% introducing the guests
+
+
+@dataclass(kw_only=True)
+class NoScriptedGuestLeft(DataclassException):
+    """
+    A guest arrived at the door after every guest the script names had been welcomed.
+    """
+
+    scripted_guest_count: int
+    """
+    How many guests the script names.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"Guest {self.scripted_guest_count + 1} arrived, but the script names only "
+            f"{self.scripted_guest_count} guests."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Name a guest in the script for every free seat place of the sofa."
+
+
+@dataclass(kw_only=True)
+class TooFewGuestLooks(DataclassException):
+    """
+    More guests are to arrive in simulation than there are looks for them to wear.
+    """
+
+    guest_count: int
+    """
+    How many guests are to arrive.
+    """
+
+    look_count: int
+    """
+    How many looks there are.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.guest_count} guests are to arrive, but there are only "
+            f"{self.look_count} looks for them to wear."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Give every guest a look, or let people sit on more seat places from the "
+            "start."
         )
