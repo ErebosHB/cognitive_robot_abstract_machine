@@ -5,7 +5,6 @@ A sofa demonstration that records what it would run instead of running it.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from enum import StrEnum
 
 from typing_extensions import Callable
 
@@ -18,24 +17,13 @@ from semantic_digital_twin.world import World
 # %% recording the runs
 
 
-class DrivenBy(StrEnum):
-    """
-    What drives the robot apart from the plan.
-    """
-
-    PUMAS = "pumas"
-    """
-    The Pumas navigation.
-    """
-
-
 @dataclass(kw_only=True)
 class RunRecording(SofaDemonstration):
     """
     Records the kinds of nodes of every run instead of running them.
     """
 
-    performed: list[list[type[StatechartNode]] | DrivenBy] = field(default_factory=list)
+    performed: list[list[type[StatechartNode]]] = field(default_factory=list)
     """
     The kinds of nodes of each run, and the drives between them, in order.
     """

@@ -151,18 +151,16 @@ of `apartment3`, in the start scripts' `map_name:=` and as the robot's `MAP_PATH
    weights `chairs.pt` into `robokudo/src/robokudo/models/` (not part of the repository).
 4. Put the robot at the door and run `$PY find_free_seats_on_hsr.py`.
 
-The run has three parts:
+The run is one Giskard run of three parts:
 
 1. Giskard parks the arm.
-2. The demo sends the scanning pose to Pumas on `/move_base_simple/goal` and waits until
-   tf puts `base_footprint` within 0.1 m and 0.1 rad of it, for at most 3 minutes.
+2. Pumas drives to the scanning pose: `PumasPlanExecutor` puts a `PumasNavigateAction` in
+   the place of the path-planned drive, so Pumas plans the path on its laser map and
+   drives to the position, then Giskard turns the base on the spot to face the sofa (see
+   `coraplex/demos/coraplex_hsr_pumas_navigation_demo/README.md`).
 3. Giskard raises the torso, the head looks at the sofa and RoboKudo checks the seats.
 
-The sequence is `drives_with_pumas` of `SofaScanningDemonstration` in
-`coraplex/src/coraplex/sofa_demonstrations.py`, which every scanning demo can switch on.
-Pumas drives only between the two Giskard runs, because Giskard sends a base velocity
-(zero if the base is not meant to move) on every control cycle of a run. At the end, the
-sentence is printed.
+At the end, the sentence is printed.
 
 The scanning pose comes from the sofa in `KitchenEnvironment`, whose frame does not line
 up with the `map` frame of `apartment_master1`: the kitchen is placed in it at
@@ -217,7 +215,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `person_size = 0.4 × 0.4 × 0.8` | `sofa_demonstrations.py` | The box a simulated person is shaped as. |
 | `scanning_distance = 1.8` | `free_seats_demonstration.py` | Puts the camera about 2.15 m from the seat cushions, the distance measured in the depth images of the original recordings. |
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
-| `position_threshold = 0.3`, `orientation_threshold = 0.1`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Not measured; Pumas reports no outcome, so arriving is judged by these and by the base having stood still for `stillness_duration = 0.5 s` (within 1 cm and 0.01 rad, also not measured). The position threshold allows for Pumas stopping about 0.24 m short of the goal when an obstacle is near it. |
+| `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; Pumas reports no outcome, so arriving is judged by the distance of the base to the goal position. |
 | `map_T_scene = (0.44, 0.14, yaw -0.058)` | `find_free_seats_on_hsr.py` | Fitted to three room corners clicked on the laser map: the far wall at the bedroom end, the kitchen wall at the fridge end and the window wall at the oven end, taking the window wall at its cable channel. The corners still differ by 7 to 15 cm after the fit, since the room is 4.72 m by 9.05 m in the laser map and 4.86 m by 8.79 m in the model. |
 | `images_before_start = 30` | `camera_recording.py` | About one second of images at 30 Hz before the plan starts. |
 | `chair_seat_place_size = 0.5 × 0.5 × 0.5` | `SeatPerceptionTask` | The seat place of a chair added to the world. Estimated, not measured. |

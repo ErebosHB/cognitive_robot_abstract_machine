@@ -14,7 +14,6 @@ from typing_extensions import Callable
 
 from coraplex.demonstrations import RobotDemonstration
 from coraplex.plans.context_extensions import RobotAccess
-from coraplex.pumas_navigation import PumasNavigation
 from coraplex.robot_plans.actions.composite.facing import (
     FaceAndLookAtAction,
     NavigateAndLookAtAction,
@@ -282,15 +281,6 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
     every seat place a person was seen on, and none on the others.
     """
 
-    drives_with_pumas: bool = False
-    """
-    Whether the Pumas navigation of the lab drives the real robot to the sofa, between
-    two runs of the executor, instead of the plan.
-
-    .. note:: Giskard commands the base on every control cycle of a run, so Pumas only
-        drives while no run is going on.
-    """
-
     @abstractmethod
     def scanning_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         """
@@ -310,29 +300,6 @@ class SofaScanningDemonstration(SofaDemonstration, ABC):
                 self.drive_to(goal=self.scanning_pose(world=context.world)),
                 *self.scanning_nodes(context=context),
             ],
-        )
-
-    def perform_plan(self, *, world: World) -> None:
-        """
-        As :meth:`RobotDemonstration.perform_plan`, unless :attr:`drives_with_pumas`:
-
-        then :meth:`departure_nodes` and :meth:`scanning_nodes` are two runs, with Pumas
-        driving the base to :meth:`scanning_pose` between them.
-        """
-        if not self.drives_with_pumas:
-            super().perform_plan(world=world)
-            return
-        self.execute_sequence(
-            world=world,
-            build_nodes=lambda context: self.departure_nodes(context=context),
-        )
-        PumasNavigation(
-            node=self.ros_node,
-            robot=world.get_semantic_annotations_by_type(self.used_robot)[0],
-        ).drive_to(goal=self.scanning_pose(world=world))
-        self.execute_sequence(
-            world=world,
-            build_nodes=lambda context: self.scanning_nodes(context=context),
         )
 
 
