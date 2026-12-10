@@ -12,6 +12,7 @@ from __future__ import annotations
 import inspect
 import json
 import threading
+import time
 from copy import deepcopy
 from dataclasses import dataclass, field
 
@@ -36,6 +37,8 @@ from coraplex.exceptions import (
     UnidentifiedDetections,
 )
 from coraplex.perception import PerceptionTask, SeatPerceptionTask, SeatQueryTerm
+from coraplex.face_tracking import FaceTrackingTask
+from coraplex.perception import FaceQueryTerm, RoboKudoFacePerception
 from coraplex.perception import (
     ROBOKUDO_QUERY_ACTION_NAME,
     Detection,
@@ -81,7 +84,9 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Scale
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
-from semantic_digital_twin.world_description.world_entity import Region
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world_description.connections import Connection6DoF
+from semantic_digital_twin.world_description.world_entity import Body, Region
 from .conftest import motion_nodes_in_physics_of, motion_nodes_of
 from ..plan_running import robot_executor, statechart_of
 from ..plan_running import run_plan
@@ -551,6 +556,7 @@ class RecordedQueryServer:
         self.reports = reports
         self.received_types = []
         self.received_designators = []
+        self.received_uids = []
         self.node = rclpy.create_node(node_name)
         self.server = ActionServer(self.node, Query, action_name, self.execute_callback)
         self.executor = SingleThreadedExecutor()
@@ -568,6 +574,7 @@ class RecordedQueryServer:
 
         self.received_types.append(goal_handle.request.obj.type)
         self.received_designators.append(goal_handle.request.obj)
+        self.received_uids.append(goal_handle.request.obj.uid)
         goal_handle.succeed()
 
         designators = []
@@ -1539,3 +1546,106 @@ def test_detect_seats_action_asks_robokudo_on_the_real_robot(
 
     tasks = [node for node in plan.descendants if isinstance(node, SeatPerceptionTask)]
     assert [task.answered_by for task in tasks] == [PerceptionSource.ROBOKUDO]
+
+
+# %% faces
+
+
+PERCEIVED_FACE_POSITION = (1.0, 0.5, 1.6)
+"""
+Where the stand-in pipeline reports the face of a person.
+"""
+
+
+def test_faces_are_reported_with_the_names_they_were_identified_as(
+    pr2_apartment_context, rclpy_node, query_server_reporting
+):
+    """
+    An identified face carries the name of its person, an unknown one carries none.
+    """
+    world, _, _ = pr2_apartment_context
+    query_server_reporting(
+        [
+            ReportedObject(FaceQueryTerm.FACE, PERCEIVED_FACE_POSITION, uid="alice"),
+            ReportedObject(FaceQueryTerm.FACE, PERCEIVED_MILK_POSITION),
+        ]
+    )
+
+    reports = RoboKudoFacePerception(ros_node=rclpy_node).report_faces(world=world)
+
+    assert [report.person_name for report in reports] == ["alice", None]
+    np.testing.assert_allclose(
+        reports[0].pose.to_np()[:3, 3], PERCEIVED_FACE_POSITION, atol=1e-9
+    )
+
+
+def test_reporting_faces_asks_for_faces_without_a_name(
+    pr2_apartment_context, rclpy_node, query_server_reporting
+):
+    """
+    A query without a name makes the pipeline remember no face.
+    """
+    world, _, _ = pr2_apartment_context
+    server = query_server_reporting([])
+
+    RoboKudoFacePerception(ros_node=rclpy_node).report_faces(world=world)
+
+    assert (server.received_types, server.received_uids) == ([FaceQueryTerm.FACE], [""])
+
+
+def test_remembering_a_face_sends_the_name_of_its_person(
+    pr2_apartment_context, rclpy_node, query_server_reporting
+):
+    """
+    Remembering a face asks RoboKudo with the name of its person.
+    """
+    world, _, _ = pr2_apartment_context
+    server = query_server_reporting([])
+
+    RoboKudoFacePerception(ros_node=rclpy_node).remember_face(
+        world=world, person_name="alice"
+    )
+
+    assert (server.received_types, server.received_uids) == (
+        [FaceQueryTerm.FACE],
+        ["alice"],
+    )
+
+
+def test_face_tracking_moves_the_gaze_target_to_the_face_robokudo_reported(
+    pr2_apartment_context, rclpy_node, query_server_reporting
+):
+    """
+    The pipeline is asked outside the control loop, and its answer moves the gaze target
+    to the followed face once it arrived.
+    """
+    world, view, _ = pr2_apartment_context
+    query_server_reporting(
+        [ReportedObject(FaceQueryTerm.FACE, PERCEIVED_FACE_POSITION, uid="alice")]
+    )
+    gaze_target = Body(name=PrefixedName("alice_gaze_target"))
+    with world.modify_world():
+        world.add_kinematic_structure_entity(gaze_target)
+        world.add_connection(
+            Connection6DoF.create_with_dofs(
+                world=world, parent=world.root, child=gaze_target
+            )
+        )
+    task = FaceTrackingTask(
+        person_name="alice",
+        robot=view,
+        gaze_target=gaze_target,
+        answered_by=PerceptionSource.ROBOKUDO,
+    )
+    build_perception_task(task, world, rclpy_node)
+
+    task.on_start()
+    deadline = time.monotonic() + 5.0
+    while task.tracker.gaze_target is None and time.monotonic() < deadline:
+        task.on_tick()
+        time.sleep(0.01)
+    task.on_end()
+
+    np.testing.assert_allclose(
+        gaze_target.global_transform.to_np()[:3, 3], PERCEIVED_FACE_POSITION, atol=1e-6
+    )

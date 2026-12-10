@@ -440,6 +440,11 @@ class RoboKudoQuerying:
     How long to wait for the action server before giving up.
     """
 
+    _client: ActionClient | None = field(init=False, default=None, repr=False)
+    """
+    The client every query is sent through, created by the first one.
+    """
+
     def ask(self, requested: ObjectDesignator) -> list[ObjectDesignator]:
         """
         :param requested: What the pipeline is asked for.
@@ -448,10 +453,13 @@ class RoboKudoQuerying:
         """
         from robokudo_msgs.action import Query
 
-        client = ActionClient(self.ros_node, Query, self.action_name)
-        if not client.wait_for_server(timeout_sec=self.server_timeout.total_seconds()):
+        if self._client is None:
+            self._client = ActionClient(self.ros_node, Query, self.action_name)
+        if not self._client.wait_for_server(
+            timeout_sec=self.server_timeout.total_seconds()
+        ):
             raise PerceptionSourceUnavailable(self.action_name)
-        return list(client.send_goal(Query.Goal(obj=requested)).result.res)
+        return list(self._client.send_goal(Query.Goal(obj=requested)).result.res)
 
     @staticmethod
     def pose_in(world: World, pose_stamped: PoseStamped) -> Pose:
@@ -638,24 +646,124 @@ class RoboKudoSeatPerception(RoboKudoQuerying, SeatPerception):
         ]
 
 
+# %% faces
+
+
+class FaceQueryTerm(StrEnum):
+    """
+    The words a face query and its answer are written in.
+    """
+
+    FACE = "face"
+    """
+    What a face query asks for.
+    """
+
+
+@dataclass(kw_only=True)
+class FaceReport:
+    """
+    One face a perception source saw, and the person it belongs to.
+    """
+
+    pose: Pose
+    """
+    Where the source saw the face.
+    """
+
+    person_name: str | None = None
+    """
+    The name of the person the source identified the face as, None for an unknown face.
+    """
+
+
+class FacePerception(ABC):
+    """
+    A source of the faces in view, which identifies them by the names the persons
+    introduced themselves with.
+    """
+
+    @abstractmethod
+    def report_faces(self, *, world: World) -> list[FaceReport]:
+        """
+        :param world: The world holding the frames the faces are reported in.
+        :return: One report per face in view.
+        """
+
+    @abstractmethod
+    def remember_face(self, *, world: World, person_name: str) -> list[FaceReport]:
+        """
+        Remember the largest face in view, the person closest to the camera, as the
+        person of the given name.
+
+        :param world: The world holding the frames the faces are reported in.
+        :param person_name: The name the person introduced themselves with.
+        :return: One report per face in view, the remembered one identified by the name.
+        """
+
+
+@dataclass(kw_only=True)
+class WorldFacePerception(FacePerception):
+    """
+    Source that reads the faces straight out of the world model.
+
+    Reports every :class:`~semantic_digital_twin.semantic_annotations.semantic_annotations.Human`
+    the robot's camera sees as a face at the human's root, identified by the name of the
+    annotation; there is nothing to remember.
+    """
+
+    robot: AbstractRobot
+    """
+    The robot whose camera looks.
+    """
+
+    def report_faces(self, *, world: World) -> list[FaceReport]:
+        camera = self.robot.get_default_camera()
+        return [
+            FaceReport(pose=person.root.global_pose, person_name=person.name.name)
+            for person in world.get_semantic_annotations_by_type(Human)
+            if VisibleTo(entity=person.root, camera=camera)()
+        ]
+
+    def remember_face(self, *, world: World, person_name: str) -> list[FaceReport]:
+        return self.report_faces(world=world)
+
+
+@dataclass(kw_only=True)
+class RoboKudoFacePerception(RoboKudoQuerying, FacePerception):
+    """
+    Source that asks a running RoboKudo pipeline for the faces in view.
+
+    A query giving a name as the designator's ``uid`` makes the pipeline remember the
+    largest face under it; every answered face carries the name it was identified as in
+    its ``uid``, empty for an unknown face.
+    """
+
+    def report_faces(self, *, world: World) -> list[FaceReport]:
+        return self.remember_face(world=world, person_name="")
+
+    def remember_face(self, *, world: World, person_name: str) -> list[FaceReport]:
+        from robokudo_msgs.msg import ObjectDesignator
+
+        return [
+            FaceReport(
+                pose=self.pose_in(world, designator.pose[0]),
+                person_name=designator.uid or None,
+            )
+            for designator in self.ask(
+                ObjectDesignator(type=FaceQueryTerm.FACE, uid=person_name)
+            )
+            if designator.pose
+        ]
+
+
 # %% perceiving inside the motion chart
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class WorldWritingPerceptionTask(
-    EndedByOwner, FailsOnObservingFalse, StatechartNode, ABC
-):
+class PerceivingNode(StatechartNode, ABC):
     """
-    Statechart node that asks a perception source and writes what it saw into the
-    world.
-
-    The node moves nothing, so it adds no motion constraints and its owner decides when
-    it succeeded, like a task of a motion. The query is answered on the node's first tick,
-    so the whole perception takes one tick however long the source needs to reply, and
-    the node then keeps the observation that answer gave.
-
-    .. warning:: That tick blocks until the source replies, which on the real robot holds
-        up the control loop for as long as the pipeline takes to answer.
+    Statechart node that asks a perception source, which may run outside this process.
     """
 
     answered_by: PerceptionSource
@@ -665,13 +773,6 @@ class WorldWritingPerceptionTask(
     Carried by the node rather than read from the context, because on the real robot the
     chart is answered in the controller's process, whose context does not say how the
     plan is executed.
-    """
-
-    _observation: ObservationStateValue | None = field(
-        init=False, default=None, repr=False
-    )
-    """
-    The observation this node keeps once the query has been answered, None before that.
     """
 
     @classproperty
@@ -686,6 +787,28 @@ class WorldWritingPerceptionTask(
         return self.context.require_extension(
             extension_type=RosContextExtension
         ).ros_node
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class WorldWritingPerceptionTask(
+    EndedByOwner, FailsOnObservingFalse, PerceivingNode, ABC
+):
+    """
+    Statechart node that asks a perception source and writes what it saw into the world.
+
+    It moves nothing, its owner decides when it succeeded, and it answers on its first
+    tick.
+
+    .. warning:: That tick blocks until the source replies, which on the real robot holds
+        up the control loop for as long as the pipeline takes to answer.
+    """
+
+    _observation: ObservationStateValue | None = field(
+        init=False, default=None, repr=False
+    )
+    """
+    The observation this node keeps once the query has been answered, None before that.
+    """
 
     def on_start(self) -> None:
         self._observation = None
