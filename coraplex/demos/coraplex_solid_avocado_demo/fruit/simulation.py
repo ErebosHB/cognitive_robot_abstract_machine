@@ -249,10 +249,20 @@ class FruitSimulation(ABC):
         """
 
     @abstractmethod
-    def linear_velocity(self, *, body_name: str) -> np.ndarray:
+    def body_inertia(self, *, body_name: str) -> np.ndarray:
+        """
+        :param body_name: The name of a body.
+        :return: Its 3x3 inertia tensor about its centre of mass, in the world's axes,
+            in kilogram square metres.
+        """
+
+    @abstractmethod
+    def point_velocity(self, *, body_name: str, point: np.ndarray) -> np.ndarray:
         """
         :param body_name: The name of a body that moves freely.
-        :return: The velocity of its centre of mass in the world, in metres per second.
+        :param point: A point in the world, in metres.
+        :return: The velocity in the world of the point moving with the body, in metres
+            per second.
         """
 
     @abstractmethod

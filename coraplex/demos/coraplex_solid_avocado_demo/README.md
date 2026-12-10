@@ -37,7 +37,7 @@ also covers what the branch adds elsewhere in the repository.
 | Where | What it adds |
 |---|---|
 | `coraplex/resources/objects/solid_avocado` | The avocado's MuJoCo model, `model.xml`. Its three watertight meshes are not in this repository: they are the produce avocado of `private_meshes` (`objects/produce/avocado`), which `demos/avocado_model.py` downloads at a pinned commit, checks and keeps in the user's cache. It is BSD-3-Clause licensed; see `NOTICE.md` and `LICENSE.txt` there. |
-| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, eleven demonstrations, seven of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
+| `coraplex/demos/coraplex_solid_avocado_demo` (this folder) | The cuttable fruit, its texture over ripening, the forces of knife and spoon, adhesion and bruising, its paintings, twelve demonstrations, eight of them with the Tracy robot, the world of the pieces, publishing it on ROS 2, asking KnowRob about it, writing it to USD and handing it over to reinforcement learning as a package. The [file table](#files) lists every module. |
 | `semantic_digital_twin.semantic_annotations` | The annotation `AvocadoPiece`. `Peel`, `Flesh` and `Pit` gain the qualities of how they give way, and `Fruit` a firmness. Two mixins: `IsCuttable`, for what a knife can cut (peel and flesh), and `IsAdherent`, for what sticks to what. |
 | `semantic_digital_twin.semantic_annotations.qualities` | `PhysicalQuantity`, a quality of one positive quantity in a stated unit, which `MassDensity` and `PhysicalThickness` now build on. Seven qualities, each with a `Has…` mixin: `Firmness`, `CuttingResistance`, `ScoopingResistance`, `PeelStrength`, `ReleaseTorque`, `BruisingPressure` and `WorstBruisePressure`. `RipenessStage.holds`, whether a value lies in a stage. |
 | `semantic_digital_twin.adapters.knowrob` | `KnowRobBridge`, which keeps an embedded KnowRob knowledge base knowing the semantic annotations of any world, not only the avocado's, and `KnowRobSession`. Its settings file ships as package data (`semantic_digital_twin/pyproject.toml`). |
@@ -198,6 +198,7 @@ The demonstrations are short examples, each showing one thing once:
 | `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
 | `tracy_dicing_demo.py` | Tracy opens the avocado and dices the upper half with straight cuts down, crosswise. | 150 s |
+| `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 327 s |
 | `tracy_knife_peeling_demo.py` | Tracy opens the avocado, turns the upper half under the knife to cut the skin off, and lays the skin aside. | 179 s |
 | `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
 | `tracy_bruising_demo.py` | Tracy grips an overripe avocado too hard, halves and opens it; the bruises show brown on the cut faces. | 103 s |
@@ -260,7 +261,7 @@ python -m integrations.run_in_isaac_sim tracy_cutting --seed 7     # Isaac Sim
 
 ### Tracy's other demos
 
-The other six Tracy demos build on halving (`demos/tracy_demonstration.py` holds what
+The other seven Tracy demos build on halving (`demos/tracy_demonstration.py` holds what
 they share). A hand moves to a pose by inverse kinematics and a planned joint motion
 (`move_tip_to`). The kinematics walk the tip there in waypoints, so a far turn is
 reachable too.
@@ -270,12 +271,32 @@ reachable too.
   half at half its height, twists it by 0.4 rad and back, and sets it down 9 cm away.
 - **Pit removal** (`tracy_pit_removal_demo.py`): after opening, the knife comes down edge
   first above the middle of the pit and bites 3 mm into it. The pit comes away from the
-  flesh and sticks to the blade. The right hand twists it out and lowers it onto the
-  board on Tracy's right, where its arm reaches without strain.
+  flesh and sticks to the blade. The right hand turns the knife 0.4 rad and back about
+  the line along its edge through the pit's centre, so the pit turns in its hollow. It
+  lifts the pit straight out, carries it level and lowers it onto the board on Tracy's
+  right, where its arm reaches without strain. The pit never sinks into the flesh, at
+  any ripeness.
 - **Dicing** (`tracy_dicing_demo.py`): after opening, the knife cuts the upper half
   straight down, 16 mm apart, first along one direction and then across it. Each slice is
   held where it lies once it is cut, so the next cut goes through it. The edge reaches
-  5 mm past the half, so its far end never rests on the lower half.
+  5 mm past the half on one side and over it on the other, on the side nearer the
+  knife of those where it passes over no other piece, so it never rests on the lower
+  half.
+- **Scooping** (`tracy_scooping_demo.py`): after the pit is out, the knife's tip, its
+  handle leaning back 0.5 rad, is drawn along the inside of the lower half's skin, 1 mm
+  into it (`FleshScoringStroke`). It scores the flesh down to the skin, 16 mm apart in
+  both directions, and leaves the skin whole; the dice stick to the skin. The left hand
+  then picks up the serving spoon `iai_objects/objects/spoon.stl` from iai_maps and runs
+  it five times along the half's length, however the half lies, 8 mm apart across it. Its bowl rests on the
+  skin at its tip and on the highest skin behind it, rolls with the skin's sideways
+  slope, and slides off the skin where it would go into it. A die comes loose once the
+  space the bowl has passed under on its ways holds half of it
+  (`CuttableFruit.loosen`). The loose dice ride on the bowl out of the half, and Tracy
+  lets them fall onto the board. The spoon's bowl, 8 cm long and 4.7 cm wide, does not
+  fit the half's narrow end or its rims, so the dice there stay in the skin: with seed
+  7, 16 of 22 dice come out. For room, the upper half lies on the far side of the board
+  and the spoon on Tracy's side, and the right arm parks its shoulder turned 0.3 rad
+  out of the left arm's way.
 - **Knife peeling** (`tracy_knife_peeling_demo.py`): after opening, the left hand presses
   the upper half, cut face down, onto the board and turns it once round. The knife
   stands on Tracy's right side, leaning 0.4 rad, and cuts the skin off round the flesh's
@@ -297,6 +318,7 @@ reachable too.
 
 ```bash
 python -m demos.tracy_opening_demo --seed 7
+python -m demos.tracy_scooping_demo --seed 7
 python -m demos.tracy_bruising_demo --seed 0
 ```
 
@@ -436,7 +458,10 @@ drift 2 mm or turn 0.05 rad apart, as when a hand that no force stops moves one 
   release torque, and the break force that torque over the pit's radius. A piece cut
   from a stuck piece goes on sticking where the pit still touches it.
 - **The peel.** A strip of scored skin sticks to the flesh with the peel strength times
-  the strip's width, and a torque of that force times half the width.
+  the strip's width, and a torque of that force times half the width. Flesh scored down
+  to the skin sticks to the skin the same way. A piece cut from a stuck piece goes on
+  sticking only where it touches the other piece's other material, so dice cut apart
+  stick to the skin and not to each other.
 
 A broken weld is removed, and the pieces it held collide with each other again.
 
@@ -1001,8 +1026,8 @@ scene in its simulator: `MuJoCoStudio` (`demos/mujoco_studio.py`) by default.
 | `demos/held_avocado_demonstration.py`     | The avocado on poles, and halving it.                    |
 | `demos/studio.py`                         | The scene, described apart from any simulator.           |
 | `demos/mujoco_studio.py`                  | The scene built in MuJoCo.                               |
-| `demos/demonstrations.py`                 | The eleven demonstrations, chosen by name.               |
-| `demos/*_demo.py`                         | The eleven demonstrations.                               |
+| `demos/demonstrations.py`                 | The twelve demonstrations, chosen by name.               |
+| `demos/*_demo.py`                         | The twelve demonstrations.                               |
 | `demos/tracy_demonstration.py`            | What Tracy's demos share: the knife, turning the avocado, gripping, moving a hand to a pose, the left hand touching the avocado. |
 | `demos/robot_in_scene.py`                 | A robot in the scene: its arms' kinematics, what their hands hold, their links as shapes and tools. |
 | `demos/motion_planning.py`                | A robot's arm motions planned with `giskardpy`, clear of obstacles and of its other arms. |

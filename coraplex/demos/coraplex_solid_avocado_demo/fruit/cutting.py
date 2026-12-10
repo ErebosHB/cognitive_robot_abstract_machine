@@ -435,6 +435,70 @@ class PlaneSection:
 
 
 @dataclass(kw_only=True)
+class SkinFloor:
+    """
+    The inside of the skin of pieces lying cut face up, along a level direction in an
+    upright plane: the highest skin under each point.
+    """
+
+    pieces: list[FruitPiece]
+    """
+    The pieces.
+    """
+
+    spacing: float = 0.0005
+    """
+    The distance in metres between neighbouring points of the floor along the
+    direction.
+    """
+
+    def points(
+        self, *, fruit: CuttableFruit, plane: CuttingPlane, along: np.ndarray
+    ) -> np.ndarray:
+        """
+        :param fruit: The fruit the pieces belong to.
+        :param plane: An upright plane in the world.
+        :param along: A level direction in the plane.
+        :return: The highest points of the pieces' skin in the plane,
+            :attr:`spacing` apart along the direction, in the world, one row each; none
+            if the plane misses the skin.
+        """
+        starts, ends = [np.empty((0, 3))], [np.empty((0, 3))]
+        for piece in self.pieces:
+            pose = fruit.pose_of(piece=piece)
+            section = piece.section(
+                plane=plane.seen_from(pose=pose), materials={FruitMaterial.SKIN}
+            )
+            if section is None:
+                continue
+            for loop in section.loops:
+                corners = pose.to_world(points=section.to_solid_frame(coordinates=loop))
+                starts.append(corners)
+                ends.append(np.roll(corners, -1, axis=0))
+        start, end = np.vstack(starts), np.vstack(ends)
+        if not len(start):
+            return np.empty((0, 3))
+        start_along = (start - plane.point) @ along
+        end_along = (end - plane.point) @ along
+        distances = np.arange(
+            min(start_along.min(), end_along.min()),
+            max(start_along.max(), end_along.max()),
+            self.spacing,
+        )[:, None]
+        run = end_along - start_along
+        share = (distances - start_along) / np.where(run == 0.0, 1.0, run)
+        heights = np.where(
+            (run != 0.0) & (share >= 0.0) & (share <= 1.0),
+            start[:, 2] + share * (end[:, 2] - start[:, 2]),
+            -np.inf,
+        ).max(axis=1)
+        crossed = np.isfinite(heights)
+        points = plane.point + distances[crossed] * along
+        points[:, 2] = heights[crossed]
+        return points
+
+
+@dataclass(kw_only=True)
 class Incision:
     """
     A cut a blade has begun in one piece along one plane: which points of the piece's
@@ -1508,6 +1572,12 @@ class CuttableFruit:
     Share of a full bowl the scoop fills at most when it comes away.
     """
 
+    loosening_share: float = 0.5
+    """
+    Share of a piece's volume a spoon's bowl has to have passed under for the piece to
+    come loose from what it sticks to.
+    """
+
     sweeps: dict[str, Sweep] = field(init=False, default_factory=dict)
     """
     The way a spoon's bowl has taken through each piece, by the name of the piece's
@@ -2533,6 +2603,34 @@ class CuttableFruit:
             self.simulation.commit_changes(placed={})
         return broken
 
+    def loosen(
+        self, *, region: manifold3d.Manifold, pieces: list[FruitPiece]
+    ) -> list[FruitPiece]:
+        """
+        Let those of the pieces of which a region holds at least
+        :attr:`loosening_share` let go of everything they stick to, as dice of flesh do
+        of the skin once a spoon has passed under them.
+
+        :param region: A solid in the world, such as the space a spoon's bowl held.
+        :param pieces: The pieces that may come loose.
+        :return: The pieces that came loose.
+        """
+        loosened = []
+        for piece in pieces:
+            local = region.transform(self.pose_of(piece=piece).removal())
+            held = sum((part.solid ^ local).volume() for part in piece.parts)
+            if held < self.loosening_share * piece.volume():
+                continue
+            for adhesion in [
+                adhesion
+                for adhesion in self.adhesions
+                if piece.body_name in (adhesion.held, adhesion.holder)
+            ]:
+                self.simulation.remove_adhesion(adhesion=adhesion)
+                self.adhesions.remove(adhesion)
+            loosened.append(piece)
+        return loosened
+
     def record_bruises(self) -> list[Bruise]:
         """
         Record where a contact patch with something other than this fruit's pieces,
@@ -2587,7 +2685,7 @@ class CuttableFruit:
         """
         Put the bodies of new pieces into :attr:`simulation` in place of a piece's body. Each
         new piece goes on sticking to whatever the piece stuck to, where a part of what
-        held them together touches the other.
+        held them together touches a part of another material of the other.
 
         :param piece: The piece to take out.
         :param successors: The pieces to put in.
@@ -2619,12 +2717,13 @@ class CuttableFruit:
             other = self.piece_named(
                 body_name=adhesion.holder if held else adhesion.held
             )
+            others = frozenset(FruitMaterial) - adhesion.through
             for successor in successors:
                 if self.touches(
                     first=successor.parts_of(materials=adhesion.through),
-                    second=other.parts,
+                    second=other.parts_of(materials=others),
                 ) or self.touches(
-                    first=successor.parts,
+                    first=successor.parts_of(materials=others),
                     second=other.parts_of(materials=adhesion.through),
                 ):
                     names = (successor.body_name, other.body_name)

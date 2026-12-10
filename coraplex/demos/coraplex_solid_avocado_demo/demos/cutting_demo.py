@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from fruit.cutting import BodyPose
+from scipy.spatial.transform import Rotation
 
 from demos.solid_avocado_demonstration import SolidAvocadoDemonstration
 
@@ -22,10 +23,20 @@ class AvocadoCuttingDemonstration(SolidAvocadoDemonstration):
     is cut, as a hand would hold it.
     """
 
+    avocado_heading: float = 0.0
+    """
+    How far the avocado lying on its side is turned about the vertical through the
+    middle of the board from lying along the board's length, its stem towards +x, in
+    radians.
+    """
+
     def avocado_placement(self) -> BodyPose:
+        heading = Rotation.from_rotvec([0.0, 0.0, self.avocado_heading])
         return BodyPose(
-            position=np.array([-0.055, 0.0, self.board_size[2] + 0.036]),
-            quaternion=np.array([np.sqrt(0.5), 0.0, np.sqrt(0.5), 0.0]),
+            position=heading.apply([-0.055, 0.0, self.board_size[2] + 0.036]),
+            quaternion=(
+                heading * Rotation.from_quat([0.0, np.sqrt(0.5), 0.0, np.sqrt(0.5)])
+            ).as_quat(scalar_first=True),
             velocity=np.zeros(6),
         )
 

@@ -134,6 +134,12 @@ class StudioShape(ABC):
     Whether other shapes touch it.
     """
 
+    shown: bool = True
+    """
+    Whether it is seen; a shape there only to be touched, where something seen already
+    stands for it, is not.
+    """
+
     friction: tuple[float, float, float] | None = None
     """
     How hard it resists sliding, turning and rolling against what it touches, as

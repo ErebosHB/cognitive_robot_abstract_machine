@@ -372,6 +372,8 @@ class IsaacStudio(Studio):
                     studio_kind=type(self).__name__,
                 )
         geometry.CreateDisplayColorAttr([Gf.Vec3f(*shape.material.colour[:3])])
+        if not shape.shown:
+            geometry.MakeInvisible()
         if not shape.collides:
             return
         UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())

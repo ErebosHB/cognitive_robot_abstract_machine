@@ -9,7 +9,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from fruit.cutting import FruitPart
+from scipy.spatial.transform import Rotation
+from fruit.cutting import FruitPart, FruitPiece
 from fruit.fruit_material import FruitMaterial
 from fruit.knife_strokes import BladePose
 
@@ -65,11 +66,14 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
             self.take_pit_out()
             self.simulate(duration=self.rest_duration)
 
-    def take_pit_out(self) -> None:
+    def take_pit_out(self) -> FruitPiece:
         """
         Hold the lower half in place, strike the knife's edge into its pit, twist the
         knife until the pit comes free, lift it out on the blade, lower it to
-        :attr:`drop_height` above :attr:`pit_place`, let it go and bring the knife back.
+        :attr:`drop_height` above :attr:`pit_place` level and then straight down, let it
+        go and bring the knife back.
+
+        :return: The lower half, without its pit.
         """
         fruit = self.fruit
         lower = self.lower_half()
@@ -94,38 +98,72 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
             quaternion=above.quaternion(),
             speed=self.strike_speed,
         )
+        before = set(fruit.pieces)
         pit = fruit.separate(piece=lower, material=FruitMaterial.PIT)
+        emptied = next(
+            piece for piece in fruit.pieces if piece not in before and piece is not pit
+        )
         fruit.grip(pieces=[pit])
         self.show_changes()
-        self.knife_arm.carried = HeldBody(
-            body_name=pit.body_name,
-            tip_in_body=np.linalg.inv(
-                self.simulation.led_body_pose(body_name=pit.body_name).transformation()
+        self.knife_arm.carried = [
+            HeldBody(
+                body_name=pit.body_name,
+                tip_in_body=np.linalg.inv(
+                    self.simulation.led_body_pose(
+                        body_name=pit.body_name
+                    ).transformation()
+                )
+                @ self.robot.tip_pose(arm=self.knife_arm),
             )
-            @ self.robot.tip_pose(arm=self.knife_arm),
-        )
-        self.twist_hand(arm=self.knife_arm)
+        ]
+        self.twist_pit_loose(pit=pit, along_edge=above.along_edge)
         self.move_knife_to(blade_pose=above)
         lowest = (
             fruit.pose_of(piece=pit).to_world(points=pit.outline.vertices)[:, 2].min()
         )
-        offset = self.pit_place - self.simulation.centre_of_mass(
+        across = self.pit_place - self.simulation.centre_of_mass(
             body_name=pit.body_name
         )
-        offset[2] = self.board_size[2] + self.drop_height - lowest
-        self.move_knife_to(
-            blade_pose=BladePose(
-                edge=above.edge + offset,
-                along_edge=above.along_edge,
-                into_blade=above.into_blade,
+        across[2] = 0.0
+        down = np.array([0.0, 0.0, self.board_size[2] + self.drop_height - lowest])
+        for position in (above.edge + across, above.edge + across + down):
+            self.glide(
+                body_name=SceneName.KNIFE,
+                position=position,
+                quaternion=above.quaternion(),
+                speed=self.strike_speed,
             )
-        )
         fruit.release(
             pieces=[piece for piece in fruit.pieces if fruit.is_held(piece=piece)]
         )
         self.show_changes()
-        self.knife_arm.carried = None
+        self.knife_arm.carried = []
         self.bring_knife_back()
+        return emptied
+
+    def twist_pit_loose(self, *, pit: FruitPiece, along_edge: np.ndarray) -> None:
+        """
+        Turn the knife by :attr:`twist_angle` and back over :attr:`twist_duration`,
+        about the line along its edge through the pit's centre of mass, so the pit on
+        its blade turns in its hollow in the flesh.
+
+        :param pit: The pit, on the knife's blade.
+        :param along_edge: The direction of the knife's edge, in the scene.
+        """
+        arm = self.knife_arm
+        start = self.robot.tip_pose(arm=arm)
+        centre = self.simulation.centre_of_mass(body_name=pit.body_name)
+        axis = along_edge / np.linalg.norm(along_edge)
+        steps = max(1, round(self.twist_duration / self.simulation.time_step))
+        for step in range(1, steps + 1):
+            turn = np.eye(4)
+            turn[:3, :3] = Rotation.from_rotvec(
+                self.twist_angle * np.sin(np.pi * step / steps) * axis
+            ).as_matrix()
+            turn[:3, 3] = centre - turn[:3, :3] @ centre
+            self.robot.reach(arm=arm, simulation=self.simulation, tip_pose=turn @ start)
+            self.robot.lead_held_body(arm=arm, simulation=self.simulation)
+            self.step()
 
 
 # %% entry point

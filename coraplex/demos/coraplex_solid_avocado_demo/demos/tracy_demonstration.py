@@ -31,6 +31,7 @@ from demos.exceptions import AvocadoKeepsMoving
 from demos.motion_planning import JointTrajectory, MotionPlanner
 from demos.robot_in_scene import ArmKinematics, HeldBody, LedArm, RobotInScene
 from demos.studio import (
+    StudioBox,
     LedTool,
     SceneName,
     StudioMaterial,
@@ -254,6 +255,12 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     joint, in radians: elbow up, the knife above its table.
     """
 
+    knife_rest_shoulder_turn: float = 0.0
+    """
+    How far the right arm's shoulder stands turned from :attr:`arm_start` once the knife
+    is brought back, in radians; negative turns it away from the left arm.
+    """
+
     knuckle_closure: float = 0.62
     """
     How far the knuckles of Tracy's right gripper are turned, in radians: its pads then
@@ -465,10 +472,33 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def fixed_shapes(self) -> list[StudioShape]:
         """
-        The board and the links of Tracy its arms do not move; see
+        The board, the links of Tracy its arms do not move, and its table top, unseen
+        under the table's link, for what leaves the board to fall onto; see
         :meth:`SolidAvocadoDemonstration.fixed_shapes`.
         """
-        return [*super().fixed_shapes(), *self.robot.fixed_shapes()]
+        table = self.robot.robot.table
+        tabletop = table.tabletop
+        centre = (
+            self.robot.placement
+            @ self.robot.world.compute_forward_kinematics_np(
+                root=self.robot.world.root, tip=table.root
+            )
+            @ tabletop.origin.to_np()
+        )[:3, 3]
+        return [
+            *super().fixed_shapes(),
+            *self.robot.fixed_shapes(),
+            StudioBox(
+                half_size=(
+                    tabletop.scale.x / 2,
+                    tabletop.scale.y / 2,
+                    tabletop.scale.z / 2,
+                ),
+                centre=tuple(centre),
+                material=StudioMaterial.ROBOT,
+                shown=False,
+            ),
+        ]
 
     def led_tools(self) -> list[LedTool]:
         """
@@ -889,15 +919,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         is parked.
         """
         self.turn_gripper(closure=self.pressing_knuckle_closure)
-        self.sync_planner()
-        planner = self.planner
-        self.follow(
-            arm=self.holding_arm,
-            trajectory=planner.move_to_joint_positions(
-                arm=self.planner_arm(arm=self.holding_arm),
-                joint_positions=self.holding_arm_park,
-                touched=self.touchable_boxes(),
-            ),
+        self.plan_and_move_arm(
+            arm=self.holding_arm, joint_positions=self.holding_arm_park
         )
 
     # %% planned arm motions
@@ -910,24 +933,45 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         tracy = self.planner.robot
         return tracy.right_arm if arm is self.knife_arm else tracy.left_arm
 
-    def move_tip_to(self, *, arm: LedArm, tip_pose: np.ndarray) -> None:
+    def move_tip_to(
+        self,
+        *,
+        arm: LedArm,
+        tip_pose: np.ndarray,
+        posture: np.ndarray | None = None,
+    ) -> None:
         """
         Plan and make an arm's motion from where it is that brings its tip into a pose,
         through joint positions reaching it, carrying what it holds.
 
         :param arm: One of Tracy's led arms.
         :param tip_pose: The pose, in the scene, as a 4x4 homogeneous transformation.
+        :param posture: Joint positions the arm's goal is found nearest to, from its
+            root to its tip; None for where the arm is.
         :raises PoseOutOfReach: If the arm cannot reach the pose.
+        """
+        self.plan_and_move_arm(
+            arm=arm,
+            joint_positions=arm.kinematics.joint_positions_reaching(
+                tip_pose=self.in_tracys_world(transformation=tip_pose),
+                start=arm.joint_positions if posture is None else posture,
+            ),
+        )
+
+    def plan_and_move_arm(self, *, arm: LedArm, joint_positions: np.ndarray) -> None:
+        """
+        Plan and make an arm's motion from where it is into joint positions, clear of
+        Tracy, its table and the boxes round the work, carrying what it holds.
+
+        :param arm: One of Tracy's led arms.
+        :param joint_positions: The positions, from the arm's root to its tip.
         """
         self.sync_planner()
         self.follow(
             arm=arm,
             trajectory=self.planner.move_to_joint_positions(
                 arm=self.planner_arm(arm=arm),
-                joint_positions=arm.kinematics.joint_positions_reaching(
-                    tip_pose=self.in_tracys_world(transformation=tip_pose),
-                    start=arm.joint_positions,
-                ),
+                joint_positions=joint_positions,
                 touched=self.touchable_boxes(),
             ),
         )
@@ -937,7 +981,7 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     def move_knife_to(self, *, blade_pose: BladePose) -> None:
         """
         Plan and make the right arm's motion from where it is that brings the knife's
-        blade into a pose.
+        blade into a pose, the arm in the posture nearest :attr:`arm_start`.
 
         :param blade_pose: The pose, in the scene.
         :raises PoseOutOfReach: If the arm cannot hold the knife there.
@@ -945,22 +989,17 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         self.move_tip_to(
             arm=self.knife_arm,
             tip_pose=blade_pose.transformation() @ self.knife_arm.held.tip_in_body,
+            posture=np.array(self.arm_start),
         )
 
     def bring_knife_back(self) -> None:
         """
-        Plan and make the right arm's motion back to :attr:`arm_start`.
+        Plan and make the right arm's motion back to :attr:`arm_start`, its shoulder
+        turned by :attr:`knife_rest_shoulder_turn`.
         """
-        self.sync_planner()
-        planner = self.planner
-        self.follow(
-            arm=self.knife_arm,
-            trajectory=planner.move_to_joint_positions(
-                arm=self.planner_arm(arm=self.knife_arm),
-                joint_positions=np.array(self.arm_start),
-                touched=self.touchable_boxes(),
-            ),
-        )
+        rest = np.array(self.arm_start)
+        rest[0] += self.knife_rest_shoulder_turn
+        self.plan_and_move_arm(arm=self.knife_arm, joint_positions=rest)
 
 
 # %% Tracy's left hand touching the avocado

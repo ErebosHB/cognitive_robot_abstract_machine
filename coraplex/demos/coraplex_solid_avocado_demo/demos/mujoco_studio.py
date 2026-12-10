@@ -76,6 +76,12 @@ class MuJoCoStudio(Studio):
     as a site marks a point for the demonstrations alone.
     """
 
+    unseen_shape_group: int = 3
+    """
+    The group of the geoms of shapes not shown, one MuJoCo's viewer hides unless asked
+    to show it.
+    """
+
     @classproperty
     def simulator_name(cls) -> SimulatorName:
         return SimulatorName.MUJOCO
@@ -126,6 +132,8 @@ class MuJoCoStudio(Studio):
             options["name"] = shape.name
         if not shape.collides:
             options.update(contype=0, conaffinity=0)
+        if not shape.shown:
+            options["group"] = self.unseen_shape_group
         if shape.friction is not None:
             options["friction"] = list(shape.friction)
         match shape:

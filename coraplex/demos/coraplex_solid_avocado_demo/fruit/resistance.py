@@ -104,21 +104,51 @@ class MaterialResistance(ABC):
             fruit has no texture or the tool is in no piece.
         """
 
-    def stable_force(self, *, piece: FruitPiece, speed: float) -> float:
+    def stable_force(
+        self,
+        *,
+        piece: FruitPiece,
+        point: np.ndarray,
+        direction: np.ndarray,
+        velocities: dict[str, np.ndarray],
+    ) -> float:
         """
         :param piece: A piece the tool goes through.
-        :param speed: How fast the tool moves through it, in metres per second.
-        :return: The largest force in newtons that brings the tool and the piece no
-            further than to the same speed within one step, as dry friction does;
-            unbounded if neither moves under forces.
+        :param point: Where the force acts, in the world, in metres.
+        :param direction: The unit direction the force pushes the piece in, in the world.
+        :param velocities: As :meth:`push_back` is given them.
+        :return: The largest force in newtons that brings the tool and the piece where
+            it acts no further than to the same speed within one step, however it turns
+            them, as dry friction does; unbounded if neither moves under forces.
         """
         simulation = self.fruit.simulation
-        bodies = [self.tool_body, *[piece.body_name] * self.pushes_pieces]
-        inverse_mass = sum(
-            1.0 / simulation.body_mass(body_name=body_name)
-            for body_name in bodies
-            if simulation.moves_freely(body_name=body_name)
+        point_velocities = {
+            name: (
+                simulation.point_velocity(body_name=name, point=point)
+                if simulation.moves_freely(body_name=name)
+                else velocities[name]
+            )
+            for name in (self.tool_body, piece.body_name)
+        }
+        speed = max(
+            0.0,
+            float(
+                (point_velocities[self.tool_body] - point_velocities[piece.body_name])
+                @ direction
+            ),
         )
+        bodies = [self.tool_body, *[piece.body_name] * self.pushes_pieces]
+        inverse_mass = 0.0
+        for body_name in bodies:
+            if not simulation.moves_freely(body_name=body_name):
+                continue
+            arm = point - simulation.centre_of_mass(body_name=body_name)
+            turning = np.cross(arm, direction)
+            inverse_mass += 1.0 / simulation.body_mass(
+                body_name=body_name
+            ) + turning @ np.linalg.solve(
+                simulation.body_inertia(body_name=body_name), turning
+            )
         if inverse_mass == 0.0:
             return math.inf
         return speed / (inverse_mass * simulation.time_step)
@@ -152,7 +182,10 @@ class MaterialResistance(ABC):
         for name in [self.tool_body, *(piece.body_name for piece in self.fruit.pieces)]:
             positions[name] = simulation.body_pose(body_name=name).position
             if simulation.moves_freely(body_name=name):
-                velocities[name] = simulation.linear_velocity(body_name=name)
+                velocities[name] = simulation.point_velocity(
+                    body_name=name,
+                    point=simulation.centre_of_mass(body_name=name),
+                )
             elif name in self.last_positions and elapsed > 0:
                 velocities[name] = (
                     positions[name] - self.last_positions[name]
@@ -243,14 +276,18 @@ class CuttingResistance(MaterialResistance):
             )
             if force <= 0.0:
                 continue
-            within = np.any(list(inside.values()), axis=0)
-            magnitude = min(force, self.stable_force(piece=piece, speed=pushing))
-            pushes.append(
-                PushBack(
+            point = edge[np.any(list(inside.values()), axis=0)].mean(axis=0)
+            magnitude = min(
+                force,
+                self.stable_force(
                     piece=piece,
-                    force=-magnitude * cutting_direction,
-                    point=edge[within].mean(axis=0),
-                )
+                    point=point,
+                    direction=cutting_direction,
+                    velocities=velocities,
+                ),
+            )
+            pushes.append(
+                PushBack(piece=piece, force=-magnitude * cutting_direction, point=point)
             )
         return pushes
 
@@ -315,7 +352,15 @@ class ScoopingResistance(MaterialResistance):
                 scooping_resistance=texture.scooping_resistance,
                 resting_speed=self.resting_speed,
             )
-            magnitude = min(float(force), self.stable_force(piece=piece, speed=speed))
+            magnitude = min(
+                float(force),
+                self.stable_force(
+                    piece=piece,
+                    point=bowl_pose.position,
+                    direction=through / speed,
+                    velocities=velocities,
+                ),
+            )
             pushes.append(
                 PushBack(
                     piece=piece,

@@ -146,6 +146,12 @@ class IsaacBody:
     Its centre of mass in its frame, in metres.
     """
 
+    inertia: np.ndarray
+    """
+    Its 3x3 inertia tensor about its centre of mass, in its frame's axes, in kilogram
+    square metres.
+    """
+
     kinematic: bool
     """
     Whether it is fixed in place or led by hand instead of moving under forces.
@@ -472,12 +478,14 @@ class IsaacFruitSimulation(FruitSimulation):
     def body_mass(self, *, body_name: str) -> float:
         return self.bodies[body_name].mass
 
-    def linear_velocity(self, *, body_name: str) -> np.ndarray:
-        prim = self.stage.GetPrimAtPath(self.bodies[body_name].path)
-        return np.array(
-            prim.GetAttribute(PhysxBodyName.LINEAR_VELOCITY).Get() or (0, 0, 0),
-            dtype=float,
-        )
+    def body_inertia(self, *, body_name: str) -> np.ndarray:
+        rotation = self.body_pose(body_name=body_name).rotation()
+        return rotation @ self.bodies[body_name].inertia @ rotation.T
+
+    def point_velocity(self, *, body_name: str, point: np.ndarray) -> np.ndarray:
+        pose = self.body_pose(body_name=body_name)
+        turning = pose.rotation() @ pose.velocity[3:]
+        return pose.velocity[:3] + np.cross(turning, point - pose.position)
 
     def site_frame(self, *, site_name: str) -> Frame:
         if site_name not in self.site_bodies:
@@ -670,6 +678,7 @@ class IsaacFruitSimulation(FruitSimulation):
             path=path,
             mass=distribution.mass,
             centre=np.asarray(distribution.centre, dtype=float),
+            inertia=np.asarray(distribution.inertia, dtype=float),
             kinematic=body.held,
             collision_meshes=meshes,
             colliders=[
@@ -719,7 +728,11 @@ class IsaacFruitSimulation(FruitSimulation):
         :param pose: Where it is.
         """
         self.bodies[body_name] = IsaacBody(
-            path=path, mass=0.0, centre=np.zeros(3), kinematic=True
+            path=path,
+            mass=0.0,
+            centre=np.zeros(3),
+            inertia=np.zeros((3, 3)),
+            kinematic=True,
         )
         self.led_poses[body_name] = pose
 

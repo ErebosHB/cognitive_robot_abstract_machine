@@ -125,9 +125,22 @@ class MuJoCoFruitSimulation(FruitSimulation):
         return float(self.data.time)
 
     def step(self) -> None:
+        """
+        See :meth:`FruitSimulation.step`; afterwards the bodies' poses and velocities
+        are those of the new state.
+        """
+        step_end = self.time + self.time_step
         mujoco.mj_step(self.model, self.data)
-        if self.data.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:
-            raise UnstableSimulation(simulation_time=self.data.time)
+        diverged = (
+            mujoco.mjtWarning.mjWARN_BADQPOS,
+            mujoco.mjtWarning.mjWARN_BADQVEL,
+            mujoco.mjtWarning.mjWARN_BADQACC,
+        )
+        if any(self.data.warning[warning].number for warning in diverged):
+            raise UnstableSimulation(simulation_time=step_end)
+        mujoco.mj_kinematics(self.model, self.data)
+        mujoco.mj_comPos(self.model, self.data)
+        mujoco.mj_comVel(self.model, self.data)
 
     # %% the whole fruit
 
@@ -331,17 +344,18 @@ class MuJoCoFruitSimulation(FruitSimulation):
     def body_mass(self, *, body_name: str) -> float:
         return float(self.model.body_mass[self.body_id(body_name=body_name)])
 
-    def linear_velocity(self, *, body_name: str) -> np.ndarray:
+    def body_inertia(self, *, body_name: str) -> np.ndarray:
+        body_id = self.body_id(body_name=body_name)
+        axes = self.data.ximat[body_id].reshape(3, 3)
+        return axes @ np.diag(self.model.body_inertia[body_id]) @ axes.T
+
+    def point_velocity(self, *, body_name: str, point: np.ndarray) -> np.ndarray:
+        body_id = self.body_id(body_name=body_name)
         velocity = np.zeros(6)
         mujoco.mj_objectVelocity(
-            self.model,
-            self.data,
-            mujoco.mjtObj.mjOBJ_BODY,
-            self.body_id(body_name=body_name),
-            velocity,
-            0,
+            self.model, self.data, mujoco.mjtObj.mjOBJ_BODY, body_id, velocity, 0
         )
-        return velocity[3:].copy()
+        return velocity[3:] + np.cross(velocity[:3], point - self.data.xipos[body_id])
 
     def site_frame(self, *, site_name: str) -> Frame:
         site_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, site_name)

@@ -20,6 +20,7 @@ from demos.tracy_dicing_demo import TracyDicingDemonstration
 from demos.tracy_knife_peeling_demo import TracyKnifePeelingDemonstration
 from demos.tracy_opening_demo import TracyOpeningDemonstration
 from demos.tracy_pit_removal_demo import TracyPitRemovalDemonstration
+from demos.tracy_scooping_demo import TracyScoopingDemonstration
 from demos.tracy_squeezing_demo import TracySqueezingDemonstration
 
 # %% the demonstrations
@@ -38,6 +39,7 @@ class Demonstration(StrEnum):
     TRACY_OPENING = "tracy_opening"
     TRACY_PIT_REMOVAL = "tracy_pit_removal"
     TRACY_DICING = "tracy_dicing"
+    TRACY_SCOOPING = "tracy_scooping"
     TRACY_KNIFE_PEELING = "tracy_knife_peeling"
     TRACY_SQUEEZING = "tracy_squeezing"
     TRACY_BRUISING = "tracy_bruising"
@@ -85,6 +87,8 @@ class Demonstration(StrEnum):
                 demonstration_type = TracyPitRemovalDemonstration
             case Demonstration.TRACY_DICING:
                 demonstration_type = TracyDicingDemonstration
+            case Demonstration.TRACY_SCOOPING:
+                demonstration_type = TracyScoopingDemonstration
             case Demonstration.TRACY_KNIFE_PEELING:
                 demonstration_type = TracyKnifePeelingDemonstration
             case Demonstration.TRACY_SQUEEZING:

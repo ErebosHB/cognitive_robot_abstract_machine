@@ -50,6 +50,7 @@ from semantic_digital_twin.robots.ur10e_arm import UR10eArm
 from semantic_digital_twin.datastructures.field_of_view import FieldOfView
 from krrood_spatial_math.spatial_types import Vector3Dimensional
 from semantic_digital_twin.world_description.connections import ActiveConnection1DOF
+from semantic_digital_twin.world_description.geometry import Shape
 from semantic_digital_twin.world_description.world_entity import (
     KinematicStructureEntity,
 )
@@ -516,13 +517,19 @@ class TracyTable(MountingTable):
     """
 
     @property
+    def tabletop(self) -> Shape:
+        """
+        The collision shape of the table's top: its widest, in the frame of the table's
+        root.
+        """
+        return max(self.root.collision, key=lambda shape: shape.scale.x * shape.scale.y)
+
+    @property
     def top_z(self) -> float:
         """
         Height of the table top above the world root, in metres.
         """
-        tabletop = max(
-            self.root.collision, key=lambda shape: shape.scale.x * shape.scale.y
-        )
+        tabletop = self.tabletop
         root_transform_table = self._world.compute_forward_kinematics_np(
             root=self._world.root, tip=self.root
         )

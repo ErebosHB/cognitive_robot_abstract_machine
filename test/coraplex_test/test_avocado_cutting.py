@@ -3501,6 +3501,89 @@ def test_scored_skin_sticks_to_the_flesh(cutting, ripe_held_fruit):
     )
 
 
+def test_flesh_cut_apart_sticks_to_the_skin_and_not_to_each_other(
+    cutting, ripe_held_fruit
+):
+    """
+    Flesh scored off a held ripe fruit in two cuts, the second through what kept the
+    skin, sticks to the piece with the skin, each slice on its own, and not to the
+    other slice.
+    """
+    flesh = cutting.FruitMaterial.FLESH
+    [first, kept] = sorted(
+        ripe_held_fruit.cut(
+            plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.08], normal=[0.0, 0.0, 1.0]),
+            materials=frozenset({flesh}),
+        ),
+        key=lambda piece: len(piece.parts),
+    )
+    [second, rest] = sorted(
+        ripe_held_fruit.cut(
+            plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.07], normal=[0.0, 0.0, 1.0]),
+            pieces=[kept],
+            materials=frozenset({flesh}),
+        ),
+        key=lambda piece: len(piece.parts),
+    )
+    assert {
+        (adhesion.held, adhesion.holder) for adhesion in ripe_held_fruit.adhesions
+    } == {
+        (first.body_name, rest.body_name),
+        (second.body_name, rest.body_name),
+    }
+
+
+def scored_slice(cutting: ModuleType, fruit: Any) -> Any:
+    """
+    :param fruit: A held ripe fruit, whole.
+    :return: The slice of flesh one cut scores off it, sticking to the rest.
+    """
+    made = fruit.cut(
+        plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.08], normal=[0.0, 0.0, 1.0]),
+        materials=frozenset({cutting.FruitMaterial.FLESH}),
+    )
+    return min(made, key=lambda piece: len(piece.parts))
+
+
+def region_above(*, height: float) -> manifold3d.Manifold:
+    """
+    :param height: A height in metres.
+    :return: A box from that height up, wider than the fruit.
+    """
+    return manifold3d.Manifold.cube([1.0, 1.0, 1.0], center=True).translate(
+        [0.0, 0.0, height + 0.5]
+    )
+
+
+def test_flesh_a_region_holds_most_of_comes_loose(cutting, ripe_held_fruit):
+    """
+    A scored slice of flesh of which a region holds most comes loose: it lets go of
+    the skin.
+    """
+    slice_ = scored_slice(cutting, ripe_held_fruit)
+    assert ripe_held_fruit.loosen(
+        region=region_above(height=0.07), pieces=[slice_]
+    ) == [slice_]
+    assert ripe_held_fruit.adhesions == []
+
+
+def test_flesh_a_region_holds_little_of_stays_stuck(cutting, ripe_held_fruit):
+    """
+    A scored slice of flesh of which a region holds only a sliver stays stuck to the
+    skin.
+    """
+    slice_ = scored_slice(cutting, ripe_held_fruit)
+    [adhesion] = ripe_held_fruit.adhesions
+    lowest, highest = slice_.outline.bounds
+    assert (
+        ripe_held_fruit.loosen(
+            region=region_above(height=highest[2] - 0.001), pieces=[slice_]
+        )
+        == []
+    )
+    assert ripe_held_fruit.adhesions == [adhesion]
+
+
 def test_peeled_skin_comes_off(cutting, ripe_held_fruit):
     """
     The scored skin gripped and pulled away from the flesh comes off it.
@@ -3974,7 +4057,97 @@ def test_spoon_meets_more_resistance_in_a_hard_fruit(
     assert forces[0] > forces[1] > 0.0
 
 
-# %% the physics in the world of the pieces and in KnowRob
+def test_diverging_simulation_says_when_it_diverged(cutting, fruit):
+    """
+    A simulation whose accelerations blow up reports the time of the step they blew up
+    in, not the time MuJoCo starts over from.
+    """
+    exceptions = sys.modules["fruit.exceptions"]
+    simulation = fruit.simulation
+    simulation.data.time = 1.0
+    simulation.apply_wrench(
+        body_name="avocado", force=np.array([1e40, 0.0, 0.0]), torque=np.zeros(3)
+    )
+    with pytest.raises(exceptions.UnstableSimulation) as raised:
+        simulation.step()
+    assert raised.value.simulation_time == pytest.approx(1.0 + simulation.time_step)
+
+
+def test_simulation_whose_velocities_blew_up_is_unstable(cutting, fruit):
+    """
+    A body moving impossibly fast makes the step raise instead of letting MuJoCo start
+    over from the initial state unnoticed.
+    """
+    exceptions = sys.modules["fruit.exceptions"]
+    simulation = fruit.simulation
+    body_id = mujoco.mj_name2id(simulation.model, mujoco.mjtObj.mjOBJ_BODY, "avocado")
+    simulation.data.qvel[simulation.model.body_dofadr[body_id]] = 1e20
+    with pytest.raises(exceptions.UnstableSimulation):
+        simulation.step()
+
+
+def test_spoon_dragging_a_die_gives_it_no_energy(
+    cutting, resistance, texture, knife, spoon
+):
+    """
+    A spoon led steadily through a free die of a hard fruit, off the die's centre of
+    mass, only ever takes from the energy the die moves with as seen from the spoon,
+    turning included, as dry friction does.
+    """
+    fruit = firm_as(texture, floating_fruit(cutting, knife, [], spoon), 150.0)
+    simulation = fruit.simulation
+    die = fruit.carve(
+        piece=fruit.pieces[0],
+        region=manifold3d.Manifold.cube([0.01, 0.006, 0.008], center=True).translate(
+            [0.0, 0.0, 0.085]
+        ),
+        materials=frozenset({cutting.FruitMaterial.FLESH}),
+    )
+    resting = simulation.body_pose(body_name=die.body_name)
+    simulation.put_free_body(
+        body_name=die.body_name,
+        pose=cutting.BodyPose(
+            position=resting.position + [0.1, 0.0, 0.0],
+            quaternion=resting.quaternion,
+            velocity=np.zeros(6),
+        ),
+    )
+    model, data = simulation.model, simulation.data
+    mujoco.mj_forward(model, data)
+    centre = simulation.centre_of_mass(body_name=die.body_name)
+    mocap_id = model.body_mocapid[
+        mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, spoon.body_name)
+    ]
+    data.mocap_quat[mocap_id] = [np.sqrt(0.5), np.sqrt(0.5), 0.0, 0.0]
+    scooping = resistance.ScoopingResistance(
+        fruit=fruit,
+        tool_body=spoon.body_name,
+        bowl=cutting.SpoonBowl(
+            body_name=spoon.body_name, half_size=spoon.bowl_size, reach=spoon.reach
+        ),
+    )
+    spoon_velocity = np.array([0.05, 0.0, 0.0])
+    mass = simulation.body_mass(body_name=die.body_name)
+    energies = []
+    for along in np.arange(-0.015, 0.015, spoon_velocity[0] * model.opt.timestep):
+        data.mocap_pos[mocap_id] = centre + [along, -0.001, 0.003]
+        simulation.step()
+        scooping.apply()
+        pose = simulation.body_pose(body_name=die.body_name)
+        sliding = (
+            simulation.point_velocity(
+                body_name=die.body_name,
+                point=simulation.centre_of_mass(body_name=die.body_name),
+            )
+            - spoon_velocity
+        )
+        turning = pose.rotation() @ pose.velocity[3:]
+        energies.append(
+            mass * sliding @ sliding / 2
+            + turning @ simulation.body_inertia(body_name=die.body_name) @ turning / 2
+        )
+    assert max(energies) <= 1.01 * mass * spoon_velocity @ spoon_velocity / 2
+    assert min(energies) < 0.99 * mass * spoon_velocity @ spoon_velocity / 2
 
 
 def test_annotations_state_the_texture(cutting, fruit_world, ripe_fruit):
@@ -4225,6 +4398,33 @@ def test_tool_sites_are_not_drawn_in_mujocos_viewer(scene_with_a_mesh):
     )
     (group,) = model.site("marked_point").group
     assert not mujoco.MjvOption().sitegroup[group]
+
+
+def test_unseen_shapes_are_not_drawn_in_mujocos_viewer_but_touch(
+    scene_with_a_mesh, studio
+):
+    """
+    A shape that is not shown still touches what meets it, but MuJoCo's viewer does not
+    draw it unless asked to.
+    """
+    scene_with_a_mesh.shapes.append(
+        studio.StudioBox(
+            name="unseen_box",
+            half_size=(0.1, 0.1, 0.1),
+            material=studio.StudioMaterial.ROBOT,
+            shown=False,
+        )
+    )
+    model = (
+        importlib.import_module("demos.mujoco_studio")
+        .MuJoCoStudio()
+        .build(scene=scene_with_a_mesh)
+        .model
+    )
+    geom = model.geom("unseen_box")
+    (group,) = geom.group
+    assert not mujoco.MjvOption().geomgroup[group]
+    assert geom.contype[0] or geom.conaffinity[0]
 
 
 def test_mujoco_studio_lays_the_floor_at_the_height_the_scene_gives(
@@ -4578,6 +4778,29 @@ def test_arm_kinematics_bring_the_tip_to_a_pose_within_reach(
     assert np.linalg.norm(error) <= kinematics.tolerance
 
 
+def test_unwound_arm_keeps_its_tip_with_each_joint_nearest_zero(
+    right_arm_kinematics, right_arm_positions
+):
+    """
+    Joints wound whole turns away are turned back as near to zero as their limits
+    allow, and the tip stays where it was.
+    """
+    kinematics = right_arm_kinematics
+    wound = right_arm_positions.copy()
+    wound[3] -= 2 * np.pi
+    wound[5] += 2 * np.pi
+    unwound = kinematics.unwind(joint_positions=wound)
+    assert np.all(np.abs(unwound) <= np.pi)
+    assert np.all(
+        (unwound >= kinematics.lower_limits) & (unwound <= kinematics.upper_limits)
+    )
+    assert kinematics.frame_pose(
+        frame=kinematics.tip, joint_positions=unwound
+    ) == pytest.approx(
+        kinematics.frame_pose(frame=kinematics.tip, joint_positions=wound), abs=1e-9
+    )
+
+
 def test_arm_kinematics_refuse_a_pose_out_of_reach(
     right_arm_kinematics, right_arm_positions
 ):
@@ -4924,6 +5147,18 @@ class TracyPitRemovalRun:
     the scene, in metres.
     """
 
+    pit_centres: list[np.ndarray]
+    """
+    Where the pit's centre of mass was after each step from when it came free of the
+    flesh until Tracy let go of it, in the scene, in metres.
+    """
+
+    emptied_half_corners: np.ndarray
+    """
+    The corners of the outline of the half the pit came out of, as it came free, in the
+    scene, in metres.
+    """
+
 
 @pytest.fixture(scope="module")
 def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
@@ -4950,12 +5185,50 @@ def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
         )
         open_avocado()
 
+    fruit = demonstration.fruit
+    separate = fruit.separate
+    release = fruit.release
+    step = demonstration.step
+    pit_centres = []
+    freed = {}
+
+    def separate_and_record_the_pit(*, piece: Any, material: Any) -> Any:
+        before = set(fruit.pieces)
+        freed["pit"] = separate(piece=piece, material=material)
+        emptied = next(
+            entry
+            for entry in fruit.pieces
+            if entry not in before and entry is not freed["pit"]
+        )
+        freed["emptied"] = fruit.pose_of(piece=emptied).to_world(
+            points=emptied.outline.vertices
+        )
+        return freed["pit"]
+
+    def release_and_stop_recording(*, pieces: list[Any]) -> None:
+        freed.pop("pit", None)
+        release(pieces=pieces)
+
+    def step_and_record_the_pit() -> None:
+        step()
+        if "pit" in freed:
+            pit_centres.append(
+                demonstration.simulation.centre_of_mass(
+                    body_name=freed["pit"].body_name
+                )
+            )
+
     demonstration.open_avocado = open_avocado_and_record_the_halves
+    fruit.separate = separate_and_record_the_pit
+    fruit.release = release_and_stop_recording
+    demonstration.step = step_and_record_the_pit
     run = run_tracy(demonstration=demonstration)
     return TracyPitRemovalRun(
         run=run,
         upper_half_name=opening["upper"],
         lower_half_centre=opening["lower"],
+        pit_centres=pit_centres,
+        emptied_half_corners=freed["emptied"],
     )
 
 
@@ -5062,6 +5335,242 @@ def test_dicing_keeps_all_of_the_half(tracy_dicing_run):
     assert sum(
         piece.mass_distribution().mass for piece in tracy_dicing_run.dice
     ) == pytest.approx(tracy_dicing_run.diced_mass, rel=1e-3)
+
+
+@dataclass(kw_only=True)
+class TracyScoringRun:
+    """
+    Tracy's scooping, run to its end, with what its grid in the skin left of the half.
+    """
+
+    run: TracyRun
+    """
+    The run, measured.
+    """
+
+    skin_volume: float
+    """
+    The volume of the skin of the half Tracy scored, in cubic metres.
+    """
+
+    scored_mass: float
+    """
+    The mass of the half Tracy scored, in kilograms.
+    """
+
+    pieces: list[Any]
+    """
+    The pieces the grid left of the half.
+    """
+
+    adhesions: list[Any]
+    """
+    The adhesions between the pieces once the grid was scored.
+    """
+
+    skin: Any
+    """
+    The skin of the scored half, once the dice were taken off it.
+    """
+
+    dice: list[Any]
+    """
+    The dice sticking to the skin before Tracy scoops.
+    """
+
+    release_heights: list[float]
+    """
+    How high above the board the lowest point of the spoon and of the dice on it was
+    each time Tracy let dice fall off the spoon, in metres.
+    """
+
+
+@pytest.fixture(scope="module")
+def tracy_scooping_run(cutting: ModuleType) -> TracyScoringRun:
+    """
+    Tracy halving and opening the avocado of seed 7 in MuJoCo, headless, without a
+    world of the pieces, taking the pit out, scoring a grid into the lower half and
+    scooping it out.
+    """
+    demonstration = tracy_demonstration(
+        module_name="demos.tracy_scooping_demo",
+        class_name="TracyScoopingDemonstration",
+    )
+    dice = demonstration.dice
+    scored = {}
+
+    def dice_and_record(*, piece: Any) -> list[Any]:
+        scored["skin"] = piece.part_of(
+            material=cutting.FruitMaterial.SKIN
+        ).solid.volume()
+        scored["mass"] = piece.mass_distribution().mass
+        scored["pieces"] = dice(piece=piece)
+        scored["adhesions"] = list(demonstration.fruit.adhesions)
+        return scored["pieces"]
+
+    score_grid = demonstration.score_grid
+
+    def score_grid_and_record(*, piece: Any) -> Any:
+        skin = score_grid(piece=piece)
+        stuck = {
+            adhesion.held
+            for adhesion in demonstration.fruit.adhesions
+            if adhesion.holder == skin.body_name
+        }
+        scored["skinned"] = skin
+        scored["dice"] = [
+            entry for entry in demonstration.fruit.pieces if entry.body_name in stuck
+        ]
+        return skin
+
+    release = demonstration.fruit.release
+    release_heights = []
+
+    def release_and_record(*, pieces: list[Any]) -> None:
+        if pieces and {piece.body_name for piece in pieces} <= {
+            die.body_name for die in scored.get("dice", [])
+        }:
+            spoon_name = demonstration.spoon.bowl().body_name
+            spoon_points = demonstration.simulation.led_body_pose(
+                body_name=spoon_name
+            ).to_world(points=demonstration.spoon.surface().vertices)
+            lowest = min(
+                spoon_points[:, 2].min(),
+                *(
+                    demonstration.fruit.pose_of(piece=piece)
+                    .to_world(points=piece.outline.vertices)[:, 2]
+                    .min()
+                    for piece in pieces
+                ),
+            )
+            release_heights.append(float(lowest - demonstration.board_size[2]))
+        release(pieces=pieces)
+
+    demonstration.dice = dice_and_record
+    demonstration.score_grid = score_grid_and_record
+    demonstration.fruit.release = release_and_record
+    run = run_tracy(demonstration=demonstration)
+    return TracyScoringRun(
+        run=run,
+        skin_volume=scored["skin"],
+        scored_mass=scored["mass"],
+        pieces=scored["pieces"],
+        adhesions=scored["adhesions"],
+        skin=scored["skinned"],
+        dice=scored["dice"],
+        release_heights=release_heights,
+    )
+
+
+def test_tracys_grid_leaves_the_skin_whole(cutting, tracy_scooping_run):
+    """
+    The grid Tracy scores into the half cuts none of its skin: one piece keeps all of
+    it.
+    """
+    skinned = [
+        piece
+        for piece in tracy_scooping_run.pieces
+        if cutting.FruitMaterial.SKIN in piece.materials()
+    ]
+    assert len(skinned) == 1
+    assert skinned[0].part_of(
+        material=cutting.FruitMaterial.SKIN
+    ).solid.volume() == pytest.approx(tracy_scooping_run.skin_volume, rel=1e-3)
+
+
+def test_tracys_grid_cuts_the_flesh_into_dice_stuck_to_the_skin(
+    cutting, tracy_scooping_run
+):
+    """
+    The grid cuts the half's flesh into dice, each sticking to the piece with the skin.
+    """
+    skin = next(
+        piece
+        for piece in tracy_scooping_run.pieces
+        if cutting.FruitMaterial.SKIN in piece.materials()
+    )
+    dice = [piece for piece in tracy_scooping_run.pieces if piece is not skin]
+    assert len(dice) > 1
+    assert {
+        adhesion.held
+        for adhesion in tracy_scooping_run.adhesions
+        if adhesion.holder == skin.body_name
+    } == {die.body_name for die in dice}
+
+
+def test_scoring_keeps_all_of_the_half(tracy_scooping_run):
+    """
+    The pieces the grid leaves weigh together what the half did.
+    """
+    assert sum(
+        piece.mass_distribution().mass for piece in tracy_scooping_run.pieces
+    ) == pytest.approx(tracy_scooping_run.scored_mass, rel=1e-3)
+
+
+def dice_over_the_skin(*, run: TracyScoringRun) -> dict[str, bool]:
+    """
+    :param run: Tracy's scooping, run to its end.
+    :return: For each die, by the name of its body, whether its centre of mass lies
+        over the skin's outline.
+    """
+    demonstration = run.run.demonstration
+    corners = demonstration.fruit.pose_of(piece=run.skin).to_world(
+        points=run.skin.outline.vertices
+    )
+    lowest, highest = corners.min(axis=0)[:2], corners.max(axis=0)[:2]
+    over = {}
+    for die in run.dice:
+        centre = demonstration.simulation.centre_of_mass(body_name=die.body_name)[:2]
+        over[die.body_name] = bool(np.all((centre >= lowest) & (centre <= highest)))
+    return over
+
+
+def test_tracy_scoops_dice_out_of_the_skin_onto_the_board(tracy_scooping_run):
+    """
+    Tracy's spoon scoops dice out: each die that came loose of the skin lies beside it,
+    lower than the half's cut face.
+    """
+    demonstration = tracy_scooping_run.run.demonstration
+    stuck = {adhesion.held for adhesion in demonstration.fruit.adhesions}
+    over_the_skin = dice_over_the_skin(run=tracy_scooping_run)
+    corners = demonstration.fruit.pose_of(piece=tracy_scooping_run.skin).to_world(
+        points=tracy_scooping_run.skin.outline.vertices
+    )
+    scooped = [die for die in tracy_scooping_run.dice if die.body_name not in stuck]
+    assert scooped
+    for die in scooped:
+        assert not over_the_skin[die.body_name]
+        assert (
+            demonstration.simulation.centre_of_mass(body_name=die.body_name)[2]
+            < corners[:, 2].max()
+        )
+
+
+def test_tracy_lets_the_scooped_dice_fall_from_just_above_the_board(
+    tracy_scooping_run,
+):
+    """
+    Tracy lowers the spoon before it lets the dice on it fall, until the spoon or a die
+    is its drop height above the board.
+    """
+    demonstration = tracy_scooping_run.run.demonstration
+    assert tracy_scooping_run.release_heights
+    for height in tracy_scooping_run.release_heights:
+        assert height == pytest.approx(demonstration.drop_height, abs=0.003)
+
+
+def test_dice_left_in_the_skin_still_stick_to_it(tracy_scooping_run):
+    """
+    Each die still over the skin once Tracy has scooped sticks to the skin.
+    """
+    adhesions = tracy_scooping_run.run.demonstration.fruit.adhesions
+    stuck = {
+        adhesion.held
+        for adhesion in adhesions
+        if adhesion.holder == tracy_scooping_run.skin.body_name
+    }
+    over_the_skin = dice_over_the_skin(run=tracy_scooping_run)
+    assert {name for name, over in over_the_skin.items() if over} == stuck
 
 
 @dataclass(kw_only=True)
@@ -5253,6 +5762,7 @@ def tracy_runs() -> pytest.MarkDecorator:
             "tracy_cutting_run",
             "tracy_pit_removal_run",
             "tracy_dicing_run",
+            "tracy_scooping_run",
             "tracy_knife_peeling_run",
             "tracy_squeezing_run",
             "tracy_bruising_run",
@@ -5286,6 +5796,22 @@ def test_tracy_sets_the_upper_half_down_beside_the_lower_one(tracy_pit_removal_r
     )
     lowest = fruit.pose_of(piece=upper).to_world(points=upper.outline.vertices)[:, 2]
     assert lowest.min() == pytest.approx(demonstration.board_size[2], abs=0.003)
+
+
+def test_pit_tracy_takes_out_never_sinks_into_the_flesh(tracy_pit_removal_run):
+    """
+    The pit, once free of the flesh, never goes lower than where it came free while it
+    is over the half it came out of, so it never passes through the flesh under it.
+    """
+    centres = np.array(tracy_pit_removal_run.pit_centres)
+    corners = tracy_pit_removal_run.emptied_half_corners
+    over_the_half = np.all(
+        (centres[:, :2] >= corners[:, :2].min(axis=0))
+        & (centres[:, :2] <= corners[:, :2].max(axis=0)),
+        axis=1,
+    )
+    assert over_the_half[0]
+    assert centres[over_the_half, 2].min() >= centres[0, 2] - 0.001
 
 
 def test_tracy_lays_the_pit_where_it_belongs(cutting, tracy_pit_removal_run):
@@ -5576,6 +6102,31 @@ def test_tracy_stands_with_its_table_top_under_the_board(tracy_cutting_run):
     demonstration = tracy_cutting_run.demonstration
     assert demonstration.scene.floor_height == pytest.approx(
         -demonstration.robot.robot.table.top_z
+    )
+
+
+def test_avocado_beside_the_board_comes_to_rest_on_tracys_table(cutting):
+    """
+    What leaves the board falls onto Tracy's table top, not through it to the floor.
+    """
+    demonstration = tracy_demonstration()
+    piece = demonstration.fruit.pieces[0]
+    pose = demonstration.fruit.pose_of(piece=piece)
+    demonstration.simulation.put_free_body(
+        body_name=piece.body_name,
+        pose=cutting.BodyPose(
+            position=pose.position + np.array([0.0, demonstration.board_size[1], 0.0]),
+            quaternion=pose.quaternion,
+            velocity=np.zeros(6),
+        ),
+    )
+    demonstration.simulate(duration=demonstration.rest_duration)
+    lowest = demonstration.fruit.pose_of(piece=piece).to_world(
+        points=piece.outline.vertices
+    )[:, 2]
+    assert lowest.min() == pytest.approx(
+        demonstration.scene.floor_height + demonstration.robot.robot.table.top_z,
+        abs=0.003,
     )
 
 

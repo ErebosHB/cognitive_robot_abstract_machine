@@ -214,6 +214,16 @@ class ArmKinematics:
             )
         return joint_positions
 
+    def unwind(self, *, joint_positions: np.ndarray) -> np.ndarray:
+        """
+        :param joint_positions: Positions of the arm's joints, from its root to its tip.
+        :return: The same positions, each turned by whole turns as near to zero as its
+            joint's limits allow, so the tip is where they put it.
+        """
+        turned = joint_positions - 2 * np.pi * np.round(joint_positions / (2 * np.pi))
+        inside = (turned >= self.lower_limits) & (turned <= self.upper_limits)
+        return np.where(inside, turned, joint_positions)
+
     def joint_positions_near(
         self, *, tip_pose: np.ndarray, start: np.ndarray
     ) -> np.ndarray:
@@ -313,10 +323,9 @@ class LedArm:
     The body the arm's hand holds and follows; None while it holds nothing it follows.
     """
 
-    carried: HeldBody | None = None
+    carried: list[HeldBody] = field(default_factory=list)
     """
-    A body what the hand holds has picked up, led with the hand but never followed; None
-    while it carries nothing.
+    The bodies what the hand holds has picked up, led with the hand but never followed.
     """
 
     joint_positions: np.ndarray = field(init=False)
@@ -569,7 +578,8 @@ class RobotInScene:
 
     def follow_held_bodies(self, *, simulation: FruitSimulation) -> None:
         """
-        Turn each arm whose hand holds a body so the hand holds it where it is.
+        Turn each arm whose hand holds a body so the hand holds it where it is, and lead
+        the bodies the hand carries along with it.
 
         :param simulation: The simulation leading the bodies.
         :raises PoseOutOfReach: If an arm cannot reach the body it holds.
@@ -583,19 +593,32 @@ class RobotInScene:
                 simulation=simulation,
                 tip_pose=body.transformation() @ arm.held.tip_in_body,
             )
+            self.lead_bodies(arm=arm, simulation=simulation, bodies=arm.carried)
 
     def lead_held_body(self, *, arm: LedArm, simulation: FruitSimulation) -> None:
         """
-        Lead the body an arm's hand holds, and the body it carries, to where the hand
+        Lead the body an arm's hand holds, and the bodies it carries, to where the hand
         is.
 
         :param arm: A led arm holding a body.
         :param simulation: The simulation leading the bodies.
         """
+        self.lead_bodies(
+            arm=arm, simulation=simulation, bodies=[arm.held, *arm.carried]
+        )
+
+    def lead_bodies(
+        self, *, arm: LedArm, simulation: FruitSimulation, bodies: list[HeldBody]
+    ) -> None:
+        """
+        Lead bodies to where an arm's hand holds them.
+
+        :param arm: The led arm.
+        :param simulation: The simulation leading the bodies.
+        :param bodies: The bodies, each with where the hand holds it.
+        """
         tip = self.tip_pose(arm=arm)
-        for held in (arm.held, arm.carried):
-            if held is None:
-                continue
+        for held in bodies:
             body = BodyPose.from_transformation(
                 transformation=tip @ np.linalg.inv(held.tip_in_body)
             )

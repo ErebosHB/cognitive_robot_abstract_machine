@@ -12,7 +12,13 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 from typing_extensions import TYPE_CHECKING, Iterator
 
-from fruit.cutting import BodyPose, CuttableFruit, CuttingPlane, FruitPiece
+from fruit.cutting import (
+    BodyPose,
+    CuttableFruit,
+    CuttingPlane,
+    SkinFloor,
+    FruitPiece,
+)
 from fruit.fruit_material import FruitMaterial
 
 if TYPE_CHECKING:
@@ -409,3 +415,86 @@ class ScoringStroke(CircuitStroke):
 
     def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
         return list(fruit.pieces)
+
+
+# %% strokes along the skin
+
+
+@dataclass(kw_only=True)
+class FleshScoringStroke(KnifeStroke):
+    """
+    The knife's tip is drawn through the flesh of pieces lying cut face up, along the
+    inside of their skin, its handle leaning back: it scores the flesh down to the skin
+    and cuts no other material.
+    """
+
+    pieces: list[FruitPiece]
+    """
+    The pieces the stroke may cut.
+    """
+
+    tip_depth: float
+    """
+    How far below the flesh the knife's tip runs, into the skin, in metres.
+    """
+
+    lean: float
+    """
+    How far the knife's handle leans back against the way the tip is drawn, from
+    upright, in radians.
+    """
+
+    floor_spacing: float = 0.0005
+    """
+    The distance in metres between neighbouring points at which the tip's way follows
+    the skin.
+    """
+
+    def materials_cut(self, *, fruit: CuttableFruit) -> frozenset[FruitMaterial]:
+        """
+        The flesh only; see :meth:`KnifeStroke.materials_cut`.
+        """
+        return fruit.materials_cut(materials=frozenset({FruitMaterial.FLESH}))
+
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
+        return list(self.pieces)
+
+    def blade_path(
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+    ) -> Iterator[BladePose]:
+        plane = self.plane_in(fruit_pose=fruit_pose)
+        down = np.array([0.0, 0.0, -1.0])
+        drawn = np.cross(down, plane.normal)
+        drawn /= np.linalg.norm(drawn)
+        fruit = demonstration.fruit
+        floor = SkinFloor(pieces=self.pieces, spacing=self.floor_spacing).points(
+            fruit=fruit, plane=plane, along=drawn
+        )
+        if not len(floor):
+            return
+        floor[:, 2] -= self.tip_depth
+        top = max(
+            fruit.pose_of(piece=piece)
+            .to_world(points=piece.outline.vertices)[:, 2]
+            .max()
+            for piece in fruit.pieces
+        )
+        beyond = floor[-1] + demonstration.stroke_overshoot * drawn
+        height = top + demonstration.stroke_clearance
+        way = np.vstack([[*floor[0, :2], height], floor, beyond, [*beyond[:2], height]])
+        along_edge = np.cos(self.lean) * down + np.sin(self.lean) * drawn
+        into_blade = np.cross(along_edge, plane.normal)
+        into_blade *= -np.sign(into_blade @ drawn)
+        tip_distance = demonstration.blade.edge_length / 2
+        travelled = np.concatenate(
+            [[0.0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))]
+        )
+        for distance in np.arange(0.0, travelled[-1], demonstration.step_length()):
+            tip = np.array(
+                [np.interp(distance, travelled, way[:, axis]) for axis in range(3)]
+            )
+            yield BladePose(
+                edge=tip - tip_distance * along_edge,
+                along_edge=along_edge,
+                into_blade=into_blade,
+            )
