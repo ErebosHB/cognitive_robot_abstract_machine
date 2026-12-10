@@ -198,6 +198,43 @@ class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
+class GetReadyToDriveAction(ParallelAction, HasCameraParameter):
+    """
+    Lowers the torso of the robot and looks straight ahead of its base, the way the
+    robot is about to drive.
+    """
+
+    look_distance: float = 10.0
+    """
+    How far ahead of the base the robot looks, in meters.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        camera = self.pointed_camera(robot=self.robot)
+        camera_height = self.world.compute_forward_kinematics_np(
+            self.robot.root, camera.root
+        )[2, 3]
+        robot_T_base = self.world.compute_forward_kinematics_np(
+            self.robot.root, self.robot.mobile_base.root
+        )
+        forward = (
+            robot_T_base[:3, :3]
+            @ self.robot.mobile_base.forward_axis.to_np()[:3].flatten()
+        )
+        look_position = robot_T_base[:3, 3] + forward * self.look_distance
+        look_ahead = LookAtAction(
+            look_target=Pose.from_xyz_rpy(
+                x=float(look_position[0]),
+                y=float(look_position[1]),
+                z=float(camera_height),
+                reference_frame=self.robot.root,
+            ),
+            camera=self.camera,
+        )
+        return [MoveTorsoAction(torso_state=TorsoState.LOW), look_ahead]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
 class FaceAtAction(ParallelAction, HasLookTargetParameter):
     """
     Turns the robot's base on the spot until its front faces a target, of which only

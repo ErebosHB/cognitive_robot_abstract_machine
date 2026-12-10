@@ -45,6 +45,7 @@ jobs:
           - script: coraplex/demos/suturo_human_robot_interaction_challenge/milestone_1/hsr_guide_guests_to_free_seats/test_guide_guests.py
           - script: coraplex/demos/suturo_human_robot_interaction_challenge/milestone_1/hsr_introduce_seated_guests/test_introduce_guests.py
           - script: coraplex/demos/coraplex_hsr_mujoco_demo/test_demo.py
+          - script: coraplex/demos/coraplex_hsr_pumas_navigation_demo/test_demo.py
           - script: coraplex/demos/coraplex_hsr_search_demo/test_demo.py
           - script: coraplex/demos/coraplex_hsr_human_detection_demo/test_demo.py
           - script: coraplex/demos/coraplex_real_tracy/test_demo.py
