@@ -29,6 +29,7 @@ from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFace
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from coraplex.voice import RobotVoice
+from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
@@ -284,11 +285,11 @@ def test_too_few_looks_for_the_guests_is_refused():
 @requires_hsr
 def test_one_guest_takes_five_runs():
     """
-    Returning to the door, talking to the guest there, driving to the sofa, scanning it
-    and offering the guest a seat are a run each.
+    Looking at the guest at the door, talking to them, driving to the sofa, scanning it
+    and offering the guest a seat are a run each. The robot starts at the door, so the
+    first guest needs no drive there.
 
-    The robot drives to the door looking at the guest and to the sofa looking at the
-    sofa, turning to what it looks at first.
+    The robot drives to the sofa looking at the sofa, turning to it first.
     """
     demonstration = GuidedRun.from_occupied_seats(
         occupied_seats=[SofaSeat.RIGHT]
@@ -302,12 +303,84 @@ def test_one_guest_takes_five_runs():
     talking = [LookAtAction, FollowFaceAction]
 
     assert demonstration.performed == [
-        driving_while_looking,
+        [LookAtAction],
         talking,
         driving_while_looking,
         scanning,
         talking,
     ]
+
+
+@requires_hsr
+def test_the_second_guest_is_received_after_a_drive_to_the_door():
+    """
+    For the second guest the robot drives back to the door looking at the guest, turning
+    to the guest first, before it looks at them and talks to them.
+    """
+    run = GuidedRun.from_occupied_seats(occupied_seats=[])
+    demonstration, world = run.demonstration, run.world
+    second_guest_runs = demonstration.performed[5:]
+    [_, face_and_look, navigate_and_look] = demonstration.run_nodes[5]
+    at_door = demonstration.guest_look_target(
+        world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
+    )
+
+    assert second_guest_runs[:3] == [
+        [ParkArmsAction, FaceAndLookAtAction, NavigateAndLookAtAction],
+        [LookAtAction],
+        [LookAtAction, FollowFaceAction],
+    ]
+    assert face_and_look.look_at.look_target.position.to_np() == pytest.approx(
+        at_door.position.to_np()
+    )
+    assert navigate_and_look.look_at.look_target.position.to_np() == pytest.approx(
+        at_door.position.to_np()
+    )
+
+
+@requires_hsr
+def test_the_sofa_is_scanned_with_the_torso_low():
+    """
+    The torso stays low while the robot scans the sofa, so the parked arm stays below
+    the view of the head camera.
+    """
+    demonstration = GuidedRun.from_occupied_seats(
+        occupied_seats=[SofaSeat.RIGHT]
+    ).demonstration
+    [scan] = [
+        nodes
+        for nodes in demonstration.run_nodes
+        if any(isinstance(node, DetectSeatsAction) for node in nodes)
+    ]
+
+    assert [node.torso_state for node in scan if isinstance(node, MoveTorsoAction)] == [
+        TorsoState.LOW,
+        TorsoState.LOW,
+    ]
+
+
+@requires_hsr
+def test_the_robot_starts_facing_the_first_guest():
+    """
+    The robot starts where it greets the guests, its base facing the guest at the head
+    of the queue.
+    """
+    demonstration = GuestGuidingDemonstration()
+    world = demonstration.build_simulated_world()
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    world_T_base = robot.root.global_transform.to_np()
+    base_to_guest = (
+        demonstration.queue_place(world=world, index=0).position.to_np()[:2]
+        - world_T_base[:2, 3]
+    )
+    facing = world_T_base[:2, 0]
+
+    assert np.dot(facing, base_to_guest / np.linalg.norm(base_to_guest)) == (
+        pytest.approx(1.0)
+    )
+    assert demonstration.greeting_pose(world=world).position.to_np()[:2] == (
+        pytest.approx(world_T_base[:2, 3])
+    )
 
 
 @requires_hsr
@@ -352,8 +425,8 @@ def test_the_robot_follows_the_face_of_the_guest_it_talks_to():
 @requires_hsr
 def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
     """
-    Before following a face, the robot looks at the guest at the head of the queue at
-    the door, and at the guest beside it at the sofa.
+    The robot looks at the guest at the head of the queue at the door, to see what they
+    wear and again before following their face, and at the guest beside it at the sofa.
     """
     run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
     demonstration, world = run.demonstration, run.world
@@ -372,7 +445,7 @@ def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
             if isinstance(node, LookAtAction)
         ]
     ) == pytest.approx(
-        np.array([target.position.to_np() for target in (at_door, at_sofa)])
+        np.array([target.position.to_np() for target in (at_door, at_door, at_sofa)])
     )
 
 

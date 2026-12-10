@@ -4,8 +4,9 @@ The HSR receives the guests arriving at the door of the kitchen lab one after th
 and guides each to a free seat of the sofa, in MuJoCo, one guest for every seat free at
 the start:
 
-1. It turns to the door, looking at the guest waiting there, and sees what the guest
-   wears.
+1. It starts just inside the door, facing the first guest waiting there, looks at the
+   guest and sees what they wear. For every later guest it first drives back there,
+   looking at the guest.
 2. Following the guest's face the whole time, it describes every guest who came before
    by what they wear, so the guest can recognize them, greets the guest and asks for
    their name and favourite drink, and asks the guest to follow it to the sofa. It asks
@@ -143,14 +144,17 @@ every drive the robot parks its arm and turns its base to what it looks at, so t
 head never has to turn round to a target behind it:
 
 ```
-return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest)
+return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest); not for the first guest
+see the guest:       LookAtAction(guest)
 talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, 3 s), repeated while the conversation goes on
 guide the guest:     ParkArmsAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
-scan:                MoveTorsoAction(high), DetectSeatsAction(each seat), MoveTorsoAction(low)
+scan:                MoveTorsoAction(low), DetectSeatsAction(each seat), MoveTorsoAction(low)
 offer the seat:      LookAtAction(guest), FollowFaceAction(guest, 3 s), while the robot speaks
 ```
 
-In simulation the face of a guest is where its box is; following it is `FollowFaceAction` in
+The robot scans with its torso low: a higher torso lifts the parked arm into the view
+of the head camera, where it covers the seats. In simulation the face of a guest is
+where its box is; following it is `FollowFaceAction` in
 `coraplex/src/coraplex/robot_plans/actions/core/misc.py`.
 
 The demonstration is `GuestGuidingDemonstration` in
