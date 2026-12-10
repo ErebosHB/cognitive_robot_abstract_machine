@@ -1,8 +1,8 @@
 # HSR guide guests to free seats demo
 
 The HSR receives the guests arriving at the door of the kitchen lab one after the other
-and guides each to a free seat of the sofa, in MuJoCo, one guest for every seat free at
-the start:
+and guides each to a free seat of the sofa, in MuJoCo or on the real robot, one guest
+for every seat free at the start:
 
 1. It starts just inside the door, facing the first guest waiting there, looks at the
    guest and sees what they wear. For every later guest it first drives back there,
@@ -83,8 +83,8 @@ Guests are boxes queuing in front of the door, outside the room, so the robot ke
 clear of them: one for every free seat. Each box has the color of what the guest wears,
 the first guest a blue shirt, the second a green one, and in simulation that is what the
 robot sees at the door. When
-the robot arrives at the sofa, the guest it guides appears beside it, as if it had
-followed the robot; when the robot asks the guest to sit down, the guest moves onto the
+the robot arrives at the sofa, the guest it guides appears to its right, clear of the
+coffee table on its left, as if it had followed the robot; when the robot asks the guest to sit down, the guest moves onto the
 seat and the queue moves up. The guests float where they are put and nothing
 in MuJoCo collides with them, so they neither fall nor get pushed off the seat. The
 people sitting on the sofa from the start are red boxes. Name their seat places on the
@@ -105,6 +105,7 @@ of `cram_suturo` active (`workon suturo-cram-env`):
 |---|---|
 | `python guide_guests_in_mujoco.py [LEFT] [RIGHT]` | A MuJoCo viewer, the camera window, the robot's voice, and the report at the end. |
 | `cramera-live guide_guests_in_mujoco.py [LEFT] [RIGHT]` | The same, also published to the cramera viewer, see below. |
+| `python guide_guests_on_hsr.py` | The real robot, see [On the real robot](#on-the-real-robot). |
 | `python test_guide_guests.py` | No viewer, no camera window, no voice; exit code 0 if, with a person on the right seat, Anna is welcomed and guided to the left seat. |
 
 An empty sofa takes about 6 minutes in MuJoCo, about 3 per guest; publishing to cramera adds about a minute.
@@ -162,4 +163,48 @@ The demonstration is `GuestGuidingDemonstration` in
 with the milestone 0 demos and the look-at-sofa demo, in
 `coraplex/src/coraplex/sofa_demonstrations.py`.
 
-Never run on the real robot.
+## On the real robot
+
+Never run so far. `guide_guests_on_hsr.py` runs the same plan with `PumasPlanExecutor`
+from `coraplex/src/coraplex/pumas_navigation.py`: Pumas drives every path-planned drive
+to its target, planning the path on its laser map, while Giskard keeps the head camera
+on the sofa or on the guest. Giskard then turns the base on the spot. See the
+[Pumas navigation demo](../../../coraplex_hsr_pumas_navigation_demo/README.md).
+
+The kitchen is placed on the laser map `apartment_master1` at the same `map_T_scene` as
+in the [milestone 0 demo](../../milestone_0/hsr_door_to_sofa/README.md). The door, the
+waiting guest and the spot beside the robot are given in the kitchen's frame, so they
+follow it onto the map.
+
+1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1`,
+   set the start pose in RViz and start Pumas (`~/start_pumas_live.sh`), as the
+   *Pumas HSR Übergabe* handover describes.
+2. In every further terminal, `source ~/ros_clean_env.sh` first, so all processes use the
+   robot's RMW, then start Giskard:
+   `$PY -m giskardpy.middleware.ros2.scripts.iai_robots.hsr.hsr_velocity`
+3. Start RoboKudo with the pipeline answering both the seat queries and the face
+   queries: `$PY -m robokudo.scripts.main _ae guest_guiding`. The `seat_place_occupancy`
+   and `face_tracking` pipelines each answer only one of them, and only one pipeline can
+   serve RoboKudo's query action at a time.
+4. Put the robot at the door, 0.4 m inside the room, facing out of the door, with the
+   first guest waiting outside. Connect a microphone and a loudspeaker to the computer
+   running the demo.
+5. Run `$PY guide_guests_on_hsr.py`.
+
+Differences from the simulation:
+
+- The guests are people; the demo puts no boxes into the world and moves none.
+- Two guests are guided. When the robot finds no free seat it says so to the guest.
+- The robot cannot tell what a guest wears: RoboKudo has no perception of clothing, so
+  it does not describe the guests who came before. The report only notes that it saw
+  each guest.
+- The guests answer into the microphone, as in the
+  [introduce seated guests demo](../hsr_introduce_seated_guests/README.md), and the
+  robot speaks with Piper on the computer's loudspeaker, not with the HSR's speaker.
+- The robot looks for the face of a standing guest at `face_height = 1.55` m (assumed, not measured) above
+  the floor, not at the top of a box. When it first follows the guest's face at the
+  door, it has RoboKudo remember the largest face in view under the guest's name and
+  then follows the face RoboKudo identifies by that name, at the door and on the sofa.
+  The name is `guest_<number>_<run_label>`, as RoboKudo keeps the faces of earlier runs
+  in `~/.local/share/robokudo/known_faces`; delete old ones there from time to time.
+- The robot checks the seats with the people RoboKudo sees sitting on them.

@@ -17,7 +17,11 @@ import numpy as np
 from typing_extensions import Callable
 
 from coraplex.exceptions import TooFewGuestLooks
-from coraplex.plans.executors import ForwardDrivingPlanExecutor, PlanExecutor
+from coraplex.plans.executors import (
+    ForwardDrivingPlanExecutor,
+    PlanExecutor,
+    SimulatedPlanExecutor,
+)
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.sofa_demonstrations import DoorToSofaDemonstration
@@ -26,7 +30,7 @@ from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, P
 from semantic_digital_twin.adapters.multi_sim import ContactCategories, MujocoGeom
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
-from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
+from semantic_digital_twin.semantic_annotations.semantic_annotations import Human, Sofa
 from semantic_digital_twin.specifications.connections import (
     Connection6DoFSpecification,
 )
@@ -35,7 +39,10 @@ from semantic_digital_twin.specifications.kinematic_structure_entities import (
 )
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.geometry import Color
-from semantic_digital_twin.world_description.world_entity import GravityCompensation
+from semantic_digital_twin.world_description.world_entity import (
+    GravityCompensation,
+    KinematicStructureEntity,
+)
 
 # %% what the robot says
 
@@ -97,15 +104,24 @@ class GuestSighting:
     Which guest it was, counted from one in the order they arrived.
     """
 
-    look: GuestLook
+    look: GuestLook | None
     """
-    What the guest wears.
+    What the guest wears, or None if the robot cannot tell.
     """
 
     elapsed: timedelta
     """
     How long after the start of the run the robot perceived it.
     """
+
+    def describe(self) -> str:
+        """
+        :return: That the robot saw the guest at the door, and what they wear if known.
+        """
+        seen = f"saw guest {self.guest_number} at the door"
+        if self.look is None:
+            return seen
+        return f"{seen}, wearing {self.look.clothing}"
 
 
 @dataclass(kw_only=True)
@@ -200,9 +216,10 @@ class GuidingReport:
         """
         return timedelta(seconds=self.clock() - self.started_at)
 
-    def record_sighting(self, *, guest_number: int, look: GuestLook) -> None:
+    def record_sighting(self, *, guest_number: int, look: GuestLook | None) -> None:
         """
-        Note that the robot perceived now what guest ``guest_number`` wears.
+        Note that the robot saw guest ``guest_number`` at the door now, wearing
+        ``look``, or None if it cannot tell what they wear.
         """
         self.sightings.append(
             GuestSighting(guest_number=guest_number, look=look, elapsed=self.elapsed())
@@ -230,14 +247,7 @@ class GuidingReport:
             the time it happened at.
         """
         events = (
-            [
-                (
-                    sighting.elapsed,
-                    f"saw guest {sighting.guest_number} at the door, wearing "
-                    f"{sighting.look.clothing}",
-                )
-                for sighting in self.sightings
-            ]
+            [(sighting.elapsed, sighting.describe()) for sighting in self.sightings]
             + [
                 (look.elapsed, f"looked at the sofa: {look.describe()}")
                 for look in self.looks
@@ -340,10 +350,10 @@ class GuestName(StrEnum):
 @dataclass(kw_only=True)
 class GuestGuidingDemonstration(DoorToSofaDemonstration):
     """
-    The HSR receives the guests at the door one after the other, one for every seat
-    place free at the start. It perceives what each guest wears, describes the guests
-    who came before, lets the :attr:`host` welcome the guest and guides the guest to the
-    sofa, where it offers them a free seat place and introduces the guests to each other.
+    The HSR receives the guests at the door, one for every seat place free at the
+    start, describes the guests who came before, lets the :attr:`host` welcome each and
+    guides them to a free seat place, where it introduces the guests to each other.
+    The guests are boxes in a simulated run only; on the real robot they are people.
     """
 
     executor_type: type[PlanExecutor] = ForwardDrivingPlanExecutor
@@ -385,7 +395,7 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     )
     """
     What the guests wear in simulation, in the order they arrive; the robot perceives
-    these looks at the door. Their colors are set apart from the people sitting on the
+    these looks at the door. The real robot cannot tell what a guest wears. Their colors are set apart from the people sitting on the
     sofa from the start.
     """
 
@@ -401,16 +411,17 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         )
     )
     """
-    Where the robot starts in a simulated run: just inside the door in the south wall of
-    the kitchen lab, facing the first guest waiting in front of it.
+    Where the robot starts in a simulated run, in the frame of the kitchen: just inside
+    the door in the south wall of the kitchen lab, facing the first guest waiting in
+    front of it. The robot returns there for every later guest, also on the real robot.
     """
 
     guest_waiting_spot: HomogeneousTransformationMatrix = field(
         default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(x=-0.6)
     )
     """
-    Where on the floor the first guest of the queue waits in simulation: in front of the
-    door, outside the room, so the robot keeps clear of the guest.
+    Where on the floor the first guest of the queue waits, in the frame of the kitchen:
+    in front of the door, outside the room, so the robot keeps clear of the guest.
     """
 
     guest_spacing: float = 0.6
@@ -421,12 +432,26 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
 
     guest_spot_beside_robot: HomogeneousTransformationMatrix = field(
         default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=0.3, y=0.8
+            x=0.3, y=-0.8
         )
     )
     """
     Where on the floor a guest who followed the robot to the sofa stands in simulation,
-    relative to the robot's base standing at :meth:`scanning_pose`.
+    relative to the robot's base standing at :meth:`scanning_pose`: to its right, clear
+    of the coffee table on its left.
+    """
+
+    face_height: float = 1.55
+    """
+    How high above the floor the robot looks for the face of a standing guest on the
+    real robot, in meters, assumed and not measured; in simulation it looks at the top
+    of the guest's box.
+    """
+
+    run_label: str = field(default_factory=lambda: time.strftime("%Y%m%d-%H%M%S"))
+    """
+    Sets the faces the real robot remembers in this run apart from those of earlier
+    runs, which RoboKudo keeps: by default the time the demonstration was set up.
     """
 
     guest_following_duration: timedelta = timedelta(seconds=3)
@@ -446,6 +471,14 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     """
 
     @property
+    def simulates_guests(self) -> bool:
+        """
+        :return: Whether the guests are simulated boxes, which they are in a simulated
+            run.
+        """
+        return issubclass(self.executor_type, SimulatedPlanExecutor)
+
+    @property
     def guest_count(self) -> int:
         """
         :return: How many guests arrive: one for every seat place free at the start.
@@ -455,15 +488,18 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     def populate_scene(self, *, world: World) -> None:
         """
         As :meth:`DoorToSofaDemonstration.populate_scene`, with a queue of
-        :attr:`guest_count` guests at the door.
+        :attr:`guest_count` guests at the door if :attr:`simulates_guests`.
 
-        :raises TooFewGuestLooks: When :attr:`guest_looks` has no look for every guest.
+        :raises TooFewGuestLooks: When :attr:`guest_looks` has no look for every
+            simulated guest.
         """
+        super().populate_scene(world=world)
+        if not self.simulates_guests:
+            return
         if len(self.guest_looks) < self.guest_count:
             raise TooFewGuestLooks(
                 guest_count=self.guest_count, look_count=len(self.guest_looks)
             )
-        super().populate_scene(world=world)
         for number in range(1, self.guest_count + 1):
             self.spawn_guest(world=world, number=number)
 
@@ -490,7 +526,7 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             build_nodes=lambda context: self.drive_while_looking_at(
                 context=context,
                 goal=self.greeting_pose(world=world),
-                look_target=self.guest_look_target(
+                look_target=self.standing_guest_look_target(
                     world=world, world_T_guest=self.queue_place(world=world, index=0)
                 ),
             ),
@@ -498,46 +534,58 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
 
     def receive_guest(self, *, world: World, guest_number: int) -> None:
         """
-        Look at the guest waiting at the door and note what they wear, capturing a frame
-        of :attr:`simulated_perception`, if there is one. Then, following the guest's
-        face, describe the guests who came before by what they wear, let the
-        :attr:`host` welcome the guest and ask the guest to follow the robot to the sofa.
+        Look at the guest at the door and note what they wear, capturing a frame of
+        :attr:`simulated_perception`, if there is one. Then, remembering and following
+        the guest's face, describe the earlier guests, let the :attr:`host` welcome the
+        guest and ask them to follow the robot to the sofa.
 
         :param guest_number: Which guest waits at the door, counted from one.
         """
-        world_T_guest = self.queue_place(world=world, index=0)
+        look_target = self.standing_guest_look_target(
+            world=world, world_T_guest=self.queue_place(world=world, index=0)
+        )
         self.execute_sequence(
             world=world,
-            build_nodes=lambda context: [
-                LookAtAction(
-                    look_target=self.guest_look_target(
-                        world=world, world_T_guest=world_T_guest
-                    )
-                )
-            ],
+            build_nodes=lambda context: [LookAtAction(look_target=look_target)],
         )
         if self.simulated_perception is not None:
             self.simulated_perception.capture_frame()
-        earlier_looks = [sighting.look for sighting in self.report.sightings]
-        # In simulation, the robot perceives the look the guest was given.
+        earlier_looks = [
+            sighting.look
+            for sighting in self.report.sightings
+            if sighting.look is not None
+        ]
         self.report.record_sighting(
-            guest_number=guest_number, look=self.guest_looks[guest_number - 1]
+            guest_number=guest_number,
+            look=self.perceive_look(guest_number=guest_number),
         )
         self.talk_to_guest(
             world=world,
             guest_number=guest_number,
-            world_T_guest=world_T_guest,
+            look_target=look_target,
             conversation=lambda: self.hold_door_conversation(
                 earlier_looks=earlier_looks
             ),
+            meets_guest=True,
         )
+
+    def perceive_look(self, *, guest_number: int) -> GuestLook | None:
+        """
+        :param guest_number: Which guest waits at the door, counted from one.
+        :return: What the guest wears: in simulation the look they were given, and None
+            on the real robot, which cannot tell.
+        """
+        if not self.simulates_guests:
+            return None
+        return self.guest_looks[guest_number - 1]
 
     def hold_door_conversation(self, *, earlier_looks: list[GuestLook]) -> None:
         """
         Describe each guest who came before by what they wear, let the :attr:`host`
         welcome the guest at the door and ask them to follow the robot.
 
-        :param earlier_looks: What the guests who came before wear, in order of arrival.
+        :param earlier_looks: What the guests who came before wear, in order of arrival,
+            as far as the robot could tell.
         """
         for look in earlier_looks:
             self.voice.say(
@@ -565,15 +613,19 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             ),
         )
         world_T_guest = self.guest_spot_at_sofa(world=world)
-        self.guests_by_name(world=world)[
-            GuestName.NUMBERED.format(number=guest_number)
-        ].root.parent_connection.origin = world_T_guest
+        look_target = self.standing_guest_look_target(
+            world=world, world_T_guest=world_T_guest
+        )
+        if self.simulates_guests:
+            self.guests_by_name(world=world)[
+                GuestName.NUMBERED.format(number=guest_number)
+            ].root.parent_connection.origin = world_T_guest
         free_seats = self.scan_sofa(world=world)
         if not free_seats:
             self.talk_to_guest(
                 world=world,
                 guest_number=guest_number,
-                world_T_guest=world_T_guest,
+                look_target=look_target,
                 conversation=lambda: self.voice.say(
                     sentence=GuidingSentence.NO_SEAT_LEFT
                 ),
@@ -583,13 +635,14 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         self.talk_to_guest(
             world=world,
             guest_number=guest_number,
-            world_T_guest=world_T_guest,
+            look_target=look_target,
             conversation=lambda: self.voice.say(
                 sentence=GuidingSentence.TAKE_SEAT.format(seat=seat.name.lower())
             ),
         )
         self.report.record_seating(guest_number=guest_number, seat=seat)
-        self.seat_guest(world=world, guest_number=guest_number, seat=seat)
+        if self.simulates_guests:
+            self.seat_guest(world=world, guest_number=guest_number, seat=seat)
         self.introduce_guests(world=world)
 
     def scan_sofa(self, *, world: World) -> list[SofaSeat]:
@@ -609,17 +662,19 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     def introduce_guests(self, *, world: World) -> None:
         """
         Say every introduction the :attr:`host` composes for the guest who just sat
-        down, each while following the face of the guest it introduces.
+        down, each while following the face of the guest it introduces, who sits on the
+        seat place the robot offered them.
         """
-        guests = self.guests_by_name(world=world)
+        seats = {seating.guest_number: seating.seat for seating in self.report.seatings}
         for introduction in self.host.compose_introductions():
             guest_number = introduction.introduced_guest_number
             self.talk_to_guest(
                 world=world,
                 guest_number=guest_number,
-                world_T_guest=guests[
-                    GuestName.NUMBERED.format(number=guest_number)
-                ].root.global_transform,
+                look_target=self.guest_look_target(
+                    world=world,
+                    world_T_guest=seats[guest_number].region_in(world).global_transform,
+                ),
                 conversation=lambda: self.voice.say(sentence=introduction.sentence),
             )
 
@@ -628,29 +683,30 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         *,
         world: World,
         guest_number: int,
-        world_T_guest: HomogeneousTransformationMatrix,
+        look_target: Pose,
         conversation: Callable[[], None],
+        meets_guest: bool = False,
     ) -> None:
         """
         Hold ``conversation`` while following the face of a guest after looking to where
-        the guest stands: for at least :attr:`guest_following_duration` and until the
-        conversation ended.
+        the face is expected: for at least :attr:`guest_following_duration` and until
+        the conversation ended.
 
         :param guest_number: Which guest the robot talks to, counted from one.
-        :param world_T_guest: Where the body of the guest is expected to be.
+        :param look_target: Where the face of the guest is expected.
         :param conversation: What the robot says to the guest and hears from them.
+        :param meets_guest: Whether the robot meets the guest, remembering their face
+            while it first follows it.
         """
         with ThreadPoolExecutor(max_workers=1) as speaker:
             talking = speaker.submit(conversation)
             self.execute_sequence(
                 world=world,
                 build_nodes=lambda context: [
-                    LookAtAction(
-                        look_target=self.guest_look_target(
-                            world=world, world_T_guest=world_T_guest
-                        )
+                    LookAtAction(look_target=look_target),
+                    self.follow_guest_face(
+                        guest_number=guest_number, remembers_face=meets_guest
                     ),
-                    self.follow_guest_face(guest_number=guest_number),
                 ],
             )
             while not wait(
@@ -665,15 +721,31 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             # Reading the result raises what the conversation raised.
             talking.result()
 
-    def follow_guest_face(self, *, guest_number: int) -> FollowFaceAction:
+    def follow_guest_face(
+        self, *, guest_number: int, remembers_face: bool = False
+    ) -> FollowFaceAction:
         """
         :param guest_number: Which guest the robot talks to, counted from one.
+        :param remembers_face: Whether the face in view is remembered as the guest's.
         :return: Following the face of the guest for :attr:`guest_following_duration`.
         """
         return FollowFaceAction(
-            person_name=GuestName.NUMBERED.format(number=guest_number),
+            person_name=self.face_name(guest_number=guest_number),
             duration=self.guest_following_duration,
+            remembers_face=remembers_face,
         )
+
+    def face_name(self, *, guest_number: int) -> str:
+        """
+        :param guest_number: Which guest it is, counted from one.
+        :return: The name the face of the guest is remembered and followed by: in
+            simulation the name of the guest's box, and on the real robot that name
+            followed by :attr:`run_label`.
+        """
+        name = GuestName.NUMBERED.format(number=guest_number)
+        if self.simulates_guests:
+            return name
+        return f"{name}_{self.run_label}"
 
     @staticmethod
     def guests_by_name(*, world: World) -> dict[str, Human]:
@@ -741,8 +813,10 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         :return: Where the body of a guest standing at that place is, in the frame of
             the root of ``world``.
         """
-        world_T_place = self.guest_waiting_spot @ (
-            HomogeneousTransformationMatrix.from_xyz_rpy(
+        world_T_place = (
+            self.kitchen_frame(world=world).global_transform
+            @ self.guest_waiting_spot
+            @ HomogeneousTransformationMatrix.from_xyz_rpy(
                 x=-index * self.guest_spacing, z=self.person_size.z / 2
             )
         )
@@ -752,13 +826,26 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     def greeting_pose(self, *, world: World) -> Pose:
         """
         :param world: The world the robot drives in.
-        :return: Where the robot talks to the waiting guest: where it started, facing
-            the door.
+        :return: Where the robot talks to the waiting guest: at :attr:`robot_start`,
+            facing the door.
         """
-        start = self.robot_start.pose
+        start = (
+            self.kitchen_frame(world=world).global_transform @ self.robot_start
+        ).pose
         return Pose.from_xyz_rpy(
             x=start.x, y=start.y, yaw=start.yaw, reference_frame=world.root
         )
+
+    @staticmethod
+    def kitchen_frame(*, world: World) -> KinematicStructureEntity:
+        """
+        :param world: The world holding the kitchen.
+        :return: The frame the kitchen was built in, which holds the sofa: the root of
+            a simulated world, and placed at :attr:`map_T_scene` in the map frame of
+            the real robot.
+        """
+        [sofa] = world.get_semantic_annotations_by_type(Sofa)
+        return sofa.root.parent_connection.parent
 
     def guest_spot_at_sofa(self, *, world: World) -> HomogeneousTransformationMatrix:
         """
@@ -773,6 +860,26 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         )
         world_T_spot.reference_frame = world.root
         return world_T_spot
+
+    def standing_guest_look_target(
+        self, *, world: World, world_T_guest: HomogeneousTransformationMatrix
+    ) -> Pose:
+        """
+        :param world: The world the robot drives in.
+        :param world_T_guest: Where the body of a standing guest is, as a box of
+            :attr:`person_size` standing on the floor.
+        :return: Where the robot looks for the guest's face: the top of the box in
+            simulation, and :attr:`face_height` above the floor on the real robot.
+        """
+        if self.simulates_guests:
+            return self.guest_look_target(world=world, world_T_guest=world_T_guest)
+        place = world_T_guest.position.to_np()
+        return Pose.from_xyz_rpy(
+            x=place[0],
+            y=place[1],
+            z=place[2] - self.person_size.z / 2 + self.face_height,
+            reference_frame=world.root,
+        )
 
     def guest_look_target(
         self, *, world: World, world_T_guest: HomogeneousTransformationMatrix

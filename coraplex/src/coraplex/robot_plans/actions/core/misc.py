@@ -222,6 +222,13 @@ class FollowFaceAction(Perceives, ParallelAction):
     Distance in meters ahead of the camera the gaze target is put at when it is created.
     """
 
+    remembers_face: bool = False
+    """
+    Whether the robot meets the person: the largest face in view is remembered as
+    theirs, so it is followed by :attr:`person_name` from then on, see
+    :attr:`~coraplex.face_tracking.FaceTrackingTask.remembers_face`.
+    """
+
     def create_steps(self) -> list[StatechartNode]:
         gaze_target = self.gaze_target()
         return [
@@ -230,6 +237,7 @@ class FollowFaceAction(Perceives, ParallelAction):
                 robot=self.robot,
                 gaze_target=gaze_target,
                 duration=self.duration,
+                remembers_face=self.remembers_face,
                 answered_by=self.perception_source,
             ),
             LookAtAction(look_target=Pose(reference_frame=gaze_target)),

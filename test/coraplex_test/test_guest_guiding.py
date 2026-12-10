@@ -25,15 +25,20 @@ from coraplex.robot_plans.actions.composite.facing import (
     FaceAndLookAtAction,
     NavigateAndLookAtAction,
 )
+from coraplex.pumas_navigation import PumasPlanExecutor
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
 from coraplex.voice import RobotVoice
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.definitions import TorsoState
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import FixedConnection
+from semantic_digital_twin.world_description.world_entity import Body
 
 from .sofa_run_recording import RunRecording
 
@@ -360,6 +365,54 @@ def test_the_sofa_is_scanned_with_the_torso_low():
 
 
 @requires_hsr
+def test_the_guest_beside_the_robot_stands_clear_of_the_furniture():
+    """
+    The guest who followed the robot to the sofa stands to the robot's right, where
+    their box overlaps no furniture.
+    """
+    demonstration = GuestGuidingDemonstration()
+    world = demonstration.build_simulated_world()
+    world_T_spot = demonstration.guest_spot_at_sofa(world=world).to_np()
+    half_size = (
+        np.array(
+            [
+                demonstration.person_size.x,
+                demonstration.person_size.y,
+                demonstration.person_size.z,
+            ]
+        )
+        / 2
+    )
+    guest_lower = world_T_spot[:3, 3] - half_size
+    guest_upper = world_T_spot[:3, 3] + half_size
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    people = {human.root for human in world.get_semantic_annotations_by_type(Human)}
+    overlapped = []
+    for body in world.bodies:
+        if not body.collision or body in robot.bodies or body in people:
+            continue
+        bounds = body.collision.as_bounding_box_collection_in_frame(
+            world.root
+        ).bounding_box()
+        lower = np.array([bounds.min_x, bounds.min_y, bounds.min_z])
+        upper = np.array([bounds.max_x, bounds.max_y, bounds.max_z])
+        # Floors only touch the guest from below.
+        if upper[2] <= guest_lower[2] + 0.01:
+            continue
+        if np.all(guest_lower < upper) and np.all(guest_upper > lower):
+            overlapped.append(body.name.name)
+    robot_T_spot = (
+        np.linalg.inv(
+            demonstration.scanning_pose(world=world).homogeneous_matrix.to_np()
+        )
+        @ world_T_spot
+    )
+
+    assert overlapped == []
+    assert robot_T_spot[1, 3] < 0
+
+
+@requires_hsr
 def test_the_robot_starts_facing_the_first_guest():
     """
     The robot starts where it greets the guests, its base facing the guest at the head
@@ -470,7 +523,9 @@ def test_the_face_is_followed_until_the_conversation_ended():
     demonstration.talk_to_guest(
         world=world,
         guest_number=1,
-        world_T_guest=demonstration.queue_place(world=world, index=0),
+        look_target=demonstration.guest_look_target(
+            world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
+        ),
         conversation=converse_for_three_runs,
     )
 
@@ -499,7 +554,10 @@ def test_what_the_conversation_raised_is_raised():
         demonstration.talk_to_guest(
             world=world,
             guest_number=1,
-            world_T_guest=demonstration.queue_place(world=world, index=0),
+            look_target=demonstration.guest_look_target(
+                world=world,
+                world_T_guest=demonstration.queue_place(world=world, index=0),
+            ),
             conversation=fail,
         )
 
@@ -580,3 +638,139 @@ def test_a_look_names_every_seat_free_or_taken():
     assert look.describe() == (
         f"{seat_name(SofaSeat.LEFT)} taken, {seat_name(SofaSeat.RIGHT)} free"
     )
+
+
+# %% on the real robot
+
+
+def real_world_of(*, demonstration: GuestGuidingDemonstration) -> World:
+    """
+    :param demonstration: A demonstration of the real robot.
+    :return: A world rooted in a map frame, holding the scene of ``demonstration`` at
+        its :attr:`~GuestGuidingDemonstration.map_T_scene`, as a real run merges it
+        into the world the controller serves.
+    """
+    world = World()
+    with world.modify_world():
+        world.add_kinematic_structure_entity(Body(name=PrefixedName("map")))
+    scene = demonstration.build_scene()
+    world.merge_world(
+        scene,
+        root_connection=FixedConnection(
+            parent=world.root,
+            child=scene.root,
+            parent_T_connection_expression=demonstration.map_T_scene,
+        ),
+    )
+    return world
+
+
+@pytest.fixture
+def real_demonstration() -> GuestGuidingDemonstration:
+    """
+    :return: The demonstration of the real robot, with the kitchen placed in the map
+        away from its origin.
+    """
+    return GuestGuidingDemonstration(
+        executor_type=PumasPlanExecutor,
+        map_T_scene=HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=0.44, y=0.14, yaw=-0.058
+        ),
+    )
+
+
+def test_a_real_run_puts_no_guest_boxes_into_the_scene(real_demonstration):
+    """
+    On the real robot the guests are people, so the scene holds no boxes for them.
+    """
+    world = real_world_of(demonstration=real_demonstration)
+
+    assert world.get_semantic_annotations_by_type(Human) == []
+
+
+@requires_hsr
+def test_the_door_lies_where_the_kitchen_lies_on_the_map(real_demonstration):
+    """
+    On the real robot, the place of the waiting guest and the greeting pose lie at the
+    door of the kitchen as the map places it.
+    """
+    real_world = real_world_of(demonstration=real_demonstration)
+    simulated_world = GuestGuidingDemonstration().build_simulated_world()
+    map_T_scene = real_demonstration.map_T_scene.to_np()
+
+    np.testing.assert_allclose(
+        real_demonstration.queue_place(world=real_world, index=0).to_np(),
+        map_T_scene
+        @ real_demonstration.queue_place(world=simulated_world, index=0).to_np(),
+        atol=1e-9,
+    )
+    np.testing.assert_allclose(
+        real_demonstration.greeting_pose(world=real_world).to_np(),
+        map_T_scene @ real_demonstration.greeting_pose(world=simulated_world).to_np(),
+        atol=1e-9,
+    )
+
+
+def test_the_real_robot_cannot_tell_what_a_guest_wears(real_demonstration):
+    """
+    Without a perception of clothing, the real robot notes no look for a guest, and the
+    report says only that it saw them.
+    """
+    report = GuidingReport(clock=SteppingClock(step=1.0))
+
+    report.record_sighting(
+        guest_number=1, look=real_demonstration.perceive_look(guest_number=1)
+    )
+
+    assert report.sightings[0].look is None
+    assert report.sightings[0].describe() == "saw guest 1 at the door"
+
+
+def test_the_real_robot_looks_for_a_standing_guest_at_face_height(real_demonstration):
+    """
+    On the real robot, the robot looks for the face of a guest standing at the door
+    :attr:`~GuestGuidingDemonstration.face_height` above the floor, not at the top of
+    the box a simulated guest is.
+    """
+    world = real_world_of(demonstration=real_demonstration)
+    world_T_guest = real_demonstration.queue_place(world=world, index=0)
+
+    look_target = real_demonstration.standing_guest_look_target(
+        world=world, world_T_guest=world_T_guest
+    )
+
+    floor_height = world_T_guest.to_np()[2, 3] - real_demonstration.person_size.z / 2
+    assert look_target.to_np()[2, 3] == pytest.approx(
+        floor_height + real_demonstration.face_height
+    )
+    assert look_target.to_np()[:2, 3] == pytest.approx(world_T_guest.to_np()[:2, 3])
+
+
+def test_the_real_robot_names_the_faces_of_this_run_apart(real_demonstration):
+    """
+    On the real robot the name of a guest's face carries the run's label, as RoboKudo
+    keeps the faces it remembered in earlier runs.
+    """
+    assert (
+        real_demonstration.face_name(guest_number=1)
+        == f"guest_1_{real_demonstration.run_label}"
+    )
+    assert GuestGuidingDemonstration().face_name(guest_number=1) == "guest_1"
+
+
+@requires_hsr
+def test_the_robot_remembers_a_guest_face_only_when_it_meets_them():
+    """
+    Only the first face following of the conversation at the door remembers the face of
+    the guest; every later one follows the face remembered there.
+    """
+    demonstration = GuidedRun.from_occupied_seats(
+        occupied_seats=[SofaSeat.RIGHT]
+    ).demonstration
+
+    assert [
+        node.remembers_face
+        for nodes in demonstration.run_nodes
+        for node in nodes
+        if isinstance(node, FollowFaceAction)
+    ] == [True, False]

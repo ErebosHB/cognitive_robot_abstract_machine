@@ -222,6 +222,19 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
     The least time between asking the perception source twice.
     """
 
+    remembers_face: bool = False
+    """
+    Whether the perception source is asked to remember the largest face in view as
+    :attr:`person_name`, as when the robot meets the person, until it reports a face of
+    that name.
+    """
+
+    face_remembered: bool = field(init=False, default=False)
+    """
+    Whether the perception source reported a face of :attr:`person_name` since the node
+    started.
+    """
+
     face_perception: FacePerception | None = field(init=False, default=None)
     """
     The source reporting the faces, resolved during :meth:`set_up`.
@@ -275,6 +288,7 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
         self._pending_reports = None
         self._tick_count = 0
         self._next_query_time = timedelta()
+        self.face_remembered = False
 
     def on_tick(self) -> ObservationStateValue | None:
         """
@@ -286,18 +300,35 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
         now = timedelta(seconds=self._tick_count * self.context.require_tick_duration())
         if self._pending_reports is None and now >= self._next_query_time:
             self._next_query_time = now + self.query_period
-            self._pending_reports = self._reporting.submit(
-                self.face_perception.report_faces, world=self.robot._world
-            )
+            self._pending_reports = self._reporting.submit(self.ask_for_faces)
             if self.answered_by is PerceptionSource.WORLD_MODEL:
                 self._pending_reports.result()
         if self._pending_reports is not None and self._pending_reports.done():
-            self.tracker.update_tracks(reports=self._pending_reports.result(), time=now)
+            reports = self._pending_reports.result()
+            self.face_remembered = self.face_remembered or any(
+                report.person_name == self.person_name for report in reports
+            )
+            self.tracker.update_tracks(reports=reports, time=now)
             self._pending_reports = None
             self.move_gaze_target(time=now)
         if self.duration is not None and now >= self.duration:
             return ObservationStateValue.TRUE
         return None
+
+    def ask_for_faces(self) -> list[FaceReport]:
+        """
+        Ask the perception source for the faces in view, and to remember the largest one
+        as :attr:`person_name` while :attr:`remembers_face` asks for it and no face of
+        that name was reported yet.
+
+        :return: One report per face in view.
+        """
+        world = self.robot._world
+        if self.remembers_face and not self.face_remembered:
+            return self.face_perception.remember_face(
+                world=world, person_name=self.person_name
+            )
+        return self.face_perception.report_faces(world=world)
 
     def move_gaze_target(self, *, time: timedelta) -> None:
         """

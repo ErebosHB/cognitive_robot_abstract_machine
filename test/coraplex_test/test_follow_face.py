@@ -7,6 +7,7 @@ from __future__ import annotations
 # %% imports
 
 import time
+from dataclasses import dataclass, field
 from datetime import timedelta
 
 import numpy as np
@@ -31,6 +32,7 @@ from semantic_digital_twin.world_description.geometry import Scale
 from semantic_digital_twin.world_description.world_entity import Body
 
 from coraplex.face_tracking import FaceTrackingTask
+from coraplex.perception import FacePerception, FaceReport
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from ..plan_running import expand, robot_extensions, run_plan
@@ -147,6 +149,98 @@ def test_following_the_same_person_again_looks_at_the_same_gaze_target(
         for node in action.descendants
         if isinstance(node, FaceTrackingTask)
     ] == [world.get_body_by_name("alice_gaze_target")] * 2
+
+
+# %% remembering the face of a person the robot meets
+
+
+@dataclass(kw_only=True)
+class RecordingFacePerception(FacePerception):
+    """
+    Reports no face, recording for each question whom it was asked to remember.
+    """
+
+    remembered_names: list[str | None] = field(default_factory=list)
+    """
+    The name each question asked to remember a face as, None for a question that only
+    asked for the faces in view.
+    """
+
+    def report_faces(self, *, world: World) -> list[FaceReport]:
+        self.remembered_names.append(None)
+        return []
+
+    def remember_face(self, *, world: World, person_name: str) -> list[FaceReport]:
+        self.remembered_names.append(person_name)
+        return []
+
+
+def tracking_of(*, action: FollowFaceAction, robot: HSRB) -> FaceTrackingTask:
+    """
+    :return: The tracking of ``action``, once expanded for ``robot``.
+    """
+    expand(action, robot_extensions(robot))
+    [tracking] = [
+        node for node in action.descendants if isinstance(node, FaceTrackingTask)
+    ]
+    return tracking
+
+
+def test_a_met_face_is_remembered_until_it_is_reported_by_its_name(
+    hsr_facing_the_sofa,
+):
+    """
+    Meeting a person, the robot asks to remember the face in view as theirs until a face
+    of that name is reported, and then only asks for the faces.
+    """
+    world, robot = hsr_facing_the_sofa
+    tracking = tracking_of(
+        action=FollowFaceAction(person_name="alice", remembers_face=True), robot=robot
+    )
+    perception = RecordingFacePerception()
+    tracking.face_perception = perception
+
+    tracking.ask_for_faces()
+    tracking.ask_for_faces()
+    tracking.face_remembered = True
+    tracking.ask_for_faces()
+
+    assert perception.remembered_names == ["alice", "alice", None]
+
+
+def test_following_a_known_face_remembers_nothing(hsr_facing_the_sofa):
+    """
+    Following the face of a person met before only asks for the faces in view.
+    """
+    world, robot = hsr_facing_the_sofa
+    tracking = tracking_of(action=FollowFaceAction(person_name="alice"), robot=robot)
+    perception = RecordingFacePerception()
+    tracking.face_perception = perception
+
+    tracking.ask_for_faces()
+
+    assert perception.remembered_names == [None]
+
+
+def test_the_face_counts_as_remembered_once_it_is_reported_by_its_name(
+    hsr_facing_the_sofa,
+):
+    """
+    Following a person met in the world model, their face is reported by their name, so
+    it counts as remembered.
+    """
+    world, robot = hsr_facing_the_sofa
+    seat_person(world, "alice", SofaSeat.LEFT)
+    action = FollowFaceAction(
+        person_name="alice", duration=timedelta(seconds=1), remembers_face=True
+    )
+
+    run_plan(action, robot_extensions(robot))
+
+    [tracking] = [
+        node for node in action.descendants if isinstance(node, FaceTrackingTask)
+    ]
+    assert tracking.face_remembered
 
 
 # %% following in simulation
