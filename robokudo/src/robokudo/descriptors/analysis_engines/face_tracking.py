@@ -12,6 +12,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from typing_extensions import TYPE_CHECKING
+
 from robokudo.analysis_engine import AnalysisEngineInterface
 from robokudo.annotators.cluster_position import ClusterPositionAnnotator
 from robokudo.annotators.collection_reader import CollectionReaderAnnotator
@@ -32,6 +34,9 @@ from robokudo.descriptors.factories.cr_descriptor_factory import (
 )
 from robokudo.idioms import pipeline_init
 from robokudo.pipeline import Pipeline
+
+if TYPE_CHECKING:
+    from py_trees.behaviour import Behaviour
 
 # %% analysis engine
 
@@ -70,10 +75,6 @@ class AnalysisEngine(AnalysisEngineInterface):
         hsr_config = CollectionReaderDescriptorFactory.create_descriptor(
             HsrRos2CameraConfig.registry_name
         )
-        face_descriptor = FaceAnnotator.Descriptor()
-        face_descriptor.parameters.known_faces = KnownFaces(
-            directory=self.face_directory
-        )
 
         seq = Pipeline("FaceTrackingPipeline")
         seq.add_children(
@@ -82,12 +83,25 @@ class AnalysisEngine(AnalysisEngineInterface):
                 QueryAnnotator(),
                 CollectionReaderAnnotator(descriptor=hsr_config),
                 ImagePreprocessorAnnotator("ImagePreprocessor"),
-                FaceDetector(),
-                ClusterPositionAnnotator(),
-                FaceLearningAnnotator(descriptor=face_descriptor),
-                FaceIdentificationAnnotator(descriptor=face_descriptor),
-                FaceQueryAnswerAnnotator(),
+                *self.face_behaviours(),
                 ActionServerCheck(),
             ]
         )
         return seq
+
+    def face_behaviours(self) -> list[Behaviour]:
+        """
+        :return: The behaviours that detect and locate the faces in the camera image,
+            remember and identify them and answer the query with them.
+        """
+        face_descriptor = FaceAnnotator.Descriptor()
+        face_descriptor.parameters.known_faces = KnownFaces(
+            directory=self.face_directory
+        )
+        return [
+            FaceDetector(),
+            ClusterPositionAnnotator(),
+            FaceLearningAnnotator(descriptor=face_descriptor),
+            FaceIdentificationAnnotator(descriptor=face_descriptor),
+            FaceQueryAnswerAnnotator(),
+        ]
