@@ -9,12 +9,14 @@ sends the nodes it chose instead.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from datetime import timedelta
 
 import pytest
 from typing_extensions import Callable
 
-from coraplex import perception
+from coraplex import face_tracking, perception
 from coraplex.datastructures.enums import DetectionTechnique
+from coraplex.face_tracking import FaceTrackingTask
 from coraplex.datastructures.trajectory import PoseTrajectory
 from coraplex.perception import (
     SeatPerceptionTask,
@@ -49,6 +51,7 @@ from coraplex.robot_plans.actions.composite.transporting import (
 )
 from coraplex.robot_plans.actions.core.container import CloseAction, OpenAction
 from coraplex.robot_plans.actions.core.misc import (
+    FollowFaceAction,
     DetectAction,
     DetectSeatsAction,
     MoveToReach,
@@ -112,6 +115,8 @@ from semantic_digital_twin.world_description.geometry import (
     VolumetricBoundingBox,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world_description.connections import Connection6DoF
 from semantic_digital_twin.world_description.world_entity import Body, Region
 
 from ..test_designator.test_multi_robot_action_designator import _handle_annotation
@@ -195,6 +200,21 @@ def _whole_scene(world: World) -> VolumetricBoundingBox:
         max_y=10,
         max_z=10,
     )
+
+
+def _gaze_target(world: World) -> Body:
+    """
+    :return: A body that can be moved to a face, added to ``world``.
+    """
+    gaze_target = Body(name=PrefixedName("alice_gaze_target"))
+    with world.modify_world():
+        world.add_kinematic_structure_entity(gaze_target)
+        world.add_connection(
+            Connection6DoF.create_with_dofs(
+                world=world, parent=world.root, child=gaze_target
+            )
+        )
+    return gaze_target
 
 
 def _seat_region(world: World) -> Region:
@@ -457,6 +477,24 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
                 )
             ],
         ),
+        ActionRoundTripCase(
+            FollowFaceAction,
+            lambda world: [
+                FollowFaceAction(person_name="alice", duration=timedelta(seconds=2))
+            ],
+        ),
+        ActionRoundTripCase(
+            FaceTrackingTask,
+            lambda world: [
+                FaceTrackingTask(
+                    person_name="alice",
+                    robot=_robot(world),
+                    gaze_target=_gaze_target(world),
+                    duration=timedelta(seconds=2),
+                    answered_by=PerceptionSource.WORLD_MODEL,
+                )
+            ],
+        ),
     ]
 
 
@@ -620,6 +658,9 @@ def cases() -> list[ActionRoundTripCase]:
 
 @pytest.fixture()
 def node_types_needing_a_case() -> set[type[StatechartNode]]:
+    """
+    :return: Every concrete node type of the covered modules.
+    """
     return set().union(
         *(
             concrete_node_types(package)
@@ -630,6 +671,7 @@ def node_types_needing_a_case() -> set[type[StatechartNode]]:
                 tool_based,
                 transporting,
                 perception,
+                face_tracking,
             )
         )
     )

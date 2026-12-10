@@ -91,22 +91,17 @@ class ActionServerCheck(Behaviour):
 
     def update(self) -> Status:
         """
-        Check action server state.
+        Check whether the query of this iteration is answered.
 
-        This method:
-        * Retrieves the action server from the blackboard
-        * Returns RUNNING if server is active
-        * Returns FAILURE if server not found
-        * Returns SUCCESS if server is no longer active
-
-        :return: Status based on server state
+        :return: RUNNING while the server processes that query, FAILURE without a
+            server, and SUCCESS once it is answered, even if a new query arrived.
         """
         blackboard = Blackboard()
         action_server = blackboard.get(BBIdentifier.QUERY_SERVER)
         if action_server is None:
             return Status.FAILURE
 
-        if action_server.is_active():
+        if action_server.is_processing():
             return Status.RUNNING
 
         return Status.SUCCESS
@@ -283,10 +278,9 @@ class ActionServerPresentAndDone(Behaviour):
             self.rk_logger.info("ActionServer needs to deliver exception")
             return Status.RUNNING
 
-        # If the Action Server is still processing the current goal, wait.
-        # It's the responsibility of the rest of the tree to send the goal or re-iterate without
-        # calling *this* Behavior again.
-        if action_server.is_active():
+        # If the Action Server is still processing the current goal, wait. A goal the
+        # pipeline has not taken up yet is started by this iteration instead.
+        if action_server.is_processing():
             self.rk_logger.info("ActionServer needs to finish current goal.")
             return Status.RUNNING
 
