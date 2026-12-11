@@ -941,6 +941,36 @@ def test_downward_stroke_with_its_handle_raised_cuts_through(
     assert len(plain_demonstration.fruit.pieces) == 2
 
 
+def test_downward_stroke_given_its_pieces_looks_only_at_pieces_left_of_the_fruit(
+    knife_strokes, plain_demonstration, monkeypatch
+):
+    """
+    A downward stroke given the pieces it may cut asks where a piece lies only while
+    that piece is still part of the fruit, also once a piece of it has been cut in two
+    while the knife goes down.
+    """
+    fruit = plain_demonstration.fruit
+    whole = plain_demonstration.whole_fruit
+    stroke = replace(
+        slicing_stroke(knife_strokes=knife_strokes, demonstration=plain_demonstration),
+        pieces=list(fruit.pieces),
+    )
+    blade_path = stroke.blade_path(demonstration=plain_demonstration, fruit_pose=whole)
+    next(blade_path)
+    fruit.cut(plane=stroke.plane_in(fruit_pose=whole))
+    pieces_gone = []
+    pose_of = fruit.pose_of
+
+    def pose_of_recording_pieces_gone(*, piece: Any) -> Any:
+        if piece not in fruit.pieces:
+            pieces_gone.append(piece)
+        return pose_of(piece=piece)
+
+    monkeypatch.setattr(fruit, "pose_of", pose_of_recording_pieces_gone)
+    next(blade_path)
+    assert pieces_gone == []
+
+
 def test_downward_stroke_holds_the_knife_by_its_handle_side(
     knife_strokes, plain_demonstration
 ):
@@ -6186,6 +6216,47 @@ def tracy_run_named(*, request: pytest.FixtureRequest, name: str) -> TracyRun:
     return value if isinstance(value, TracyRun) else value.run
 
 
+def test_planners_avocado_is_a_box_round_each_piece_where_it_lies(
+    tracy_pit_removal_run, studio
+):
+    """
+    Once the avocado is halved, opened and its pit taken out, the planner's avocado is
+    a box round each of its pieces, standing where the piece lies.
+    """
+    demonstration = tracy_pit_removal_run.run.demonstration
+    demonstration.sync_planner()
+    world = demonstration.planner.world
+    avocado = world.get_body_by_name(name=studio.SceneName.AVOCADO)
+    world_T_avocado = world.compute_forward_kinematics_np(root=world.root, tip=avocado)
+    boxes = [
+        (
+            world_T_avocado @ shape.origin.to_np(),
+            np.array([shape.scale.x, shape.scale.y, shape.scale.z]),
+        )
+        for shape in avocado.collision.shapes
+    ]
+    expected = []
+    for piece in demonstration.fruit.pieces:
+        low, high = piece.outline.bounds
+        middle = np.eye(4)
+        middle[:3, 3] = (low + high) / 2
+        expected.append(
+            (
+                demonstration.in_tracys_world(
+                    transformation=demonstration.fruit.pose_of(
+                        piece=piece
+                    ).transformation()
+                    @ middle
+                ),
+                high - low,
+            )
+        )
+    assert len(boxes) == len(expected)
+    for (pose, size), (expected_pose, expected_size) in zip(boxes, expected):
+        assert pose == pytest.approx(expected_pose, abs=1e-9)
+        assert size == pytest.approx(expected_size, abs=1e-9)
+
+
 def test_tracy_sets_the_upper_half_down_beside_the_lower_one(tracy_pit_removal_run):
     """
     Tracy twists the upper half off and sets it down on the board where the lower half
@@ -6485,6 +6556,51 @@ def test_tracys_arms_keep_out_of_the_board_and_the_table_all_through(
         )
         for surface in surfaces
     }
+    assert (
+        bodies_reaching_into_each_other(
+            tracy_run=tracy_run, world=world, tracy=tracy, checks=checks
+        )
+        == set()
+    )
+
+
+@tracy_runs()
+def test_tracys_knife_keeps_out_of_its_table_all_through(
+    request, tracy_run_name, studio
+):
+    """
+    The knife in Tracy's right hand never reaches into Tracy's table under the board,
+    all through the run.
+    """
+    tracy_run = tracy_run_named(request=request, name=tracy_run_name)
+    world = deepcopy(tracy_run.demonstration.planner.world)
+    tracy = world.get_semantic_annotations_by_type(semantic_annotation_type=Tracy)[0]
+    checks = {
+        CollisionCheck.create_and_validate(
+            body_a=world.get_body_by_name(name=studio.SceneName.KNIFE),
+            body_b=tracy.table.root,
+            distance=0.0,
+        )
+    }
+    assert (
+        bodies_reaching_into_each_other(
+            tracy_run=tracy_run, world=world, tracy=tracy, checks=checks
+        )
+        == set()
+    )
+
+
+def bodies_reaching_into_each_other(
+    *, tracy_run: TracyRun, world: World, tracy: Tracy, checks: set[CollisionCheck]
+) -> set[tuple[str, str]]:
+    """
+    :param tracy_run: A run of one of Tracy's demonstrations.
+    :param world: A copy of the planner's world of that run.
+    :param tracy: Tracy in that world.
+    :param checks: Checks between bodies of that world.
+    :return: The names of the checked bodies that reached into each other with Tracy's
+        arms where they were at some step the run recorded.
+    """
     assert len(tracy_run.arm_positions) > 0
     reaching_in = set()
     for knife_arm_positions, holding_arm_positions in tracy_run.arm_positions:
@@ -6503,7 +6619,7 @@ def test_tracys_arms_keep_out_of_the_board_and_the_table_all_through(
             for contact in contacts
             if contact.distance < 0.0
         }
-    assert reaching_in == set()
+    return reaching_in
 
 
 @tracy_runs()

@@ -236,7 +236,11 @@ class DownwardStroke(KnifeStroke):
                 points=fruit.section_outline(
                     plane=plane,
                     materials=fruit.uncuttable,
-                    pieces=self.pieces_to_cut(fruit=fruit),
+                    pieces=[
+                        piece
+                        for piece in self.pieces_to_cut(fruit=fruit)
+                        if piece in fruit.pieces
+                    ],
                 ),
             )
             if room < step_length:

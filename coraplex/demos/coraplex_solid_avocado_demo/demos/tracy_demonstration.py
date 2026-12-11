@@ -16,12 +16,16 @@ import trimesh
 from fruit.cutting import BodyPose, FruitPiece
 from fruit.knife_strokes import BladePose, OutlineCircuit
 from scipy.spatial.transform import Rotation
+from krrood_spatial_math.spatial_types import (
+    HomogeneousTransformationMatrix3Dimensional,
+)
 from semantic_digital_twin.adapters.package_resolver import CompositePathResolver
 from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.collision_checking.collision_matrix import CollisionMatrix
 from semantic_digital_twin.datastructures.definitions import StaticJointState
 from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.robots.tracy import Tracy
+from semantic_digital_twin.world_description.geometry import Box, Mesh, Scale
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     KinematicStructureEntity,
@@ -373,7 +377,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     arm_clearance_checks: CollisionMatrix = field(init=False)
     """
     The checks in :attr:`planner`'s world whether a link of Tracy's arms, short of what
-    its hands hold, reaches into the board or Tracy's table.
+    its hands hold, reaches into the board or Tracy's table, or what they hold into the
+    table.
     """
 
     planned_avocado: BodyPose = field(init=False)
@@ -405,11 +410,13 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         )
         super().__post_init__()
         self.planner = self.planner_at_the_board()
+        table = self.planner.robot.table.root
         self.arm_clearance_checks = self.planner.arm_clearance_checks(
             obstacles=[
                 self.planner.world.get_body_by_name(name=SceneName.BOARD),
-                self.planner.robot.table.root,
-            ]
+                table,
+            ],
+            held_obstacles=[table],
         )
 
     def tracy_at_the_board(self) -> RobotInScene:
@@ -461,7 +468,7 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     def planner_at_the_board(self) -> MotionPlanner:
         """
         :return: A planner in a copy of Tracy's world, with boxes round the board and
-            the avocado and round the knife in Tracy's right hand.
+            the avocado, and the knife in Tracy's right hand.
         """
         planner = MotionPlanner(world=deepcopy(self.robot.world))
         world_T_scene = np.linalg.inv(self.robot.placement)
@@ -473,23 +480,19 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             parent_T_obstacle=world_T_scene @ board,
             size=self.board_size,
         )
-        low, high = self.fruit.pieces[0].outline.bounds
+        avocado = self.piece_box(piece=self.fruit.pieces[0])
         planner.add_movable_obstacle(
             name=SceneName.AVOCADO,
-            world_T_obstacle=self.avocado_box_pose(),
-            size=tuple(high - low),
+            world_T_obstacle=avocado.origin.to_np(),
+            size=(avocado.scale.x, avocado.scale.y, avocado.scale.z),
         )
-        knife_bounds = np.vstack(
-            [shape.surface.bounds for shape in self.knife.shapes()]
-        )
-        low, high = knife_bounds.min(axis=0), knife_bounds.max(axis=0)
-        knife = np.eye(4)
-        knife[:3, 3] = (low + high) / 2
         planner.attach_to_hand(
             arm=planner.robot.right_arm,
             name=SceneName.KNIFE,
-            tool_T_obstacle=np.linalg.inv(self.knife_arm.held.tip_in_body) @ knife,
-            size=tuple(high - low),
+            tool_T_held=np.linalg.inv(self.knife_arm.held.tip_in_body),
+            shapes=[
+                Mesh.from_trimesh(mesh=shape.surface) for shape in self.knife.shapes()
+            ],
         )
         return planner
 
@@ -566,14 +569,16 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def sync_planner(self) -> None:
         """
-        Put the planner's arms where Tracy's are and its box round the avocado where the
-        avocado is.
+        Put the planner's arms where Tracy's are, and its avocado, a box round each
+        piece of the avocado, where the pieces are.
         """
         planner = self.planner
         self.put_planner_arms()
-        planner.move_obstacle(
-            obstacle=planner.world.get_body_by_name(name=SceneName.AVOCADO),
-            world_T_obstacle=self.avocado_box_pose(),
+        avocado = planner.world.get_body_by_name(name=SceneName.AVOCADO)
+        planner.move_obstacle(obstacle=avocado, world_T_obstacle=np.eye(4))
+        planner.reshape_obstacle(
+            obstacle=avocado,
+            shapes=[self.piece_box(piece=piece) for piece in self.fruit.pieces],
         )
 
     def put_planner_arms(self) -> None:
@@ -591,14 +596,13 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def touchable_boxes(self) -> list[Body]:
         """
-        :return: The planner's boxes round the avocado and the board, and the table
-            under them, which Tracy's hands and what they hold may touch.
+        :return: The planner's boxes round the avocado and the board, which Tracy's
+            hands and what they hold may touch; they keep clear of Tracy's table.
         """
         world = self.planner.world
         return [
             world.get_body_by_name(name=SceneName.AVOCADO),
             world.get_body_by_name(name=SceneName.BOARD),
-            self.planner.robot.table.root,
         ]
 
     def in_tracys_world(self, *, transformation: np.ndarray) -> np.ndarray:
@@ -617,19 +621,23 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :param avocado: Where the avocado is.
         """
 
-    def avocado_box_pose(self) -> np.ndarray:
+    def piece_box(self, *, piece: FruitPiece) -> Box:
         """
-        :return: The pose in Tracy's world of the middle of the box round the avocado
-            where it is, as a 4x4 homogeneous transformation.
+        :param piece: A piece of the avocado.
+        :return: The box round the piece where it is, placed in Tracy's world.
         """
-        piece = self.fruit.pieces[0]
         low, high = piece.outline.bounds
-        box = np.eye(4)
-        box[:3, 3] = (low + high) / 2
-        return (
-            np.linalg.inv(self.robot.placement)
-            @ self.fruit.pose_of(piece=piece).transformation()
-            @ box
+        middle = np.eye(4)
+        middle[:3, 3] = (low + high) / 2
+        x, y, z = high - low
+        return Box(
+            origin=HomogeneousTransformationMatrix3Dimensional(
+                data=self.in_tracys_world(
+                    transformation=self.fruit.pose_of(piece=piece).transformation()
+                    @ middle
+                )
+            ),
+            scale=Scale(x=float(x), y=float(y), z=float(z)),
         )
 
     def avocado_moved(self) -> bool:
@@ -695,7 +703,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :meth:`SolidAvocadoDemonstration.step`.
 
         :raises PoseOutOfReach: If an arm cannot reach what its hand holds.
-        :raises ArmReachesIntoObstacle: If an arm reaches into the board or the table.
+        :raises ArmReachesIntoObstacle: If an arm reaches into the board or the table,
+            or what a hand holds into the table.
         """
         self.robot.follow_held_bodies(simulation=self.simulation)
         self.put_planner_arms()

@@ -42,7 +42,7 @@ from semantic_digital_twin.world_description.connections import (
     Connection6DoF,
     FixedConnection,
 )
-from semantic_digital_twin.world_description.geometry import Box, Scale
+from semantic_digital_twin.world_description.geometry import Box, Scale, Shape
 from semantic_digital_twin.world_description.kinematic_chain import KinematicChain
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import (
@@ -233,17 +233,34 @@ class MotionPlanner:
         :return: The box's body, which touches but is never seen.
         """
         box = self.box_body(name=name, size=size)
+        self.fix_body(body=box, parent=parent, parent_T_body=parent_T_obstacle)
+        return box
+
+    def fix_body(
+        self,
+        *,
+        body: Body,
+        parent: KinematicStructureEntity,
+        parent_T_body: np.ndarray,
+    ) -> None:
+        """
+        Add a body to :attr:`world`, fixed to a frame.
+
+        :param body: The body, not yet in the world.
+        :param parent: The frame it is fixed to.
+        :param parent_T_body: The pose of the body in that frame, as a 4x4 homogeneous
+            transformation.
+        """
         with self.world.modify_world():
             self.world.add_connection(
                 connection=FixedConnection(
                     parent=parent,
-                    child=box,
+                    child=body,
                     parent_T_connection_expression=HomogeneousTransformationMatrix3Dimensional(
-                        data=parent_T_obstacle, reference_frame=parent
+                        data=parent_T_body, reference_frame=parent
                     ),
                 )
             )
-        return box
 
     def add_movable_obstacle(
         self,
@@ -281,6 +298,16 @@ class MotionPlanner:
             data=world_T_obstacle, reference_frame=self.world.root
         )
 
+    def reshape_obstacle(self, *, obstacle: Body, shapes: list[Shape]) -> None:
+        """
+        :param obstacle: A body added by :meth:`add_movable_obstacle`.
+        :param shapes: The shapes it is to touch with from now on, in its own frame.
+        """
+        with self.world.modify_world():
+            obstacle.update_shapes(
+                visual=ShapeCollection(), collision=ShapeCollection(shapes=shapes)
+            )
+
     def box_body(self, *, name: str, size: tuple[float, float, float]) -> Body:
         """
         :param name: The name of the body.
@@ -299,35 +326,35 @@ class MotionPlanner:
         *,
         arm: Arm,
         name: str,
-        tool_T_obstacle: np.ndarray,
-        size: tuple[float, float, float],
+        tool_T_held: np.ndarray,
+        shapes: list[Shape],
     ) -> Body:
         """
-        Add a box an arm's hand holds, such as a tool, which the hand may touch and
+        Add a body an arm's hand holds, such as a tool, which the hand may touch and
         every other body keeps clear of.
 
         :param arm: The arm.
-        :param name: The name of the box's body.
-        :param tool_T_obstacle: The pose of the box's middle in the frame of the hand's
-            tool, as a 4x4 homogeneous transformation.
-        :param size: Its length, width and height, in metres.
-        :return: The box's body.
+        :param name: The name of the body.
+        :param tool_T_held: The pose of the body in the frame of the hand's tool, as a
+            4x4 homogeneous transformation.
+        :param shapes: The shapes it touches with, in its own frame.
+        :return: The body, which touches but is never seen.
         """
         end_effector = arm.end_effector
-        box = self.add_obstacle(
-            name=name,
-            parent=end_effector.tool_frame,
-            parent_T_obstacle=tool_T_obstacle,
-            size=size,
+        held = Body(
+            name=PrefixedName(name=name), collision=ShapeCollection(shapes=shapes)
+        )
+        self.fix_body(
+            body=held, parent=end_effector.tool_frame, parent_T_body=tool_T_held
         )
         with self.world.modify_world():
             self.world.collision_manager.add_ignore_collision_rule(
                 rule=AllowCollisionBetweenGroups(
-                    body_group_a=[box],
+                    body_group_a=[held],
                     body_group_b=list(end_effector.bodies_with_collision),
                 )
             )
-        return box
+        return held
 
     def set_joint_positions(self, *, arm: Arm, joint_positions: np.ndarray) -> None:
         """
@@ -370,11 +397,16 @@ class MotionPlanner:
 
     # %% keeping the arms clear
 
-    def arm_clearance_checks(self, *, obstacles: list[Body]) -> CollisionMatrix:
+    def arm_clearance_checks(
+        self, *, obstacles: list[Body], held_obstacles: list[Body]
+    ) -> CollisionMatrix:
         """
         :param obstacles: Bodies of :attr:`world` the robot's arms are to keep out of.
+        :param held_obstacles: Bodies of :attr:`world` what the robot's hands hold is to
+            keep out of.
         :return: The checks whether a link of one of the robot's arms, short of what its
-            hand holds, reaches into one of the obstacles.
+            hand holds, reaches into one of the obstacles, or what it holds into one of
+            the held obstacles.
         """
         checks = set()
         for arm in self.arms:
@@ -386,8 +418,7 @@ class MotionPlanner:
                     body_a=link, body_b=obstacle, distance=0.0
                 )
                 for link in self.arm_bodies(arm=arm)
-                if link not in held
-                for obstacle in obstacles
+                for obstacle in (held_obstacles if link in held else obstacles)
             }
         return CollisionMatrix(collision_checks=checks)
 
@@ -395,7 +426,8 @@ class MotionPlanner:
         """
         :param checks: Checks of :meth:`arm_clearance_checks`.
         :raises ArmReachesIntoObstacle: If, where the robot stands in :attr:`world`, a
-            link of one of its arms reaches into one of the checks' obstacles.
+            link of one of its arms or what its hand holds reaches into one of the
+            checks' obstacles.
         """
         reaching = [
             contact

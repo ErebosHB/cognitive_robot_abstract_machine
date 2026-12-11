@@ -198,7 +198,7 @@ The demonstrations are short examples, each showing one thing once:
 | `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
 | `tracy_dicing_demo.py` | Tracy opens the avocado and dices the upper half with straight cuts down, crosswise. | 150 s |
-| `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 327 s |
+| `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 371 s |
 | `tracy_knife_peeling_demo.py` | Tracy picks the avocado up lengthwise by its base and peels it in the air like an apple, one strip per stroke, turning it between strips. | 153 s |
 | `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
 | `tracy_bruising_demo.py` | Tracy grips an overripe avocado too hard, halves and opens it; the bruises show brown on the cut faces. | 103 s |
@@ -233,14 +233,15 @@ hand starts that joint turned to leave it room.
 The motions between are planned with `giskardpy` before the scene is shown
 (`demos/motion_planning.py`): the left hand onto the avocado, the knife to 10 cm from
 where it comes in, and the left hand back. The plans avoid collisions with Tracy itself,
-its table, and boxes round the board, the avocado and the knife, and they keep the
-arms 2 cm apart. The knife glides the last 10 cm in and out straight. While its hand
-holds something, an arm follows it by inverse kinematics (`demos/robot_in_scene.py`),
-within a micrometre. Where a motion has to touch something, such as the avocado, only
-what the hand holds may touch it, or the hand itself while it holds nothing; the rest
-of the arm keeps clear, the board included. Every step checks Tracy's arms against the
-board and its table, and a demo stops with `ArmReachesIntoObstacle` where a link short
-of what a hand holds would go into them, planned or not.
+its table, the knife's blade and handle, a box round the board and a box round each
+piece of the avocado where it lies, and they keep the arms 2 cm apart. The knife glides
+the last 10 cm in and out straight. While its hand holds something, an arm follows it
+by inverse kinematics (`demos/robot_in_scene.py`), within a micrometre. Where a motion
+has to touch something, such as the avocado or the board, only what the hand holds may
+touch it, or the hand itself while it holds nothing; the rest of the arm keeps clear,
+the board included, and nothing touches the table. Every step checks Tracy's arms
+against the board and its table, and the knife against the table, and a demo stops
+with `ArmReachesIntoObstacle` where one would go into them, planned or not.
 
 The left gripper closes 2 mm narrower than the piece it takes is wide where its pads
 first touch it, worked out with the pads where they swing to as they close, so they

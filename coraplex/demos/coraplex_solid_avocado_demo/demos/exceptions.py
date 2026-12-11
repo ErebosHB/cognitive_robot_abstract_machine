@@ -134,13 +134,13 @@ class PoseOutOfReach(DataclassException):
 @dataclass(kw_only=True)
 class ArmReachesIntoObstacle(DataclassException):
     """
-    Raised when a link of a robot's arm, short of what its hand holds, is led into
-    something it must keep out of.
+    Raised when a link of a robot's arm, or what its hand holds, is led into something
+    it must keep out of.
     """
 
     link_names: list[str]
     """
-    The names of the arm links reaching in.
+    The names of the arm links, or of what the hand holds, reaching in.
     """
 
     obstacle_names: list[str]
