@@ -25,6 +25,10 @@ from giskardpy.motion_statechart.weights import DefaultWeights
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
+from semantic_digital_twin.collision_checking.collision_matrix import (
+    CollisionCheck,
+    CollisionMatrix,
+)
 from semantic_digital_twin.collision_checking.collision_rules import (
     AllowCollisionBetweenGroups,
     AvoidCollisionBetweenGroups,
@@ -45,6 +49,8 @@ from semantic_digital_twin.world_description.world_entity import (
     Body,
     KinematicStructureEntity,
 )
+
+from demos.exceptions import ArmReachesIntoObstacle
 
 # %% a planned motion
 
@@ -346,6 +352,70 @@ class MotionPlanner:
             if isinstance(entity, Body) and entity.collision.shapes
         ]
 
+    def touching_bodies(self, *, arm: Arm) -> list[Body]:
+        """
+        :param arm: An arm of the robot.
+        :return: The bodies the arm touches its work with: what its hand holds, or the
+            hand itself while it holds nothing.
+        """
+        end_effector = arm.end_effector
+        held = [
+            entity
+            for entity in self.world.get_kinematic_structure_entities_of_branch(
+                root=end_effector.tool_frame
+            )
+            if isinstance(entity, Body) and entity.collision.shapes
+        ]
+        return held or list(end_effector.bodies_with_collision)
+
+    # %% keeping the arms clear
+
+    def arm_clearance_checks(self, *, obstacles: list[Body]) -> CollisionMatrix:
+        """
+        :param obstacles: Bodies of :attr:`world` the robot's arms are to keep out of.
+        :return: The checks whether a link of one of the robot's arms, short of what its
+            hand holds, reaches into one of the obstacles.
+        """
+        checks = set()
+        for arm in self.arms:
+            held = self.world.get_kinematic_structure_entities_of_branch(
+                root=arm.end_effector.tool_frame
+            )
+            checks |= {
+                CollisionCheck.create_and_validate(
+                    body_a=link, body_b=obstacle, distance=0.0
+                )
+                for link in self.arm_bodies(arm=arm)
+                if link not in held
+                for obstacle in obstacles
+            }
+        return CollisionMatrix(collision_checks=checks)
+
+    def check_arms_clear(self, *, checks: CollisionMatrix) -> None:
+        """
+        :param checks: Checks of :meth:`arm_clearance_checks`.
+        :raises ArmReachesIntoObstacle: If, where the robot stands in :attr:`world`, a
+            link of one of its arms reaches into one of the checks' obstacles.
+        """
+        reaching = [
+            contact
+            for contact in self.world.collision_manager.collision_detector.check_collisions(
+                collision_matrix=checks
+            ).contacts
+            if contact.distance < 0.0
+        ]
+        if not reaching:
+            return
+        arm_links = {link for arm in self.arms for link in self.arm_bodies(arm=arm)}
+        bodies = {
+            body for contact in reaching for body in (contact.body_a, contact.body_b)
+        }
+        raise ArmReachesIntoObstacle(
+            link_names=sorted(body.name.name for body in bodies & arm_links),
+            obstacle_names=sorted(body.name.name for body in bodies - arm_links),
+            depth=-min(contact.distance for contact in reaching),
+        )
+
     # %% motions
 
     def move_to_pose(
@@ -355,7 +425,7 @@ class MotionPlanner:
         :param arm: The arm to move.
         :param pose: The pose its hand's tool frame is to reach in the world, as a 4x4
             homogeneous transformation.
-        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :param touched: Bodies :meth:`touching_bodies` may touch on the way.
         :return: The motion, after which the robot stands where it ends.
         """
         root = self.world.root
@@ -381,7 +451,7 @@ class MotionPlanner:
         :param arm: The arm to move.
         :param joint_positions: The positions its joints are to reach, from its root to
             its tip.
-        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :param touched: Bodies :meth:`touching_bodies` may touch on the way.
         :return: The motion, after which the robot stands where it ends.
         """
         return self.plan(
@@ -404,7 +474,7 @@ class MotionPlanner:
         """
         :param arm: The arm to move.
         :param goals: The tasks the motion fulfils.
-        :param touched: Bodies the arm, and what its hand holds, may touch on the way.
+        :param touched: Bodies :meth:`touching_bodies` may touch on the way.
         :return: The motion fulfilling the tasks as far as the robot gets without
             touching anything else, keeping its other arms still and at least
             :attr:`arm_clearance` from them, after which the robot stands where it ends.
@@ -422,7 +492,9 @@ class MotionPlanner:
         ]
         if touched:
             rules.append(
-                AllowCollisionBetweenGroups(body_group_a=moved, body_group_b=touched)
+                AllowCollisionBetweenGroups(
+                    body_group_a=self.touching_bodies(arm=arm), body_group_b=touched
+                )
             )
         recorder = JointTrajectoryRecorder(arm=arm)
         executor = StatechartExecutor(

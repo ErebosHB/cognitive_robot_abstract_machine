@@ -1,7 +1,8 @@
 """
-Tracy halves the solid avocado with both hands, opens it and peels the upper half with
-the knife: it runs the knife's tip round between skin and flesh while its left hand
-turns the half, then lifts the skin off the flesh.
+Tracy picks the whole solid avocado up lengthwise by its base with its left hand and
+peels it in the air with the knife, as an apple is peeled: each stroke goes from the
+stem towards the hand just under the skin and takes one strip off, and the hand's wrist
+turns the avocado on between strips until it has gone once round.
 """
 
 from __future__ import annotations
@@ -9,232 +10,347 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from fruit.cutting import CuttingPlane, FruitPiece
+from fruit.cutting import BodyPose, CuttingPlane, FruitPiece
 from fruit.fruit_material import FruitMaterial
-from fruit.knife_strokes import BladePose, OutlineCircuit
+from fruit.knife_strokes import BladePose, PeelingStroke
 
+from demos.solid_avocado_demonstration import CutOff
 from demos.studio import SceneName
-from demos.tracy_demonstration import AvocadoTurn
-from demos.tracy_opening_demo import TracyOpeningDemonstration
-
-# %% the knife's tip round the rim
-
-
-@dataclass(kw_only=True)
-class PeelingTurn(AvocadoTurn):
-    """
-    A half lying cut face down turned once round under the knife, the knife's tip
-    running round between the half's skin and its flesh, its handle leaning away from
-    the half and its edge facing the flesh that comes towards it.
-    """
-
-    tip_distance: float
-    """
-    How far the knife's tip is from the middle of its cutting edge, in metres.
-    """
-
-    lean: float
-    """
-    How far the knife's handle leans away from the half, from upright, in radians.
-    """
-
-    def circuit_pose(self, *, direction: np.ndarray, distance: float) -> BladePose:
-        along_edge = (
-            np.cos(self.lean) * np.array([0.0, 0.0, -1.0])
-            - np.sin(self.lean) * direction
-        )
-        tip = self.circuit.centre + distance * direction
-        return BladePose(
-            edge=tip - self.tip_distance * along_edge,
-            along_edge=along_edge,
-            into_blade=np.cross(direction, self.circuit.normal),
-        )
-
+from demos.tracy_cutting_demo import TracyCuttingDemonstration
 
 # %% the demonstration
 
 
 @dataclass(kw_only=True)
-class TracyKnifePeelingDemonstration(TracyOpeningDemonstration):
+class TracyKnifePeelingDemonstration(TracyCuttingDemonstration):
     """
-    Tracy halves and opens the avocado, presses the upper half, cut face down, onto the
-    board with its left hand and turns it once round while the knife's tip runs round
-    between skin and flesh, then lifts the loosened skin off the flesh and lays it
-    aside.
-    """
-
-    peel_height: float = 0.004
-    """
-    How high above the board the knife's tip runs round, in metres.
+    Tracy grips the avocado lengthwise by its base, which sticks out over the board's
+    edge, lifts it, peels a strip off with each stroke of the knife and turns it about
+    its long axis between strokes until it has gone once round, then sets it back down.
     """
 
-    knife_side: np.ndarray = field(default_factory=lambda: np.array([0.0, -1.0, 0.0]))
+    avocado_heading: float = -np.pi / 2
     """
-    The level direction from the half's middle to where the knife's tip runs round, on
-    Tracy's right, away from its left arm.
-    """
-
-    knife_lean: float = 0.4
-    """
-    How far the knife's handle leans away from the half, from upright, in radians.
+    How far the avocado lying on its side is turned about the vertical from lying along
+    the board's length, in radians: its stem points towards the knife arm and its base
+    towards the left hand.
     """
 
-    turning_axis: np.ndarray = field(default_factory=lambda: np.array([0.0, 0.0, -1.0]))
+    base_overhang: float = 0.04
     """
-    The axis the half turns about: turning clockwise seen from above, the knife's edge
-    faces away from Tracy, so its right hand holds the leaning handle from outside and
-    below, away from the left arm.
+    How far the avocado's base sticks out over the board's edge as it lies there, in
+    metres, so the left gripper, thicker than the avocado is high, can grip it
+    lengthwise.
     """
 
-    skin_set_aside: np.ndarray = field(
-        default_factory=lambda: np.array([0.1, 0.0, 0.0])
+    holding_distance: float = 0.012
+    """
+    How far along the avocado's long axis from its base the left hand holds it, in
+    metres.
+    """
+
+    grip_approach: float = 0.05
+    """
+    How far back along the avocado's long axis from where it grips the avocado the left
+    hand comes in from, in metres.
+    """
+
+    peeling_offset: np.ndarray = field(
+        default_factory=lambda: np.array([0.25, 0.1, 0.2])
     )
     """
-    How far Tracy lays the skin aside from where it lifts it off, in metres.
+    How far the left hand carries the avocado from where it picks it up, in metres;
+    measured as where Tracy's arms keep well apart and its knife arm's wrist high while
+    it peels.
+    """
+
+    strip_count: int = 12
+    """
+    How many strips the knife takes off round the avocado, each turned from the last by
+    the same angle.
+    """
+
+    strip_end: float = 0.047
+    """
+    How far along the avocado's long axis from its base the knife's pitch along the
+    flesh starts, on the hand's side, in metres.
+    """
+
+    strip_start: float = 0.104
+    """
+    How far along the avocado's long axis from its base the knife's pitch along the
+    flesh ends, on the stem's side, in metres.
+    """
+
+    flesh_taken: float = 0.001
+    """
+    How deep into the flesh a stroke goes at least, under the skin, in metres.
+    """
+
+    profile_spacing: float = 0.0005
+    """
+    The distance along the avocado's long axis between neighbouring points of the
+    flesh's outline a stroke is pitched along, in metres.
+    """
+
+    turning_speed: float = 0.3
+    """
+    How fast on average the left hand turns the avocado about its long axis, in radians
+    per second.
     """
 
     def run(self) -> None:
         """
-        Plan Tracy's motions, halve the avocado with both hands, open it and peel the
-        upper half; see :meth:`TracyOpeningDemonstration.run`.
+        Pick the avocado up, peel it once round and set it down where it lay; see
+        :meth:`TracyCuttingDemonstration.run`.
         """
-        self.plan_motions()
         with self.shown():
-            self.halve_with_both_hands()
-            self.peel_with_knife(piece=self.open_avocado())
+            self.pick_up_avocado()
+            self.move_knife_to(blade_pose=self.knife_staging())
+            # the wrist turns away from its nearer joint limit
+            turn = -np.copysign(
+                2 * np.pi / self.strip_count, self.holding_arm.joint_positions[-1]
+            )
+            for _ in range(self.strip_count):
+                self.peel_strip()
+                self.turn_avocado(angle=turn)
+            staging = self.knife_staging()
+            self.glide(
+                body_name=SceneName.KNIFE,
+                position=staging.edge,
+                quaternion=staging.quaternion(),
+                speed=self.tool_speed,
+            )
+            self.bring_knife_back()
+            self.set_held_piece_down(offset=-self.peeling_offset)
+            self.park_holding_arm()
             self.simulate(duration=self.rest_duration)
 
-    def peel_with_knife(self, *, piece: FruitPiece) -> FruitPiece:
+    def avocado_placement(self) -> BodyPose:
         """
-        Loosen the skin of a half lying cut face down with the knife's tip while the
-        left hand turns the half, bring the knife back, and lift the skin off the flesh
-        and lay it :attr:`skin_set_aside` away.
+        Differs from :meth:`AvocadoCuttingDemonstration.avocado_placement` in that the
+        avocado lies with its base :attr:`base_overhang` out over the board's edge.
+        """
+        placement = super().avocado_placement()
+        towards_base = -placement.rotation()[:, 2]
+        towards_base[2] = 0.0
+        towards_base /= np.linalg.norm(towards_base)
+        with np.errstate(divide="ignore"):
+            edge = np.min(np.array(self.board_size[:2]) / 2 / np.abs(towards_base[:2]))
+        placement.position += (
+            edge + self.base_overhang - placement.position @ towards_base
+        ) * towards_base
+        return placement
 
-        :param piece: The half.
-        :return: The skin.
+    def pick_up_avocado(self) -> None:
         """
-        fruit = self.fruit
-        turn = self.press_for_turning(piece=piece)
-        self.run_knife_round(turn=turn)
-        self.bring_knife_back()
-        skin = fruit.separate(
-            piece=fruit.piece_named(body_name=self.holding_arm.held.body_name),
-            material=FruitMaterial.SKIN,
+        Bring the open left hand in along the avocado's long axis from beyond its base,
+        close it round the avocado :attr:`holding_distance` from the base and carry the
+        avocado :attr:`peeling_offset` away.
+        """
+        piece = self.fruit.pieces[0]
+        self.turn_gripper(closure=0.0)
+        grip = self.lengthwise_grip(piece=piece)
+        before = grip.copy()
+        before[:3, 3] -= self.grip_approach * grip[:3, 2]
+        self.move_tip_to(arm=self.holding_arm, tip_pose=before)
+        grip = self.lengthwise_grip(piece=piece)
+        self.move_tip_to(arm=self.holding_arm, tip_pose=grip)
+        pose = self.fruit.pose_of(piece=piece)
+        section = piece.section(
+            plane=CuttingPlane(
+                point=np.array([0.0, 0.0, self.holding_distance]),
+                normal=np.array([0.0, 0.0, 1.0]),
+            ),
+            materials=piece.materials(),
         )
-        fruit.release(
-            pieces=[entry for entry in fruit.pieces if fruit.is_held(piece=entry)]
+        width = float(
+            np.ptp(section.outline_points() @ (pose.rotation().T @ grip[:3, 0]))
         )
-        self.show_changes()
-        self.holding_arm.held = None
-        tip = self.robot.tip_pose(arm=self.holding_arm)[:3, 3]
-        self.move_hand_to(point=tip + np.array([0.0, 0.0, self.lift_height]))
-        self.grasp(piece=skin, closing_direction=np.array([1.0, 0.0, 0.0]))
-        self.set_held_piece_down(offset=self.skin_set_aside)
-        self.park_holding_arm()
-        return skin
+        self.turn_gripper(
+            closure=self.closure_for_width(width=width - self.grip_squeeze)
+        )
+        self.hold_in_hand(piece=piece)
+        self.move_hand_to(point=grip[:3, 3] + self.peeling_offset)
 
-    def press_for_turning(self, *, piece: FruitPiece) -> PeelingTurn:
+    def withdraw_hand(self) -> None:
         """
-        Bring the left hand, pointing down, above the middle of a half lying cut face
-        down, its wrist turned back by half the turn to come, press the half onto the
-        board and hold it.
+        Draw the open left hand back along the avocado's long axis by
+        :attr:`grip_approach`, the way it came in, before lifting it as
+        :meth:`TracyDemonstration.withdraw_hand` does.
+        """
+        tip = self.robot.tip_pose(arm=self.holding_arm)
+        tip[:3, 3] -= self.grip_approach * tip[:3, 2]
+        self.move_tip_to(arm=self.holding_arm, tip_pose=tip)
+        super().withdraw_hand()
 
-        :param piece: The half.
-        :return: The turn of the half under the knife's tip from there.
+    def lengthwise_grip(self, *, piece: FruitPiece) -> np.ndarray:
+        """
+        :param piece: The whole avocado.
+        :return: The pose of the left hand's tool frame gripping the avocado where it
+            lies :attr:`holding_distance` from its base, pointing along its long axis
+            towards the stem, its fingers closing level, as a 4x4 homogeneous
+            transformation in the scene.
         """
         pose = self.fruit.pose_of(piece=piece)
-        rim = CuttingPlane(
-            point=np.array([0.0, 0.0, self.board_size[2] + self.peel_height]),
-            normal=self.turning_axis,
+        axis = pose.rotation()[:, 2]
+        closing = np.cross([0.0, 0.0, 1.0], axis)
+        closing /= np.linalg.norm(closing)
+        # the gripper reaches less far to its tool frame's +y side; that side goes down
+        if np.cross(axis, closing)[2] > 0.0:
+            closing = -closing
+        grip = np.eye(4)
+        grip[:3, :3] = np.column_stack([closing, np.cross(axis, closing), axis])
+        grip[:3, 3] = pose.position + self.holding_distance * axis
+        return grip
+
+    def held_avocado(self) -> FruitPiece:
+        """
+        :return: The piece of the avocado the left hand holds.
+        """
+        return self.fruit.piece_named(body_name=self.holding_arm.held.body_name)
+
+    # %% strips
+
+    def peeling_stroke(self) -> PeelingStroke:
+        """
+        :return: The stroke that takes the strip facing the knife arm's shoulder off the
+            avocado the left hand holds, in the frame of where it is: from the stem
+            towards the hand, pitched along the flesh between :attr:`strip_end` and
+            :attr:`strip_start` and at least :attr:`flesh_taken` under it there.
+        """
+        piece = self.held_avocado()
+        pose = self.fruit.pose_of(piece=piece)
+        kinematics = self.knife_arm.kinematics
+        shoulder = self.robot.placement @ kinematics.frame_pose(
+            frame=kinematics.arm.root, joint_positions=self.knife_arm.joint_positions
         )
-        outline = pose.to_world(
-            points=piece.section(
-                plane=rim.seen_from(pose=pose), materials={FruitMaterial.FLESH}
-            ).outline_points()
-        )
-        centre = outline.mean(axis=0)
-        top = pose.to_world(points=piece.outline.vertices)[:, 2].max()
-        arm = self.holding_arm
-        self.move_tip_to(
-            arm=arm,
-            tip_pose=self.downward_hand_pose(
-                point=np.array(
-                    [*centre[:2], top + self.fingertip_reach() + self.lift_height]
-                ),
-                closing_direction=np.array([1.0, 0.0, 0.0]),
+        towards_shoulder = shoulder[:3, 3] - pose.position
+        towards_shoulder[2] = 0.0
+        outward = pose.rotation().T @ towards_shoulder
+        outward[2] = 0.0
+        outward /= np.linalg.norm(outward)
+        section = piece.section(
+            plane=CuttingPlane(
+                point=np.zeros(3), normal=np.cross([0.0, 0.0, 1.0], outward)
             ),
+            materials={FruitMaterial.FLESH},
         )
-        wrist_turn_per_radian = self.wrist_turn_per_radian(normal=rim.normal)
-        wrist_turned_back = arm.joint_positions.copy()
-        wrist_turned_back[-1] = (
-            arm.kinematics.lower_limits[-1] + arm.kinematics.upper_limits[-1]
-        ) / 2 - (2 * np.pi + self.overturn) * wrist_turn_per_radian / 2
-        self.sync_planner()
-        self.follow(
-            arm=arm,
-            trajectory=self.planner.move_to_joint_positions(
-                arm=self.planner_arm(arm=arm),
-                joint_positions=wrist_turned_back,
-                touched=self.touchable_boxes(),
-            ),
+        along = np.arange(self.strip_end, self.strip_start, self.profile_spacing)
+        heights = section.heights_at(
+            along=np.array([0.0, 0.0, 1.0]), up=outward, distances=along
         )
-        self.move_hand_to(point=np.array([*centre[:2], top + self.fingertip_reach()]))
-        self.hold_in_hand(piece=piece)
-        return PeelingTurn(
-            demonstration=self,
-            circuit=OutlineCircuit(
-                centre=centre,
-                normal=rim.normal,
-                first_direction=self.knife_side,
-                outline=outline,
-                clearance=0.0,
-            ),
-            centre=self.robot.tip_pose(arm=arm)[:3, 3],
-            avocado_start=self.simulation.led_body_pose(body_name=piece.body_name),
-            hand_start=arm.joint_positions.copy(),
-            wrist_turn_per_radian=wrist_turn_per_radian,
-            tip_distance=self.blade.edge_length / 2,
-            lean=self.knife_lean,
+        slope = (heights[-1] - heights[0]) / (along[-1] - along[0])
+        offset = (heights - slope * along).min() - self.flesh_taken
+        normal = outward - slope * np.array([0.0, 0.0, 1.0])
+        middle = (self.strip_end + self.strip_start) / 2
+        return PeelingStroke(
+            through=(offset + slope * middle) * outward + np.array([0.0, 0.0, middle]),
+            across_blade=normal / np.linalg.norm(normal),
+            pieces=[piece],
+            towards=np.array([0.0, 0.0, -1.0]),
         )
 
-    def run_knife_round(self, *, turn: PeelingTurn) -> None:
+    def stroke_approach(self) -> BladePose:
         """
-        Bring the knife's tip down beside the half, glide it in to between skin and
-        flesh, turn the half once round under it, and glide it back out.
+        :return: Where the knife's blade waits before the stroke of
+            :meth:`peeling_stroke`: where the stroke starts, lifted off the avocado by
+            :attr:`stroke_clearance`.
+        """
+        pose = self.fruit.pose_of(piece=self.held_avocado())
+        stroke = self.peeling_stroke()
+        start = next(iter(stroke.blade_path(demonstration=self, fruit_pose=pose)))
+        return BladePose(
+            edge=start.edge
+            + self.stroke_clearance * stroke.plane_in(fruit_pose=pose).normal,
+            along_edge=start.along_edge,
+            into_blade=start.into_blade,
+        )
 
-        :param turn: The turn of the half under the knife's tip.
+    def knife_staging(self) -> BladePose:
         """
-        circuit = turn.circuit
-        rim = circuit.edge_distance(direction=circuit.first_direction)
-        start = rim + self.stroke_clearance + self.knife_staging_distance
-        self.move_knife_to(blade_pose=turn.blade_pose(angle=0.0, distance=start))
-        self.glide_knife_to(blade_pose=turn.blade_pose(angle=0.0, distance=rim))
-        step_length = self.step_length()
-        angle, distance = 0.0, rim
-        while angle < 2 * np.pi + self.overturn:
-            angle += step_length / distance
-            distance = circuit.edge_distance(direction=circuit.direction(angle=angle))
-            turn.turn_avocado(angle=angle)
-            blade_pose = turn.blade_pose(angle=angle, distance=distance)
-            self.simulation.move_led_body(
+        :return: Where the knife's planned motions to and from the avocado end:
+            :attr:`knife_staging_distance` beyond :meth:`stroke_approach`, away from the
+            avocado's stem.
+        """
+        approach = self.stroke_approach()
+        return BladePose(
+            edge=approach.edge + self.knife_staging_distance * approach.into_blade,
+            along_edge=approach.along_edge,
+            into_blade=approach.into_blade,
+        )
+
+    def peel_strip(self) -> None:
+        """
+        Glide the knife to before the stroke of :meth:`peeling_stroke`, make the stroke,
+        lift the knife off the avocado by :attr:`stroke_clearance` and glide it back to
+        where it waited, clear of the left hand.
+        """
+        approach = self.stroke_approach()
+        self.whole_fruit = self.fruit.pose_of(piece=self.held_avocado())
+        stroke = self.peeling_stroke()
+        start = next(
+            iter(stroke.blade_path(demonstration=self, fruit_pose=self.whole_fruit))
+        )
+        for blade_pose in (approach, start):
+            self.glide(
                 body_name=SceneName.KNIFE,
                 position=blade_pose.edge,
                 quaternion=blade_pose.quaternion(),
+                speed=self.tool_speed,
             )
-            self.step()
-        self.glide_knife_to(blade_pose=turn.blade_pose(angle=angle, distance=start))
-
-    def glide_knife_to(self, *, blade_pose: BladePose) -> None:
-        """
-        Glide the knife's blade into a pose at :attr:`stroke_speed`.
-
-        :param blade_pose: The pose, in the scene.
-        """
+        self.cut_along(stroke=stroke)
+        knife = self.simulation.led_body_pose(body_name=SceneName.KNIFE)
         self.glide(
             body_name=SceneName.KNIFE,
-            position=blade_pose.edge,
-            quaternion=blade_pose.quaternion(),
-            speed=self.stroke_speed,
+            position=knife.position
+            + self.stroke_clearance
+            * stroke.plane_in(fruit_pose=self.whole_fruit).normal,
+            quaternion=knife.quaternion,
+            speed=self.tool_speed,
+        )
+        self.glide(
+            body_name=SceneName.KNIFE,
+            position=approach.edge,
+            quaternion=approach.quaternion(),
+            speed=self.tool_speed,
+        )
+
+    def advance_knife(
+        self,
+        *,
+        blade_pose: BladePose,
+        plane: CuttingPlane,
+        pieces: list[FruitPiece],
+        materials: frozenset[FruitMaterial],
+    ) -> list[CutOff]:
+        """
+        Differs from :meth:`SolidAvocadoDemonstration.advance_knife` in that the left
+        hand holds on to the avocado, which keeps the pit, once a strip comes off it.
+        """
+        cut_off = super().advance_knife(
+            blade_pose=blade_pose, plane=plane, pieces=pieces, materials=materials
+        )
+        if cut_off:
+            self.hold_in_hand(piece=self.fruit.piece_with(material=FruitMaterial.PIT))
+        return cut_off
+
+    def turn_avocado(self, *, angle: float) -> None:
+        """
+        Turn the avocado the left hand holds about its long axis by an angle, starting
+        and stopping gently, at :attr:`turning_speed` on average.
+
+        :param angle: The angle, in radians.
+        """
+        pose = self.fruit.pose_of(piece=self.held_avocado())
+        steps = max(
+            1, round(abs(angle) / self.turning_speed / self.simulation.time_step)
+        )
+        self.turn_tip(
+            arm=self.holding_arm,
+            centre=pose.position,
+            axis=pose.rotation()[:, 2],
+            angles=angle * (1 - np.cos(np.pi * np.arange(1, steps + 1) / steps)) / 2,
         )
 
 
@@ -243,5 +359,5 @@ class TracyKnifePeelingDemonstration(TracyOpeningDemonstration):
 
 if __name__ == "__main__":
     TracyKnifePeelingDemonstration.run_from_command_line(
-        description="Let Tracy halve a solid avocado, open it and peel one half."
+        description="Let Tracy pick a solid avocado up and peel it in strips."
     )

@@ -1,11 +1,12 @@
 """
 Tracy halves the solid avocado with both hands, opens it and dices the upper half where
-it set it down, cut face down, with the knife straight down through it.
+it set it down, cut face down, with the knife's handle raised, down through it and drawn
+back along its edge.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from fruit.cutting import FruitPiece
@@ -23,6 +24,15 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
     Tracy halves and opens the avocado, then dices the upper half, held where it lies
     cut face down, first with cuts across the board's width, then across its length, and
     lets the dice go.
+    """
+
+    upper_half_set_aside: np.ndarray = field(
+        default_factory=lambda: np.array([0.03, 0.09, 0.0])
+    )
+    """
+    How far the upper half is laid aside, in metres; 3 cm farther from Tracy than
+    :attr:`SolidAvocadoDemonstration.upper_half_set_aside`, measured to keep Tracy's
+    right forearm clear of the pedestal on its table as the knife is drawn back.
     """
 
     dice_size: float = 0.016
@@ -145,19 +155,30 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
         :param point: A point of the plane of a cut, in the scene.
         :param normal: The plane's level normal, in the scene.
         :param pieces: The pieces the cut may cut.
-        :return: The knife's stroke straight down through the pieces along the plane.
+        :return: The knife's stroke down through the pieces along the plane, its handle
+            raised by :attr:`TracyDemonstration.handle_rise` and pointing towards the
+            knife arm's shoulder, so the knife is drawn back towards Tracy.
         """
         whole = self.whole_fruit
+        kinematics = self.knife_arm.kinematics
+        shoulder = self.robot.placement @ kinematics.frame_pose(
+            frame=kinematics.arm.root, joint_positions=self.knife_arm.joint_positions
+        )
+        handle_side = shoulder[:3, 3] - point
+        handle_side[2] = 0.0
         return DownwardStroke(
             through=whole.rotation().T @ (point - whole.position),
             across_blade=whole.rotation().T @ normal,
             pieces=pieces,
+            handle_rise=self.handle_rise,
+            handle_side=whole.rotation().T @ handle_side,
         )
 
     def make_dicing_cut(self, *, stroke: KnifeStroke) -> None:
         """
-        Bring the knife to where a stroke starts, make it, hold what it cut where it
-        lies, as a cook's other hand does, and lift the knife back to where it started.
+        Bring the knife to where a stroke starts, the last of the way gliding from where
+        the planned motion left it, make the stroke, hold what it cut where it lies, as
+        a cook's other hand does, and lift the knife back to where it started.
 
         :param stroke: The stroke.
         """
@@ -165,6 +186,12 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
             iter(stroke.blade_path(demonstration=self, fruit_pose=self.whole_fruit))
         )
         self.move_knife_to(blade_pose=start)
+        self.glide(
+            body_name=SceneName.KNIFE,
+            position=start.edge,
+            quaternion=start.quaternion(),
+            speed=self.tool_speed,
+        )
         self.fruit.hold(pieces=[entry.piece for entry in self.cut_along(stroke=stroke)])
         self.show_changes()
         self.glide(

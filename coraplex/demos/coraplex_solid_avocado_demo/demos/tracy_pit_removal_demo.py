@@ -9,7 +9,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.spatial.transform import Rotation
 from fruit.cutting import FruitPart, FruitPiece
 from fruit.fruit_material import FruitMaterial
 from fruit.knife_strokes import BladePose
@@ -88,7 +87,7 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
             edge=np.array([*middle[:2], top + self.strike_clearance]),
             along_edge=np.array([-1.0, 0.0, 0.0]),
             into_blade=np.array([0.0, 0.0, 1.0]),
-        )
+        ).tilted(handle_rise=self.handle_rise)
         fruit.hold(pieces=[lower])
         self.show_changes()
         self.move_knife_to(blade_pose=above)
@@ -144,26 +143,29 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
     def twist_pit_loose(self, *, pit: FruitPiece, along_edge: np.ndarray) -> None:
         """
         Turn the knife by :attr:`twist_angle` and back over :attr:`twist_duration`,
-        about the line along its edge through the pit's centre of mass, so the pit on
-        its blade turns in its hollow in the flesh.
+        about the line along its edge through the pit's centre of mass, the way that
+        lifts the knife arm's wrist, so the pit on its blade turns in its hollow in the
+        flesh while the arm keeps clear of the table.
 
         :param pit: The pit, on the knife's blade.
         :param along_edge: The direction of the knife's edge, in the scene.
         """
         arm = self.knife_arm
-        start = self.robot.tip_pose(arm=arm)
-        centre = self.simulation.centre_of_mass(body_name=pit.body_name)
         axis = along_edge / np.linalg.norm(along_edge)
+        centre = self.simulation.centre_of_mass(body_name=pit.body_name)
+        (wrist,) = self.robot.link_poses(
+            arm=arm, bodies=[arm.kinematics.arm.active_connections[-1].child]
+        )
+        lifting = np.sign(np.cross(axis, wrist.position - centre)[2]) or 1.0
         steps = max(1, round(self.twist_duration / self.simulation.time_step))
-        for step in range(1, steps + 1):
-            turn = np.eye(4)
-            turn[:3, :3] = Rotation.from_rotvec(
-                self.twist_angle * np.sin(np.pi * step / steps) * axis
-            ).as_matrix()
-            turn[:3, 3] = centre - turn[:3, :3] @ centre
-            self.robot.reach(arm=arm, simulation=self.simulation, tip_pose=turn @ start)
-            self.robot.lead_held_body(arm=arm, simulation=self.simulation)
-            self.step()
+        self.turn_tip(
+            arm=arm,
+            centre=centre,
+            axis=axis,
+            angles=lifting
+            * self.twist_angle
+            * np.sin(np.pi * np.arange(1, steps + 1) / steps),
+        )
 
 
 # %% entry point

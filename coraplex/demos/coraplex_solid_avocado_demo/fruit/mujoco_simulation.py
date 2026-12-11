@@ -115,6 +115,17 @@ class MuJoCoFruitSimulation(FruitSimulation):
     where MuJoCo's body has its frame, so that its free joint turns about it.
     """
 
+    kept_poses: dict[str, BodyPose] = field(init=False, default_factory=dict)
+    """
+    Where each held or gripped body is kept, by the body's name: it keeps its free
+    joint, but every step puts it there, at rest, until it is released.
+    """
+
+    structure_changed: bool = field(init=False, default=False)
+    """
+    Whether :attr:`spec` has changed since :attr:`model` was compiled from it.
+    """
+
     def __post_init__(self) -> None:
         """
         Bring the state's positions in line with the scene.
@@ -137,7 +148,9 @@ class MuJoCoFruitSimulation(FruitSimulation):
         are those of the new state.
         """
         step_end = self.time + self.time_step
+        self.put_kept_bodies()
         mujoco.mj_step(self.model, self.data)
+        self.put_kept_bodies()
         diverged = (
             mujoco.mjtWarning.mjWARN_BADQPOS,
             mujoco.mjtWarning.mjWARN_BADQVEL,
@@ -148,6 +161,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
         mujoco.mj_kinematics(self.model, self.data)
         mujoco.mj_comPos(self.model, self.data)
         mujoco.mj_comVel(self.model, self.data)
+
+    def put_kept_bodies(self) -> None:
+        """
+        Put every held or gripped body where it is kept, at rest.
+        """
+        for body_name, pose in self.kept_poses.items():
+            self.put_free_body(body_name=body_name, pose=pose)
 
     # %% the whole fruit
 
@@ -359,7 +379,10 @@ class MuJoCoFruitSimulation(FruitSimulation):
         quaternion = self.data.xquat[body_id].copy()
         shift = self.frame_shift(body_name=body_name, quaternion=quaternion)
         velocity = np.zeros(6)
-        if self.model.body_jntnum[body_id] and self.model.body_dofnum[body_id] == 6:
+        if (
+            self.moves_freely(body_name=body_name)
+            and self.model.body_dofnum[body_id] == 6
+        ):
             velocity = self.data.qvel[first_dof : first_dof + 6].copy()
             turning = self.data.xmat[body_id].reshape(3, 3) @ velocity[3:]
             velocity[:3] -= np.cross(turning, shift)
@@ -373,7 +396,10 @@ class MuJoCoFruitSimulation(FruitSimulation):
         return self.data.xipos[self.body_id(body_name=body_name)].copy()
 
     def moves_freely(self, *, body_name: str) -> bool:
-        return bool(self.model.body_dofnum[self.body_id(body_name=body_name)] > 0)
+        return (
+            bool(self.model.body_dofnum[self.body_id(body_name=body_name)] > 0)
+            and body_name not in self.kept_poses
+        )
 
     def body_mass(self, *, body_name: str) -> float:
         return float(self.model.body_mass[self.body_id(body_name=body_name)])
@@ -408,6 +434,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
         return int(self.model.body_mocapid[self.body_id(body_name=body_name)])
 
     def led_body_pose(self, *, body_name: str) -> BodyPose:
+        if body_name in self.kept_poses:
+            kept = self.kept_poses[body_name]
+            return BodyPose(
+                position=kept.position.copy(),
+                quaternion=kept.quaternion.copy(),
+                velocity=np.zeros(6),
+            )
         mocap_id = self.mocap_id(body_name=body_name)
         quaternion = self.data.mocap_quat[mocap_id].copy()
         return BodyPose(
@@ -420,6 +453,13 @@ class MuJoCoFruitSimulation(FruitSimulation):
     def move_led_body(
         self, *, body_name: str, position: np.ndarray, quaternion: np.ndarray
     ) -> None:
+        if body_name in self.kept_poses:
+            self.kept_poses[body_name] = BodyPose(
+                position=np.array(position, dtype=float),
+                quaternion=np.array(quaternion, dtype=float),
+                velocity=np.zeros(6),
+            )
+            return
         mocap_id = self.mocap_id(body_name=body_name)
         self.data.mocap_pos[mocap_id] = position + self.frame_shift(
             body_name=body_name, quaternion=quaternion
@@ -507,8 +547,14 @@ class MuJoCoFruitSimulation(FruitSimulation):
             ],
             explicitinertial=True,
         )
-        if not body.held:
-            added.add_freejoint(name=f"{body.name}_free")
+        added.add_freejoint(name=f"{body.name}_free")
+        if body.held:
+            self.kept_poses[body.name] = BodyPose(
+                position=np.array(body.pose.position, dtype=float),
+                quaternion=np.array(body.pose.quaternion, dtype=float),
+                velocity=np.zeros(6),
+            )
+        self.structure_changed = True
         surfaces = [
             (
                 f"{body.name}_{painted.part.material}",
@@ -562,35 +608,30 @@ class MuJoCoFruitSimulation(FruitSimulation):
 
     def remove_body(self, *, body_name: str) -> None:
         self.spec.delete(self.spec.body(body_name))
+        self.structure_changed = True
         self.centres.pop(body_name, None)
+        self.kept_poses.pop(body_name, None)
         for mesh_name in self.meshes.pop(body_name, []):
             self.spec.delete(self.spec.mesh(mesh_name))
 
     def hold_bodies(self, *, body_names: list[str]) -> None:
         for body_name in body_names:
-            if self.model.body_jntnum[self.body_id(body_name=body_name)] == 0:
+            if not self.moves_freely(body_name=body_name):
                 continue
-            body_id = self.body_id(body_name=body_name)
-            body = self.spec.body(body_name)
-            body.pos = self.data.xpos[body_id].copy()
-            body.quat = self.data.xquat[body_id].copy()
-            for joint in body.joints:
-                self.spec.delete(joint)
+            pose = self.body_pose(body_name=body_name)
+            pose.velocity = np.zeros(6)
+            self.kept_poses[body_name] = pose
+            self.put_free_body(body_name=body_name, pose=pose)
 
     def grip_bodies(self, *, body_names: list[str]) -> None:
-        for body_name in body_names:
-            self.spec.body(body_name).mocap = True
         self.hold_bodies(body_names=body_names)
 
     def release_bodies(self, *, body_names: list[str]) -> None:
         for body_name in body_names:
-            if self.model.body_jntnum[self.body_id(body_name=body_name)] != 0:
-                continue
-            body = self.spec.body(body_name)
-            body.mocap = False
-            body.add_freejoint(name=f"{body_name}_free")
+            self.kept_poses.pop(body_name, None)
 
     def add_adhesion(self, *, adhesion: Adhesion) -> None:
+        self.structure_changed = True
         weld = [
             *(adhesion.anchor - self.body_frame_offset(body_name=adhesion.holder)),
             *(adhesion.anchor - self.body_frame_offset(body_name=adhesion.held)),
@@ -621,6 +662,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
             self.data.eq_active[weld_id] = False
         self.spec.delete(self.spec.equality(adhesion.name))
         self.spec.delete(self.spec.exclude(adhesion.name))
+        self.structure_changed = True
 
     def adhesion_load(self, *, adhesion: Adhesion) -> Wrench:
         weld_id = mujoco.mj_name2id(
@@ -663,6 +705,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 solref=[time_constant, 1.0],
             )
         self.spec.add_exclude(bodyname1=first, bodyname2=second)
+        self.structure_changed = True
 
     def hinge_anchors(self, *, first: str, second: str) -> list[np.ndarray]:
         model = self.model
@@ -676,11 +719,15 @@ class MuJoCoFruitSimulation(FruitSimulation):
 
     def commit_changes(self, *, placed: dict[str, BodyPose]) -> None:
         """
-        Compile :attr:`spec` into a new :attr:`model` and :attr:`data` that carry on
-        from the old state; see :meth:`FruitSimulation.commit_changes`.
+        Compile :attr:`spec`, if it has changed, into a new :attr:`model` and
+        :attr:`data` that carry on from the old state; see
+        :meth:`FruitSimulation.commit_changes`.
         """
-        self.model, self.data = self.spec.recompile(self.model, self.data)
-        self.data.eq_active[:] = self.model.eq_active0
+        if self.structure_changed:
+            self.model, self.data = self.spec.recompile(self.model, self.data)
+            self.data.eq_active[:] = self.model.eq_active0
+            self.structure_changed = False
+        self.put_kept_bodies()
         for body_name, pose in placed.items():
             if self.moves_freely(body_name=body_name):
                 self.put_free_body(body_name=body_name, pose=pose)

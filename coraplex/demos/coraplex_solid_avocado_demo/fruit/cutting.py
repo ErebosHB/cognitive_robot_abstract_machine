@@ -385,6 +385,39 @@ class PlaneSection:
         """
         return self.plane.point + coordinates @ self.in_plane_axes
 
+    def heights_at(
+        self, *, along: np.ndarray, up: np.ndarray, distances: np.ndarray
+    ) -> np.ndarray:
+        """
+        :param along: A unit direction of :attr:`plane`, in the frame of the solids.
+        :param up: A unit direction of :attr:`plane` across *along*, in the frame of the
+            solids.
+        :param distances: Distances along *along* from the plane's point, in metres.
+        :return: For each distance, how far along *up* from the plane's point the
+            outline reaches there at most; minus infinity where it does not reach.
+        """
+        starts = np.vstack(
+            [np.empty((0, 3))]
+            + [self.to_solid_frame(coordinates=loop) for loop in self.loops]
+        )
+        ends = np.vstack(
+            [np.empty((0, 3))]
+            + [
+                self.to_solid_frame(coordinates=np.roll(loop, -1, axis=0))
+                for loop in self.loops
+            ]
+        )
+        start_along = (starts - self.plane.point) @ along
+        run = (ends - starts) @ along
+        share = (np.asarray(distances)[:, None] - start_along) / np.where(
+            run == 0.0, 1.0, run
+        )
+        return np.where(
+            (run != 0.0) & (share >= 0.0) & (share <= 1.0),
+            (starts - self.plane.point) @ up + share * ((ends - starts) @ up),
+            -np.inf,
+        ).max(axis=1, initial=-np.inf)
+
     def outline_points(self) -> np.ndarray:
         """
         :return: The corners of the outline's loops in the frame of the solids, one row
@@ -463,38 +496,37 @@ class SkinFloor:
             :attr:`spacing` apart along the direction, in the world, one row each; none
             if the plane misses the skin.
         """
-        starts, ends = [np.empty((0, 3))], [np.empty((0, 3))]
+        sections = []
         for piece in self.pieces:
             pose = fruit.pose_of(piece=piece)
             section = piece.section(
                 plane=plane.seen_from(pose=pose), materials={FruitMaterial.SKIN}
             )
-            if section is None:
-                continue
-            for loop in section.loops:
-                corners = pose.to_world(points=section.to_solid_frame(coordinates=loop))
-                starts.append(corners)
-                ends.append(np.roll(corners, -1, axis=0))
-        start, end = np.vstack(starts), np.vstack(ends)
-        if not len(start):
+            if section is not None:
+                sections.append((pose, section))
+        if not sections:
             return np.empty((0, 3))
-        start_along = (start - plane.point) @ along
-        end_along = (end - plane.point) @ along
-        distances = np.arange(
-            min(start_along.min(), end_along.min()),
-            max(start_along.max(), end_along.max()),
-            self.spacing,
-        )[:, None]
-        run = end_along - start_along
-        share = (distances - start_along) / np.where(run == 0.0, 1.0, run)
-        heights = np.where(
-            (run != 0.0) & (share >= 0.0) & (share <= 1.0),
-            start[:, 2] + share * (end[:, 2] - start[:, 2]),
-            -np.inf,
-        ).max(axis=1)
+        reach = np.concatenate(
+            [
+                (pose.to_world(points=section.outline_points()) - plane.point) @ along
+                for pose, section in sections
+            ]
+        )
+        distances = np.arange(reach.min(), reach.max(), self.spacing)
+        heights = np.max(
+            [
+                section.heights_at(
+                    along=pose.rotation().T @ along,
+                    up=pose.rotation().T @ np.array([0.0, 0.0, 1.0]),
+                    distances=distances,
+                )
+                for pose, section in sections
+            ],
+            axis=0,
+        )
         crossed = np.isfinite(heights)
-        points = plane.point + distances[crossed] * along
-        points[:, 2] = heights[crossed]
+        points = plane.point + distances[crossed, None] * along
+        points[:, 2] += heights[crossed]
         return points
 
 
@@ -892,7 +924,8 @@ class FruitPiece:
         heights = (vertices - plane.point) @ plane.normal
         if min(heights.max(), -heights.min()) < self.surface_tolerance:
             return None
-        return PlaneSection.through(solids=solids, plane=plane)
+        section = PlaneSection.through(solids=solids, plane=plane)
+        return section if section.loops else None
 
 
 # %% the shapes a cut makes
@@ -2090,16 +2123,22 @@ class CuttableFruit:
         ]
 
     def section_outline(
-        self, *, plane: CuttingPlane, materials: frozenset[FruitMaterial]
+        self,
+        *,
+        plane: CuttingPlane,
+        materials: frozenset[FruitMaterial],
+        pieces: list[FruitPiece] | None = None,
     ) -> np.ndarray:
         """
         :param plane: A plane in the world.
         :param materials: The materials whose parts the section goes through.
+        :param pieces: The pieces whose parts the section goes through; every piece if
+            None.
         :return: The corners of the outline the plane cuts out of the parts of those
             materials, in the world, one row each; none if it goes through none.
         """
         outlines = [np.empty((0, 3))]
-        for piece in self.pieces:
+        for piece in self.pieces if pieces is None else pieces:
             pose = self.pose_of(piece=piece)
             section = piece.section(
                 plane=plane.seen_from(pose=pose), materials=set(materials)

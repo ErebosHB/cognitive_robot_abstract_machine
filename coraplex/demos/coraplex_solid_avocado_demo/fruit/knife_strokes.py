@@ -73,6 +73,18 @@ class BladePose:
         transformation[:3, 3] = self.edge
         return transformation
 
+    def tilted(self, *, handle_rise: float) -> BladePose:
+        """
+        :param handle_rise: An angle in radians.
+        :return: The blade turned in its plane about the middle of its edge by the
+            angle, its tip, where :attr:`along_edge` points, down and its handle up.
+        """
+        across_blade = np.cross(self.along_edge, self.into_blade)
+        return self.rotated(
+            rotation=Rotation.from_rotvec(-handle_rise * across_blade),
+            centre=self.edge,
+        )
+
     def rotated(self, *, rotation: Rotation, centre: np.ndarray) -> BladePose:
         """
         :param rotation: A rotation in the world.
@@ -145,12 +157,25 @@ class KnifeStroke(ABC):
 class DownwardStroke(KnifeStroke):
     """
     The knife moves straight down through the pieces it cuts until just below them, or
-    until its edge reaches a part no knife cuts.
+    until its edge reaches a part of them no knife cuts; with its handle raised, its tip
+    then draws back under the pieces along the edge, as a slicing cut does.
     """
 
     pieces: list[FruitPiece] | None = None
     """
     The pieces the stroke may cut; every piece the fruit is in when it starts if None.
+    """
+
+    handle_rise: float = 0.0
+    """
+    How far the knife is turned within its blade's plane, its tip down and its handle
+    up, in radians.
+    """
+
+    handle_side: np.ndarray | None = None
+    """
+    A level direction in the frame of the whole fruit that the knife's handle points
+    along from its blade, either way along the blade's level line if None.
     """
 
     def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
@@ -160,36 +185,119 @@ class DownwardStroke(KnifeStroke):
         self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
     ) -> Iterator[BladePose]:
         plane = self.plane_in(fruit_pose=fruit_pose)
-        along_edge = np.cross([0.0, 0.0, 1.0], plane.normal)
-        along_edge /= np.linalg.norm(along_edge)
-        into_blade = np.cross(plane.normal, along_edge)
+        level = np.cross([0.0, 0.0, 1.0], plane.normal)
+        level /= np.linalg.norm(level)
+        if (
+            self.handle_side is not None
+            and level @ fruit_pose.rotation() @ self.handle_side > 0.0
+        ):
+            level = -level
         fruit = demonstration.fruit
+        downward = np.cross(plane.normal, level)
+        downward *= -np.sign(downward[2])
+        blade = BladePose(
+            edge=np.zeros(3), along_edge=level, into_blade=-downward
+        ).tilted(handle_rise=self.handle_rise)
+        along_edge = blade.along_edge
+        into_blade = blade.into_blade
         fruit_top = max(
             fruit.pose_of(piece=piece)
             .to_world(points=piece.outline.vertices)[:, 2]
             .max()
             for piece in fruit.pieces
         )
-        bottom = min(
-            fruit.pose_of(piece=piece)
-            .to_world(points=piece.outline.vertices)[:, 2]
-            .min()
-            for piece in self.pieces_to_cut(fruit=fruit)
+        cut = np.vstack(
+            [
+                fruit.pose_of(piece=piece).to_world(points=piece.outline.vertices)
+                for piece in self.pieces_to_cut(fruit=fruit)
+            ]
         )
-        climb = (
-            fruit_top + demonstration.stroke_clearance - plane.point[2]
-        ) / into_blade[2]
-        edge = plane.point + climb * into_blade
+        bottom = cut[:, 2].min()
+        reach = cut @ level
+        tip = demonstration.blade.edge_length / 2 * along_edge
+        overshoot = demonstration.stroke_overshoot
+        edge = (
+            plane.point
+            - (fruit_top + demonstration.stroke_clearance - plane.point[2])
+            / downward[2]
+            * downward
+        )
+        if self.handle_rise != 0.0:
+            edge = (
+                plane.point
+                + (reach.max() + overshoot - (plane.point + tip) @ level) * level
+            )
+            edge[2] = fruit_top + demonstration.stroke_clearance - tip[2]
         step_length = demonstration.step_length()
-        while edge[2] > bottom - demonstration.stroke_overshoot:
+        while edge[2] + tip[2] > bottom - overshoot:
             yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
             room = demonstration.blade.room_ahead(
                 simulation=fruit.simulation,
-                points=fruit.section_outline(plane=plane, materials=fruit.uncuttable),
+                points=fruit.section_outline(
+                    plane=plane,
+                    materials=fruit.uncuttable,
+                    pieces=self.pieces_to_cut(fruit=fruit),
+                ),
             )
             if room < step_length:
                 return
-            edge = edge - step_length * into_blade
+            edge = edge + step_length * downward
+        if self.handle_rise == 0.0:
+            return
+        while (edge + tip) @ level > reach.min() - overshoot:
+            yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
+            edge = edge - step_length * level
+
+
+@dataclass(kw_only=True)
+class PeelingStroke(KnifeStroke):
+    """
+    The knife lies in its blade's plane and goes along it edge first, from clear of the
+    pieces it cuts until just past them, taking off what lies on the side
+    :attr:`across_blade` points to, from which side the knife's hand holds it.
+    """
+
+    pieces: list[FruitPiece]
+    """
+    The pieces the stroke may cut.
+    """
+
+    towards: np.ndarray
+    """
+    The direction the knife's edge goes in, in the frame of the whole fruit; only its
+    part along the blade's plane counts.
+    """
+
+    def pieces_to_cut(self, *, fruit: CuttableFruit) -> list[FruitPiece]:
+        return list(self.pieces)
+
+    def blade_path(
+        self, *, demonstration: SolidAvocadoDemonstration, fruit_pose: BodyPose
+    ) -> Iterator[BladePose]:
+        plane = self.plane_in(fruit_pose=fruit_pose)
+        forward = fruit_pose.rotation() @ self.towards
+        forward -= (forward @ plane.normal) * plane.normal
+        forward /= np.linalg.norm(forward)
+        along_edge = np.cross(plane.normal, forward)
+        fruit = demonstration.fruit
+        outline = fruit.section_outline(
+            plane=plane, materials=self.materials_cut(fruit=fruit), pieces=self.pieces
+        )
+        across = outline @ along_edge
+        middle = (
+            plane.point
+            + ((across.min() + across.max()) / 2 - plane.point @ along_edge)
+            * along_edge
+        )
+        reach = outline @ forward
+        distance = reach.min() - demonstration.stroke_clearance
+        while distance < reach.max() + demonstration.stroke_overshoot:
+            yield BladePose(
+                edge=middle + (distance - middle @ forward) * forward,
+                along_edge=along_edge,
+                into_blade=-forward,
+            )
+            distance += demonstration.step_length()
 
 
 # %% strokes round an outline

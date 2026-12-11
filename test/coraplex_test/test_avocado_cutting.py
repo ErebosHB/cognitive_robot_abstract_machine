@@ -13,7 +13,7 @@ import sys
 import time
 import urllib.request
 from copy import deepcopy
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import ModuleType
 
@@ -29,6 +29,7 @@ from krrood.ormatic.utils import create_engine
 from krrood.patterns.called_positionally import called_positionally
 from scipy.spatial.transform import Rotation
 from semantic_digital_twin.adapters.package_resolver import PrefixPathPackageLocator
+from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.collision_checking.collision_matrix import (
     CollisionCheck,
     CollisionMatrix,
@@ -50,6 +51,7 @@ from semantic_digital_twin.semantic_annotations.semantic_annotations import (
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 from semantic_digital_twin.world import World
+from semantic_digital_twin.world_description.connections import ActiveConnection1DOF
 from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import Any, Callable, Iterator
 
@@ -670,15 +672,47 @@ def test_section_to_cut_leaves_the_pit_out(cutting, fruit):
     assert np.all(piece.outline.contains(samples) | (distances < 1e-6))
 
 
+def test_section_between_two_parts_of_a_material_is_none(cutting, fruit):
+    """
+    A plane between two parts of one material of a piece, through neither, cuts nothing
+    out of that material.
+    """
+    skin = fruit.pieces[0].part_of(material=cutting.FruitMaterial.SKIN)
+    apart = cutting.FruitPiece(
+        body_name="skin_apart",
+        parts=[
+            replace(
+                skin,
+                solid=skin.solid.translate((0.0, 0.0, -0.2))
+                + skin.solid.translate((0.0, 0.0, 0.2)),
+            )
+        ],
+    )
+    section = apart.section(
+        plane=cutting.CuttingPlane(point=[0.0, 0.0, 0.05], normal=[0.0, 0.0, 1.0]),
+        materials={cutting.FruitMaterial.SKIN},
+    )
+    assert section is None
+
+
 # %% held pieces
 
 
 def test_fruit_reaching_into_a_holder_is_held(held_fruit):
     """
-    A fruit something is stuck into is fixed in place: its body has no joint.
+    A fruit something is stuck into is fixed in place: pushed, it stays where it is.
     """
-    assert held_fruit.is_held(piece=held_fruit.pieces[0])
-    assert held_fruit.simulation.model.njnt == 0
+    piece = held_fruit.pieces[0]
+    assert held_fruit.is_held(piece=piece)
+    start = held_fruit.pose_of(piece=piece).position
+    for _ in range(10):
+        held_fruit.simulation.apply_wrench(
+            body_name=piece.body_name,
+            force=np.array([1.0, 0.0, 0.0]),
+            torque=np.zeros(3),
+        )
+        held_fruit.simulation.step()
+    assert held_fruit.pose_of(piece=piece).position == pytest.approx(start)
 
 
 def test_piece_cut_off_clear_of_the_holders_is_free(cutting, held_fruit):
@@ -844,6 +878,108 @@ def test_rotated_blade_keeps_its_place_on_what_turns_with_it(knife_strokes):
     assert rotated.edge == pytest.approx(centre + rotation.apply(blade.edge - centre))
     assert rotated.along_edge == pytest.approx([-1.0, 0.0, 0.0])
     assert rotated.into_blade == pytest.approx([0.0, 1.0, 0.0])
+
+
+def test_tilted_blade_turns_its_tip_down_about_the_middle_of_its_edge(knife_strokes):
+    """
+    A blade tilted by its handle's rise keeps the middle of its edge where it was and is
+    turned within its own plane by that angle, its tip down.
+    """
+    blade = knife_strokes.BladePose(
+        edge=np.array([0.1, 0.0, 0.05]),
+        along_edge=np.array([1.0, 0.0, 0.0]),
+        into_blade=np.array([0.0, 0.0, 1.0]),
+    )
+    rise = 0.2
+    tilted = blade.tilted(handle_rise=rise)
+    assert tilted.edge == pytest.approx(blade.edge)
+    assert tilted.along_edge == pytest.approx([np.cos(rise), 0.0, -np.sin(rise)])
+    assert tilted.into_blade == pytest.approx([np.sin(rise), 0.0, np.cos(rise)])
+
+
+@pytest.fixture
+def plain_demonstration(cutting: ModuleType) -> Iterator[Any]:
+    """
+    The avocado of seed 7 come to rest on the board and held there, with the knife
+    alone, headless, without a world of the pieces.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    demonstration = demo.AvocadoCuttingDemonstration(
+        headless=True, pit_seed=7, fruit_world=None
+    )
+    with demonstration.shown():
+        demonstration.fruit.hold(pieces=list(demonstration.fruit.pieces))
+        yield demonstration
+
+
+def slicing_stroke(*, knife_strokes: ModuleType, demonstration: Any) -> Any:
+    """
+    :param knife_strokes: The ``fruit.knife_strokes`` module.
+    :param demonstration: A demonstration with the whole avocado lying on the board.
+    :return: A downward stroke across the avocado's long axis between the pit and the
+        stem, its handle raised and pointing towards the scene's +y.
+    """
+    return knife_strokes.DownwardStroke(
+        through=np.array([0.0, 0.0, 0.09]),
+        across_blade=np.array([0.0, 0.0, 1.0]),
+        handle_rise=0.2,
+        handle_side=demonstration.whole_fruit.rotation().T @ np.array([0.0, 1.0, 0.0]),
+    )
+
+
+def test_downward_stroke_with_its_handle_raised_cuts_through(
+    knife_strokes, plain_demonstration
+):
+    """
+    A downward stroke with the knife's handle raised parts the avocado in two.
+    """
+    plain_demonstration.cut_along(
+        stroke=slicing_stroke(
+            knife_strokes=knife_strokes, demonstration=plain_demonstration
+        )
+    )
+    assert len(plain_demonstration.fruit.pieces) == 2
+
+
+def test_downward_stroke_holds_the_knife_by_its_handle_side(
+    knife_strokes, plain_demonstration
+):
+    """
+    All along a downward stroke given a handle side, the knife's tip points away from
+    that side, its handle towards it.
+    """
+    blade_path = slicing_stroke(
+        knife_strokes=knife_strokes, demonstration=plain_demonstration
+    ).blade_path(
+        demonstration=plain_demonstration,
+        fruit_pose=plain_demonstration.whole_fruit,
+    )
+    tip_away_from_handle_side = {
+        bool(blade.along_edge[1] < 0.0) for blade in blade_path
+    }
+    assert tip_away_from_handle_side == {True}
+
+
+def test_peeling_stroke_takes_off_the_cap_beyond_its_plane(
+    knife_strokes, cutting, plain_demonstration
+):
+    """
+    A peeling stroke along the avocado's long axis, just under its top, takes one cap of
+    skin and flesh off and leaves the rest round the pit whole.
+    """
+    material = cutting.FruitMaterial
+    whole = plain_demonstration.fruit.pieces[0]
+    upward = plain_demonstration.whole_fruit.rotation().T @ np.array([0.0, 0.0, 1.0])
+    cuts = plain_demonstration.cut_along(
+        stroke=knife_strokes.PeelingStroke(
+            through=np.array([0.0, 0.0, 0.06]) + 0.025 * upward,
+            across_blade=upward,
+            pieces=[whole],
+            towards=np.array([0.0, 0.0, -1.0]),
+        )
+    )
+    strip = {material.FLESH, material.SKIN}
+    assert [cut.piece.materials() for cut in cuts] == [strip, strip | {material.PIT}]
 
 
 def test_level_stroke_round_the_pit_cuts_level_through_its_point_however_the_fruit_lies(
@@ -1018,22 +1154,38 @@ def test_pieces_not_hinged_have_no_hinge_ends(fruit, hinged_fruit):
 # %% gripping a piece
 
 
-def test_gripped_piece_goes_where_its_mocap_body_is_put(fruit):
+def test_gripped_piece_goes_where_it_is_led(fruit):
     """
-    A gripped piece is held, and moves to wherever its mocap body is put.
+    A gripped piece is held, and moves to wherever it is led.
     """
     piece = fruit.pieces[0]
     fruit.grip(pieces=[piece])
-    mocap_id = fruit.simulation.model.body_mocapid[
-        fruit.simulation.body_id(body_name=piece.body_name)
-    ]
-    fruit.simulation.data.mocap_pos[mocap_id] = [0.01, 0.02, 0.03]
-    mujoco.mj_step(fruit.simulation.model, fruit.simulation.data)
+    led = fruit.simulation.led_body_pose(body_name=piece.body_name)
+    fruit.simulation.move_led_body(
+        body_name=piece.body_name,
+        position=np.array([0.01, 0.02, 0.03]),
+        quaternion=led.quaternion,
+    )
+    fruit.simulation.step()
     assert fruit.is_held(piece=piece)
     assert fruit.pose_of(piece=piece).position == pytest.approx([0.01, 0.02, 0.03])
 
 
-def test_released_gripped_piece_moves_freely(fruit):
+def test_gripping_holding_and_releasing_leave_the_model_as_it_is(fruit):
+    """
+    Gripping, holding and releasing a piece change only where it may move, never the
+    simulation's model, so a viewer showing it has nothing to load again.
+    """
+    piece = fruit.pieces[0]
+    model = fruit.simulation.model
+    fruit.grip(pieces=[piece])
+    fruit.release(pieces=[piece])
+    fruit.hold(pieces=[piece])
+    fruit.release(pieces=[piece])
+    assert fruit.simulation.model is model
+
+
+def test_released_gripped_piece_moves_freely(cutting, fruit):
     """
     Releasing a gripped piece frees it where it is.
     """
@@ -1041,11 +1193,17 @@ def test_released_gripped_piece_moves_freely(fruit):
     fruit.grip(pieces=[piece])
     fruit.release(pieces=[piece])
     assert not fruit.is_held(piece=piece)
-    assert (
-        fruit.simulation.model.body_mocapid[
-            fruit.simulation.body_id(body_name=piece.body_name)
-        ]
-        == -1
+    start = fruit.pose_of(piece=piece)
+    velocity = np.array([0.1, 0.0, 0.0, 0.0, 0.0, 0.0])
+    fruit.simulation.put_free_body(
+        body_name=piece.body_name,
+        pose=cutting.BodyPose(
+            position=start.position, quaternion=start.quaternion, velocity=velocity
+        ),
+    )
+    fruit.simulation.step()
+    assert fruit.pose_of(piece=piece).position == pytest.approx(
+        start.position + velocity[:3] * fruit.simulation.time_step
     )
 
 
@@ -3445,15 +3603,13 @@ def test_piece_moved_away_by_hand_tears_off(cutting, ripe_fruit, slanted_plane):
     adhesion = ripe_fruit.adhesions[0]
     held = ripe_fruit.piece_named(body_name=adhesion.held)
     ripe_fruit.grip(pieces=[held])
-    mocap_id = ripe_fruit.simulation.model.body_mocapid[
-        ripe_fruit.simulation.body_id(body_name=held.body_name)
-    ]
-    ripe_fruit.simulation.data.mocap_pos[mocap_id] += [
-        0.0,
-        0.0,
-        2 * adhesion.break_distance,
-    ]
-    mujoco.mj_step(ripe_fruit.simulation.model, ripe_fruit.simulation.data)
+    led = ripe_fruit.simulation.led_body_pose(body_name=held.body_name)
+    ripe_fruit.simulation.move_led_body(
+        body_name=held.body_name,
+        position=led.position + [0.0, 0.0, 2 * adhesion.break_distance],
+        quaternion=led.quaternion,
+    )
+    ripe_fruit.simulation.step()
     assert ripe_fruit.break_adhesions() == [adhesion]
 
 
@@ -3594,15 +3750,13 @@ def test_peeled_skin_comes_off(cutting, ripe_held_fruit):
     skin_only = next(piece for piece in made if piece.materials() == {skin})
     [adhesion] = ripe_held_fruit.adhesions
     ripe_held_fruit.grip(pieces=[skin_only])
-    mocap_id = ripe_held_fruit.simulation.model.body_mocapid[
-        ripe_held_fruit.simulation.body_id(body_name=skin_only.body_name)
-    ]
-    ripe_held_fruit.simulation.data.mocap_pos[mocap_id] += [
-        0.0,
-        2 * adhesion.break_distance,
-        0.0,
-    ]
-    mujoco.mj_step(ripe_held_fruit.simulation.model, ripe_held_fruit.simulation.data)
+    led = ripe_held_fruit.simulation.led_body_pose(body_name=skin_only.body_name)
+    ripe_held_fruit.simulation.move_led_body(
+        body_name=skin_only.body_name,
+        position=led.position + [0.0, 2 * adhesion.break_distance, 0.0],
+        quaternion=led.quaternion,
+    )
+    ripe_held_fruit.simulation.step()
     assert ripe_held_fruit.break_adhesions() == [adhesion]
 
 
@@ -4972,6 +5126,36 @@ def test_planned_motion_keeps_the_robot_off_an_obstacle_it_may_not_touch(
         assert contact is None
 
 
+def test_planned_motion_lets_only_the_hand_touch_what_it_may_touch(tracy_planner):
+    """
+    A hand moved into a tall obstacle it may touch goes in alone: the rest of its arm
+    keeps clear of the obstacle.
+    """
+    tracy = tracy_planner.robot
+    arm = tracy.left_arm
+    column_pose = np.eye(4)
+    column_pose[:3, 3] = [0.75, 0.25, tracy.table.top_z + 0.25]
+    column = tracy_planner.add_obstacle(
+        name="column",
+        parent=tracy_planner.world.root,
+        parent_T_obstacle=column_pose,
+        size=(0.12, 0.12, 0.5),
+    )
+    pose = np.diag([1.0, -1.0, -1.0, 1.0])
+    pose[:3, 3] = [0.75, 0.25, tracy.table.top_z + 0.1]
+    tracy_planner.move_to_pose(arm=arm, pose=pose, touched=[column])
+    hand = set(arm.end_effector.bodies_with_collision)
+    detector = tracy_planner.world.collision_manager.collision_detector
+    touching = [
+        body.name.name
+        for body in tracy_planner.arm_bodies(arm=arm)
+        if body not in hand
+        and detector.check_collision_between_bodies(body_a=body, body_b=column)
+        is not None
+    ]
+    assert touching == []
+
+
 def test_movable_obstacle_is_where_it_was_last_moved(tracy_planner):
     """
     A movable obstacle moved to a pose stands there in the planner's world.
@@ -5051,6 +5235,12 @@ class TracyRun:
     The joint positions of each of Tracy's led arms after every 25th step.
     """
 
+    fastest_joint_speeds: list[np.ndarray]
+    """
+    For each of Tracy's led arms, how fast each of its joints turned at most from one
+    step to the next, in radians per second.
+    """
+
     hand_offset_at_hold: np.ndarray
     """
     How far the tip of Tracy's left hand is from the middle of the halving's circuit
@@ -5096,14 +5286,29 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
         grip_errors=[],
         hands_holding=[],
         arm_positions=[],
+        fastest_joint_speeds=[
+            np.zeros(len(arm.joint_positions)) for arm in demonstration.robot.arms
+        ],
         hand_offset_at_hold=np.full(2, np.nan),
     )
     step = demonstration.step
     take_hold_of_avocado = demonstration.take_hold_of_avocado
     robot = demonstration.robot
+    time_step = demonstration.simulation.time_step
+    previous_positions = [arm.joint_positions.copy() for arm in robot.arms]
 
     def step_and_measure_the_grips() -> None:
         step()
+        for number, arm in enumerate(robot.arms):
+            speeds = (
+                np.abs(arm.joint_positions - previous_positions[number]) / time_step
+            )
+            np.maximum(
+                run.fastest_joint_speeds[number],
+                speeds,
+                out=run.fastest_joint_speeds[number],
+            )
+            previous_positions[number] = arm.joint_positions.copy()
         for arm in robot.arms:
             if arm.held is None:
                 continue
@@ -5625,7 +5830,7 @@ def test_dice_left_in_the_skin_still_stick_to_it(tracy_scooping_run):
 @dataclass(kw_only=True)
 class TracyKnifePeelingRun:
     """
-    Tracy's peeling with the knife, run to its end, with what it peeled.
+    Tracy's peeling with the knife, run to its end, with what each stroke made.
     """
 
     run: TracyRun
@@ -5633,81 +5838,189 @@ class TracyKnifePeelingRun:
     The run, measured.
     """
 
-    half_centre: np.ndarray
+    avocado_centre: np.ndarray
     """
-    Where the centre of mass of the half Tracy peeled was before it peeled it, in the
-    scene, in metres.
+    Where the avocado's centre of mass was as Tracy picked it up, in the scene, in
+    metres.
     """
 
-    skin: Any
+    strokes: list[list[set[Any]]]
     """
-    The skin Tracy lifted off.
+    The materials of each piece each stroke of the knife made, stroke by stroke.
     """
+
+    links_in_released_avocado: set[str]
+    """
+    The names of the links of Tracy's left gripper that reached into the avocado after
+    every 25th step from when the hand had let go of it and opened.
+    """
+
+
+def links_reaching_into(
+    *, simulation: Any, link_names: set[str], body_name: str
+) -> set[str]:
+    """
+    :param simulation: A MuJoCo simulation of the fruit with Tracy's links in it.
+    :param link_names: Names of some of Tracy's links.
+    :param body_name: The name of a body of the simulation.
+    :return: The names of those links whose meshes reach into the body's colliding
+        geoms, touching or not.
+    """
+    model, data = simulation.model, simulation.data
+    body = simulation.body_id(body_name=body_name)
+    targets = [
+        geom
+        for geom in range(model.ngeom)
+        if model.geom_bodyid[geom] == body
+        and (model.geom_contype[geom] or model.geom_conaffinity[geom])
+    ]
+    reaching = set()
+    for geom in range(model.ngeom):
+        link = mujoco.mj_id2name(
+            model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[geom]
+        )
+        if link not in link_names:
+            continue
+        if any(
+            mujoco.mj_geomDistance(model, data, geom, target, 0.01, np.zeros(6)) < 0.0
+            for target in targets
+        ):
+            reaching.add(link)
+    return reaching
 
 
 @pytest.fixture(scope="module")
 def tracy_knife_peeling_run(cutting: ModuleType) -> TracyKnifePeelingRun:
     """
-    Tracy halving, opening and peeling the upper half of the avocado of seed 7 with the
-    knife in MuJoCo, headless, without a world of the pieces.
+    Tracy picking up the avocado of seed 7 and peeling it in the air with the knife in
+    MuJoCo, headless, without a world of the pieces.
     """
     demonstration = tracy_demonstration(
         module_name="demos.tracy_knife_peeling_demo",
         class_name="TracyKnifePeelingDemonstration",
     )
-    peel_with_knife = demonstration.peel_with_knife
-    peeled = {}
+    pick_up_avocado = demonstration.pick_up_avocado
+    cut_along = demonstration.cut_along
+    let_go = demonstration.let_go
+    step = demonstration.step
+    picked = {}
+    strokes = []
+    released = {}
+    reaching_in = set()
+    gripper_links = {
+        body.name.name
+        for body in demonstration.holding_arm.kinematics.arm.end_effector.bodies
+    }
 
-    def peel_and_record(*, piece: Any) -> Any:
-        peeled["centre"] = demonstration.simulation.centre_of_mass(
-            body_name=piece.body_name
+    def pick_up_and_record_where() -> None:
+        picked["centre"] = demonstration.simulation.centre_of_mass(
+            body_name=demonstration.fruit.pieces[0].body_name
         )
-        peeled["skin"] = peel_with_knife(piece=piece)
-        return peeled["skin"]
+        pick_up_avocado()
 
-    demonstration.peel_with_knife = peel_and_record
+    def cut_and_record_the_pieces(*, stroke: Any) -> Any:
+        cuts = cut_along(stroke=stroke)
+        strokes.append([cut.piece.materials() for cut in cuts])
+        return cuts
+
+    def let_go_and_record_what() -> None:
+        body_name = demonstration.holding_arm.held.body_name
+        let_go()
+        released["body"] = body_name
+
+    def step_and_record_the_fingers_in_it() -> None:
+        step()
+        simulation = demonstration.simulation
+        if (
+            "body" not in released
+            or round(demonstration.simulated_time / simulation.time_step) % 25
+        ):
+            return
+        reaching_in.update(
+            links_reaching_into(
+                simulation=simulation,
+                link_names=gripper_links,
+                body_name=released["body"],
+            )
+        )
+
+    demonstration.pick_up_avocado = pick_up_and_record_where
+    demonstration.cut_along = cut_and_record_the_pieces
+    demonstration.let_go = let_go_and_record_what
+    demonstration.step = step_and_record_the_fingers_in_it
     run = run_tracy(demonstration=demonstration)
     return TracyKnifePeelingRun(
-        run=run, half_centre=peeled["centre"], skin=peeled["skin"]
+        run=run,
+        avocado_centre=picked["centre"],
+        strokes=strokes,
+        links_in_released_avocado=reaching_in,
     )
 
 
-def test_tracy_leaves_the_peeled_flesh_where_the_half_lay(
+def test_tracy_peels_one_strip_off_with_each_stroke(cutting, tracy_knife_peeling_run):
+    """
+    Each of Tracy's strokes takes one strip of skin and flesh off and leaves the rest
+    of the avocado round the pit whole, once for each strip of the demonstration.
+    """
+    material = cutting.FruitMaterial
+    demonstration = tracy_knife_peeling_run.run.demonstration
+    strip = {material.FLESH, material.SKIN}
+    assert (
+        tracy_knife_peeling_run.strokes
+        == [[strip, strip | {material.PIT}]] * demonstration.strip_count
+    )
+
+
+def test_tracy_peels_the_skin_off_from_the_stem_to_the_hand(
     cutting, tracy_knife_peeling_run
 ):
     """
-    Once Tracy has lifted the skin off, the half's flesh lies on the board where the
-    half lay.
+    Once Tracy has gone round, no skin is left on the avocado along the stretch of its
+    long axis its strips run along.
+    """
+    material = cutting.FruitMaterial
+    demonstration = tracy_knife_peeling_run.run.demonstration
+    rest = demonstration.fruit.piece_with(material=material.PIT)
+    heights = np.linspace(demonstration.strip_end, demonstration.strip_start, 7)[1:]
+    skin_left = {
+        float(height)
+        for height in heights
+        if rest.section(
+            plane=cutting.CuttingPlane(
+                point=np.array([0.0, 0.0, height]), normal=np.array([0.0, 0.0, 1.0])
+            ),
+            materials={material.SKIN},
+        )
+        is not None
+    }
+    assert skin_left == set()
+
+
+def test_tracys_fingers_keep_out_of_the_avocado_it_has_set_down(
+    tracy_knife_peeling_run,
+):
+    """
+    Once Tracy's left hand has let go of the peeled avocado, none of its gripper's
+    links reaches into it as the hand leaves.
+    """
+    assert tracy_knife_peeling_run.links_in_released_avocado == set()
+
+
+def test_tracy_sets_the_peeled_avocado_down_where_it_lay(
+    cutting, tracy_knife_peeling_run
+):
+    """
+    Tracy sets the peeled avocado down on the board where it picked it up.
     """
     demonstration = tracy_knife_peeling_run.run.demonstration
     fruit = demonstration.fruit
-    flesh = next(
-        piece
-        for piece in fruit.pieces
-        if piece.materials() == {cutting.FruitMaterial.FLESH}
-    )
-    centre = demonstration.simulation.centre_of_mass(body_name=flesh.body_name)
-    lowest = fruit.pose_of(piece=flesh).to_world(points=flesh.outline.vertices)[:, 2]
+    rest = fruit.piece_with(material=cutting.FruitMaterial.PIT)
+    centre = demonstration.simulation.centre_of_mass(body_name=rest.body_name)
+    lowest = fruit.pose_of(piece=rest).to_world(points=rest.outline.vertices)[:, 2]
     np.testing.assert_allclose(
-        centre[:2], tracy_knife_peeling_run.half_centre[:2], atol=0.01
+        centre[:2], tracy_knife_peeling_run.avocado_centre[:2], atol=0.01
     )
     assert lowest.min() == pytest.approx(demonstration.board_size[2], abs=0.003)
-
-
-def test_tracy_lays_the_skin_aside(cutting, tracy_knife_peeling_run):
-    """
-    Tracy lifts the whole skin off the half and lays it on the board its set-aside
-    offset away from where the half lay.
-    """
-    demonstration = tracy_knife_peeling_run.run.demonstration
-    skin = tracy_knife_peeling_run.skin
-    centre = demonstration.simulation.centre_of_mass(body_name=skin.body_name)
-    assert skin.materials() == {cutting.FruitMaterial.SKIN}
-    np.testing.assert_allclose(
-        centre[:2] - tracy_knife_peeling_run.half_centre[:2],
-        demonstration.skin_set_aside[:2],
-        atol=0.015,
-    )
 
 
 def squeezing_demonstration(*, firmness: float) -> Any:
@@ -6047,6 +6360,107 @@ def test_tracys_arms_keep_apart_all_through(request, tracy_run_name):
             collision_matrix=CollisionMatrix(collision_checks=checks)
         ).contacts
         assert all(contact.distance >= least_distance for contact in contacts)
+
+
+def test_tracys_arm_led_into_the_table_stops_the_demonstration(cutting):
+    """
+    A step with a link of one of Tracy's arms in the table raises instead of leading the
+    arm through it.
+    """
+    demonstration = tracy_demonstration()
+    arm = demonstration.holding_arm
+    tip = demonstration.robot.tip_pose(arm=arm)
+    tip[2, 3] = -0.1
+    demonstration.robot.reach(
+        arm=arm, simulation=demonstration.simulation, tip_pose=tip
+    )
+    with pytest.raises(
+        importlib.import_module("demos.exceptions").ArmReachesIntoObstacle
+    ):
+        demonstration.step()
+
+
+@tracy_runs()
+def test_tracys_arms_keep_out_of_the_board_and_the_table_all_through(
+    request, tracy_run_name, studio
+):
+    """
+    No link of Tracy's arms, its grippers included, ever reaches into the board or the
+    table under it, all through the run; only what its hands hold may.
+    """
+    tracy_run = tracy_run_named(request=request, name=tracy_run_name)
+    world = deepcopy(tracy_run.demonstration.planner.world)
+    tracy = world.get_semantic_annotations_by_type(semantic_annotation_type=Tracy)[0]
+    surfaces = [world.get_body_by_name(name=studio.SceneName.BOARD), tracy.table.root]
+    checks = {
+        CollisionCheck.create_and_validate(body_a=link, body_b=surface, distance=0.0)
+        for arm in (tracy.right_arm, tracy.left_arm)
+        for link in world.get_kinematic_structure_entities_of_branch(
+            root=arm.active_connections[0].child
+        )
+        if isinstance(link, Body)
+        and link.collision.shapes
+        and link
+        not in world.get_kinematic_structure_entities_of_branch(
+            root=arm.end_effector.tool_frame
+        )
+        for surface in surfaces
+    }
+    assert len(tracy_run.arm_positions) > 0
+    reaching_in = set()
+    for knife_arm_positions, holding_arm_positions in tracy_run.arm_positions:
+        with world.batch_state_changes():
+            for arm, positions in (
+                (tracy.right_arm, knife_arm_positions),
+                (tracy.left_arm, holding_arm_positions),
+            ):
+                for connection, position in zip(arm.active_connections, positions):
+                    connection.position = position
+        contacts = world.collision_manager.collision_detector.check_collisions(
+            collision_matrix=CollisionMatrix(collision_checks=checks)
+        ).contacts
+        reaching_in |= {
+            (contact.body_a.name.name, contact.body_b.name.name)
+            for contact in contacts
+            if contact.distance < 0.0
+        }
+    assert reaching_in == set()
+
+
+@pytest.fixture(scope="module")
+def tracys_described_joint_speeds() -> dict[str, float]:
+    """
+    How fast each joint of Tracy may turn as its description gives it, before
+    :class:`Tracy` slows its arms down, in radians per second, by the joint's name.
+    """
+    if not Tracy.is_description_installed():
+        pytest.skip("Tracy's description is not installed")
+    world = URDFParser.from_file(file_path=Tracy.get_ros_file_path()).create_world()
+    return {
+        connection.name.name: connection.dof.limits.upper.velocity
+        for connection in world.connections
+        if isinstance(connection, ActiveConnection1DOF)
+    }
+
+
+@tracy_runs()
+def test_tracys_joints_never_turn_faster_than_its_description_allows(
+    request, tracy_run_name, tracys_described_joint_speeds
+):
+    """
+    No joint of Tracy's arms ever turns faster from one step to the next than the
+    velocity limit its description gives it.
+    """
+    tracy_run = tracy_run_named(request=request, name=tracy_run_name)
+    too_fast = {
+        connection.name.name
+        for arm, speeds in zip(
+            tracy_run.demonstration.robot.arms, tracy_run.fastest_joint_speeds
+        )
+        for connection, speed in zip(arm.kinematics.arm.active_connections, speeds)
+        if speed > tracys_described_joint_speeds[connection.name.name]
+    }
+    assert too_fast == set()
 
 
 @tracy_runs()

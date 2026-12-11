@@ -131,6 +131,41 @@ class PoseOutOfReach(DataclassException):
         )
 
 
+@dataclass(kw_only=True)
+class ArmReachesIntoObstacle(DataclassException):
+    """
+    Raised when a link of a robot's arm, short of what its hand holds, is led into
+    something it must keep out of.
+    """
+
+    link_names: list[str]
+    """
+    The names of the arm links reaching in.
+    """
+
+    obstacle_names: list[str]
+    """
+    The names of what they reach into.
+    """
+
+    depth: float
+    """
+    How far the deepest of them reaches in, in metres.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{', '.join(self.link_names)} reach {self.depth * 1000:.1f} mm into "
+            f"{', '.join(self.obstacle_names)}."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Lead the arm another way: plan the motion instead of following its tool, "
+            "or move the work or the arm's posture so the arm passes clear."
+        )
+
+
 # %% the avocado's model
 
 

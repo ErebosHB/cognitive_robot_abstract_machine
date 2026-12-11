@@ -199,11 +199,12 @@ The demonstrations are short examples, each showing one thing once:
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
 | `tracy_dicing_demo.py` | Tracy opens the avocado and dices the upper half with straight cuts down, crosswise. | 150 s |
 | `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 327 s |
-| `tracy_knife_peeling_demo.py` | Tracy opens the avocado, turns the upper half under the knife to cut the skin off, and lays the skin aside. | 179 s |
+| `tracy_knife_peeling_demo.py` | Tracy picks the avocado up lengthwise by its base and peels it in the air like an apple, one strip per stroke, turning it between strips. | 153 s |
 | `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
 | `tracy_bruising_demo.py` | Tracy grips an overripe avocado too hard, halves and opens it; the bruises show brown on the cut faces. | 103 s |
 
-Every demo begins by halving the avocado round its pit, except peeling: the knife goes
+Every demo begins by halving the avocado round its pit, except the two peeling demos:
+the knife goes
 round the pit just clear of it, the upper half is laid aside cut face up and the pit is
 lifted out.
 
@@ -234,7 +235,11 @@ where it comes in, and the left hand back. The plans avoid collisions with Tracy
 its table, and boxes round the board, the avocado and the knife, and they keep the
 arms 2 cm apart. The knife glides the last 10 cm in and out straight. While its hand
 holds something, an arm follows it by inverse kinematics (`demos/robot_in_scene.py`),
-within a micrometre. Tracy touches nothing, like the knife.
+within a micrometre. Where a motion has to touch something, such as the avocado, only
+what the hand holds may touch it, or the hand itself while it holds nothing; the rest
+of the arm keeps clear, the board included. Every step checks Tracy's arms against the
+board and its table, and a demo stops with `ArmReachesIntoObstacle` where a link short
+of what a hand holds would go into them, planned or not.
 
 While the left hand comes down, every step compares the avocado's pose with the one
 the motions were planned for. If it has moved more than 1 cm, or turned more than
@@ -270,14 +275,22 @@ reachable too.
   pit, is held as a second hand would hold it. The left gripper closes round the upper
   half at half its height, twists it by 0.4 rad and back, and sets it down 9 cm away.
 - **Pit removal** (`tracy_pit_removal_demo.py`): after opening, the knife comes down edge
-  first above the middle of the pit and bites 3 mm into it. The pit comes away from the
-  flesh and sticks to the blade. The right hand turns the knife 0.4 rad and back about
-  the line along its edge through the pit's centre, so the pit turns in its hollow. It
-  lifts the pit straight out, carries it level and lowers it onto the board on Tracy's
-  right, where its arm reaches without strain. The pit never sinks into the flesh, at
-  any ripeness.
+  first above the middle of the pit, its handle raised as in dicing, and bites 3 mm into
+  it. The pit comes away from the flesh and sticks to the blade. The right hand turns
+  the knife 0.4 rad and back about the line along its edge through the pit's centre,
+  the way that lifts its wrist, so the pit turns in its hollow and the arm stays clear
+  of the table. It lifts the pit straight out, carries it level and lowers it onto the
+  board on Tracy's right, where its arm reaches without strain. The pit never sinks into
+  the flesh, at any ripeness.
 - **Dicing** (`tracy_dicing_demo.py`): after opening, the knife cuts the upper half
-  straight down, 16 mm apart, first along one direction and then across it. Each slice is
+  straight down, 16 mm apart, first along one direction and then across it. Its handle
+  is raised 0.244 rad, toward the right arm's shoulder, so the gripper stays 2 cm above
+  the board: the tip goes down first, and the knife is then drawn back along its edge
+  until the whole edge has passed through the half, as a slicing cut does. Before each
+  cut the knife glides the last millimetres from where its planned motion stopped to
+  where the cut starts, so the arm never jumps. The upper
+  half is laid 3 cm farther from Tracy than in opening, so the right forearm stays clear
+  of the pedestal on Tracy's table as the knife is drawn back. Each slice is
   held where it lies once it is cut, so the next cut goes through it. The edge reaches
   5 mm past the half on one side and over it on the other, on the side nearer the
   knife of those where it passes over no other piece, so it never rests on the lower
@@ -297,12 +310,17 @@ reachable too.
   7, 16 of 22 dice come out. For room, the upper half lies on the far side of the board
   and the spoon on Tracy's side, and the right arm parks its shoulder turned 0.3 rad
   out of the left arm's way.
-- **Knife peeling** (`tracy_knife_peeling_demo.py`): after opening, the left hand presses
-  the upper half, cut face down, onto the board and turns it once round. The knife
-  stands on Tracy's right side, leaning 0.4 rad, and cuts the skin off round the flesh's
-  outline 4 mm above the board. The left hand then picks the skin up and lays it
-  aside. This uses the upper half because lifting the skin off a half lying cut face up
-  would lift the flesh with it.
+- **Knife peeling** (`tracy_knife_peeling_demo.py`): the whole avocado lies with its
+  stem toward the right arm and its base 4 cm out over the board's left edge. The left
+  gripper comes in along the avocado's long axis from beyond its base, closes round it
+  12 mm from the base and lifts it into the air, like a fruit in a lathe. As an apple is
+  peeled, each stroke of the knife goes from the stem toward the hand on the side facing
+  the right arm, flat and just under the skin. It is pitched along the flesh between
+  47 mm and 104 mm from the base, 1 mm under it there, and takes one strip of skin and
+  flesh off, which falls onto the board. Between strokes the left wrist turns the
+  avocado by 30°, 12 times once round. The skin near the hand stays on. Tracy then sets
+  the peeled avocado back down where it lay and draws the open hand back along its axis
+  before lifting it (`PeelingStroke`).
 - **Squeezing** (`tracy_squeezing_demo.py`): the links of the left gripper collide with
   the avocado. The hand comes down at 1 mm/s until its fingertips press with 5 N
   together. Each fingertip gives a firmness: its force times the standard press depth
