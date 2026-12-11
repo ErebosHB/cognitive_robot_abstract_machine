@@ -32,6 +32,11 @@ from semantic_digital_twin.world_description.geometry import Scale
 from semantic_digital_twin.world_description.world_entity import Body
 
 from coraplex.face_tracking import FaceTrackingTask
+from semantic_digital_twin.specifications.connections import Connection6DoFSpecification
+from cramph.node import EndedByOwner, StatechartNode
+from cramph.data_types import ObservationStateValue
+from cramph.composites import Parallel
+from cramph.data_types import LifeCycleValue
 from coraplex.perception import FacePerception, FaceReport
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
@@ -86,6 +91,39 @@ def gaze_angle(robot: HSRB, body: Body) -> float:
         np.linalg.norm(looked_direction) * np.linalg.norm(body_direction)
     )
     return float(np.arccos(np.clip(cosine, -1.0, 1.0)))
+
+
+# %% a person walking past
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class PersonWalkingSideways(EndedByOwner, StatechartNode):
+    """
+    Moves a person sideways at a constant speed on every tick, for as long as its owner
+    runs it.
+    """
+
+    person: Human
+    """
+    The person who walks, attached to the world by a connection with six degrees of
+    freedom.
+    """
+
+    world_V_walk: np.ndarray
+    """
+    The velocity the person walks at, in meters per second in the world frame.
+    """
+
+    def on_tick(self) -> ObservationStateValue:
+        connection = self.person.root.parent_connection
+        step = self.world_V_walk * self.context.require_tick_duration()
+        connection.origin = (
+            HomogeneousTransformationMatrix.from_xyz_rpy(
+                *step, reference_frame=connection.parent
+            )
+            @ connection.origin
+        )
+        return ObservationStateValue.TRUE
 
 
 # %% the steps of following a face
@@ -260,6 +298,64 @@ def test_camera_ends_up_looking_at_the_followed_person(hsr_facing_the_sofa):
     )
 
     assert gaze_angle(robot, alice.root) < np.deg2rad(10.0)
+
+
+def test_following_a_face_out_of_the_heads_reach_ends_after_its_duration(
+    hsr_facing_the_sofa,
+):
+    """
+    A face the camera sees above what the head can tilt up to is followed as far as the
+    head reaches, and the following ends once its duration passed.
+    """
+    world, robot = hsr_facing_the_sofa
+    Human.get_annotation_specification(
+        "tall_guest", BodySpecification.box("tall_guest", Scale(0.25, 0.25, 0.3))
+    ).spawn(
+        world,
+        parent_T_self=robot.root.global_transform
+        @ HomogeneousTransformationMatrix.from_xyz_rpy(x=1.5, z=2.3),
+    )
+    action = FollowFaceAction(person_name="tall_guest", duration=timedelta(seconds=3))
+
+    run_plan(action, robot_extensions(robot))
+
+    assert action.life_cycle_state == LifeCycleValue.SUCCEEDED
+
+
+def test_camera_keeps_a_person_walking_sideways_in_view(hsr_facing_the_sofa):
+    """
+    While a person walks across in front of the robot, the camera keeps turning to their
+    face instead of stopping where it first looked at them.
+    """
+    world, robot = hsr_facing_the_sofa
+    walker = Human.get_annotation_specification(
+        "walker",
+        BodySpecification.box(
+            "walker",
+            Scale(0.25, 0.25, 0.3),
+            connection_specification=Connection6DoFSpecification(),
+        ),
+    ).spawn(
+        world,
+        parent_T_self=robot.root.global_transform
+        @ HomogeneousTransformationMatrix.from_xyz_rpy(x=2.0, z=1.2),
+    )
+    robot_left = robot.root.global_transform.to_np()[:3, 1]
+    start = walker.root.global_transform.to_np()[:3, 3]
+
+    run_plan(
+        Parallel(
+            nodes=[
+                FollowFaceAction(person_name="walker", duration=timedelta(seconds=6)),
+                PersonWalkingSideways(person=walker, world_V_walk=0.3 * robot_left),
+            ]
+        ),
+        robot_extensions(robot),
+    )
+
+    walked = np.linalg.norm(walker.root.global_transform.to_np()[:3, 3] - start)
+    assert walked > 1.5
+    assert gaze_angle(robot, walker.root) < np.deg2rad(10.0)
 
 
 def test_camera_turns_to_the_new_speaker(hsr_facing_the_sofa):

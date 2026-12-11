@@ -213,6 +213,16 @@ class Action(CompositeNode, ABC):
         """
 
 
+class FollowsMovingTarget(ABC):
+    """
+    An action that keeps the robot pointed at a target that moves, for as long as it
+    runs.
+
+    It may hold short of the target, such as at a joint limit, without having failed, so
+    a plan is never given up on for this action not approaching its goal.
+    """
+
+
 @dataclass(eq=False, repr=False, kw_only=True)
 class GoalAction(Action, SucceedsOnObservingTrue, FailsOnObservingFalse, ABC):
     """
