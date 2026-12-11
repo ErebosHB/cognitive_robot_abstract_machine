@@ -22,7 +22,6 @@ from cramspeech.human_robot_interaction import (
 from cramspeech.inference.introduction_model import IntroductionModel
 from cramspeech.microphone import Microphone
 from cramspeech.speech_recognizer import SpeechRecognizer
-from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 
 # %% running it
 
@@ -31,9 +30,7 @@ if __name__ == "__main__":
     speech = LoudspeakerVoice(microphone=microphone)
     demonstration = GuestGuidingDemonstration(
         executor_type=PumasPlanExecutor,
-        map_T_scene=HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=0.44, y=0.14, yaw=-0.058
-        ),
+        map_T_scene=GuestGuidingDemonstration.laser_map_T_scene,
         voice=SpokenVoice(speech=speech),
         host=ListeningHost(
             interaction=HumanRobotInteraction(

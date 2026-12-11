@@ -164,7 +164,7 @@ At the end, the sentence is printed.
 
 The scanning pose comes from the sofa in `KitchenEnvironment`, whose frame does not line
 up with the `map` frame of `apartment_master1`: the kitchen is placed in it at
-the `map_T_scene` in `find_free_seats_on_hsr.py`.
+`SofaDemonstration.laser_map_T_scene` in `sofa_demonstrations.py`.
 
 ## File layout
 
@@ -216,7 +216,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `scanning_distance = 1.8` | `free_seats_demonstration.py` | Puts the camera about 2.15 m from the seat cushions, the distance measured in the depth images of the original recordings. |
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
 | `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; Pumas reports no outcome, so arriving is judged by the distance of the base to the goal position. |
-| `map_T_scene = (0.44, 0.14, yaw -0.058)` | `find_free_seats_on_hsr.py` | Fitted to three room corners clicked on the laser map: the far wall at the bedroom end, the kitchen wall at the fridge end and the window wall at the oven end, taking the window wall at its cable channel. The corners still differ by 7 to 15 cm after the fit, since the room is 4.72 m by 9.05 m in the laser map and 4.86 m by 8.79 m in the model. |
+| `map_T_scene = (0.44, 0.14, yaw -0.058)` | `laser_map_T_scene` in `sofa_demonstrations.py` | Fitted to three room corners clicked on the laser map: the far wall at the bedroom end, the kitchen wall at the fridge end and the window wall at the oven end, taking the window wall at its cable channel. The corners still differ by 7 to 15 cm after the fit, since the room is 4.72 m by 9.05 m in the laser map and 4.86 m by 8.79 m in the model. |
 | `images_before_start = 30` | `camera_recording.py` | About one second of images at 30 Hz before the plan starts. |
 | `chair_seat_place_size = 0.5 × 0.5 × 0.5` | `SeatPerceptionTask` | The seat place of a chair added to the world. Estimated, not measured. |
 | `chair_matching_distance = 0.5` | `SeatPerceptionTask` | How close a detected chair must be to a chair of the world to be that chair. Estimated. |

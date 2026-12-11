@@ -191,6 +191,31 @@ follow it onto the map.
    running the demo.
 5. Run `$PY guide_guests_on_hsr.py`.
 
+### One step at a time
+
+To try the demo's steps on the robot one by one, set up steps 1 to 3 above, then run one
+of these. Each does exactly what the whole demo does in that step:
+
+| Step | Run | Where the robot starts | Needs |
+|---|---|---|---|
+| Seat detection | `$PY scan_sofa_on_hsr.py` (this folder) | about 1.5 m in front of the sofa, facing it | AMCL, Giskard, RoboKudo |
+| Driving to the sofa, looking at it | `$PY look_at_sofa_while_driving_on_hsr.py` (in [`../hsr_look_at_sofa_while_driving`](../hsr_look_at_sofa_while_driving/README.md)) | at the door | AMCL, Pumas, Giskard |
+| Looking at and following a face | `$PY follow_guest_face_on_hsr.py` (this folder) | at the door, facing out, a person outside | AMCL, Giskard, RoboKudo |
+| Conversation | `$PY cramspeech/demo/human_robot_interaction/demo.py --voice loudspeaker` (from the repository root) | anywhere; the robot does not move | a microphone and a loudspeaker, no ROS |
+
+- The seat detection parks the arm, lowers the torso, looks at each seat place, says
+  which seats are free and prints the report.
+- The face following looks at the guest at `face_height`, remembers the largest face
+  in view and follows it for 30 seconds (`following_duration` of `FaceFollowingStep`)
+  without saying anything.
+- The conversation is the human-robot interaction demo of cramspeech, the same
+  conversation the demo holds at the door; see its
+  [README](../../../../../cramspeech/demo/human_robot_interaction/README.md) for the
+  microphone options. `--voice robot` speaks with the HSR's speaker instead.
+
+`SofaScanningStep` and `FaceFollowingStep` are in
+`coraplex/src/coraplex/guest_guiding_steps.py`.
+
 Differences from the simulation:
 
 - The guests are people; the demo puts no boxes into the world and moves none.

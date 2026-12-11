@@ -30,6 +30,7 @@ from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart
+from krrood.patterns.classproperty import classproperty
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix,
     Pose,
@@ -108,6 +109,14 @@ class SofaDemonstration(RobotDemonstration, ABC):
     Where the robot starts in a simulated run: just inside the door in the south wall of
     the kitchen lab, facing into the room.
     """
+
+    @classproperty
+    def laser_map_T_scene(cls) -> HomogeneousTransformationMatrix:
+        """
+        :return: Where the kitchen lies on the laser map ``apartment_master1`` of the
+            kitchen lab, which the real HSR localizes in, for :attr:`map_T_scene`.
+        """
+        return HomogeneousTransformationMatrix.from_xyz_rpy(x=0.44, y=0.14, yaw=-0.058)
 
     def scene_specification(self) -> WorldSpecification:
         return WorldSpecification(world_source=KitchenEnvironment())

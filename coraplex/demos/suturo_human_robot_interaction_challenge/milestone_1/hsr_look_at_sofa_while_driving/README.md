@@ -11,6 +11,7 @@ environment:
 |---|---|
 | `python look_at_sofa_while_driving_in_mujoco.py` | A MuJoCo viewer. |
 | `python test_look_at_sofa_while_driving.py` | No viewer; exit code 0 if the camera looks at the sofa after the drive. |
+| `python look_at_sofa_while_driving_on_hsr.py` | The real robot driven by Pumas; start AMCL, Pumas and Giskard as the [guest guiding demo](../hsr_guide_guests_to_free_seats/README.md#on-the-real-robot) describes and put the robot at the door. |
 
 The plan:
 
@@ -32,4 +33,4 @@ The scene, the drive and the physics settings are shared with the milestone 0 de
 | Camera off the sofa's origin | at most 0.005 rad |
 | Driving direction off the front of the base | at most 0.02 rad |
 
-Never run on the real robot.
+Never run on the real robot so far.
