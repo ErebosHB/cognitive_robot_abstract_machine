@@ -10,9 +10,10 @@ from abc import ABC, abstractmethod
 from copy import deepcopy
 from dataclasses import dataclass, field
 
+import manifold3d
 import numpy as np
 import trimesh
-from fruit.cutting import BodyPose, CuttingPlane, FruitPiece
+from fruit.cutting import BodyPose, FruitPiece
 from fruit.knife_strokes import BladePose, OutlineCircuit
 from scipy.spatial.transform import Rotation
 from semantic_digital_twin.adapters.package_resolver import CompositePathResolver
@@ -196,27 +197,39 @@ class AvocadoTurn(ABC):
 
     def turn_avocado(self, *, angle: float) -> None:
         """
-        Turn the last joint of the arm holding the piece, and lead the piece with it, to
-        where it is turned that far from its start.
+        Lead the piece to where it is turned that far from its start, and turn the arm
+        holding it so its hand holds it there, from where the arm's last joint alone
+        would turn the hand.
 
         :param angle: How far the knife has gone round it, in radians.
         """
         demonstration = self.demonstration
-        joint_positions = self.hand_start.copy()
-        joint_positions[-1] += angle * self.wrist_turn_per_radian
-        demonstration.robot.move_arm(
-            arm=demonstration.holding_arm,
-            simulation=demonstration.simulation,
-            joint_positions=joint_positions,
-        )
+        arm = demonstration.holding_arm
+        wrist_turned = self.hand_start.copy()
+        wrist_turned[-1] += angle * self.wrist_turn_per_radian
         rotation = self.rotation(angle=angle)
         start = self.avocado_start
-        demonstration.simulation.move_led_body(
-            body_name=demonstration.holding_arm.held.body_name,
+        turned = BodyPose(
             position=self.centre + rotation.apply(start.position - self.centre),
             quaternion=(
                 rotation * Rotation.from_quat(start.quaternion, scalar_first=True)
             ).as_quat(scalar_first=True),
+            velocity=np.zeros(6),
+        )
+        demonstration.robot.move_arm(
+            arm=arm,
+            simulation=demonstration.simulation,
+            joint_positions=arm.kinematics.joint_positions_reaching(
+                tip_pose=demonstration.in_tracys_world(
+                    transformation=turned.transformation() @ arm.held.tip_in_body
+                ),
+                start=wrist_turned,
+            ),
+        )
+        demonstration.simulation.move_led_body(
+            body_name=arm.held.body_name,
+            position=turned.position,
+            quaternion=turned.quaternion,
         )
 
 
@@ -809,7 +822,6 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         """
         end_effector = self.holding_arm.kinematics.arm.end_effector
         knuckle = end_effector.knuckle_joint
-        tool = end_effector.tool_frame
         closures = np.linspace(
             knuckle.dof.limits.lower.position, knuckle.dof.limits.upper.position, 9
         )
@@ -818,17 +830,90 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         for closure in closures:
             knuckle.position = float(closure)
             thumb, finger = (
-                np.vstack(
-                    [
-                        shape.mesh_in_frame(target_frame=tool).vertices
-                        for shape in pad.visual.shapes
-                    ]
-                )[:, 0]
+                self.pad_corners(pad=pad)[:, 0]
                 for pad in (end_effector.thumb.tip, end_effector.finger.tip)
             )
             gaps.append(max(thumb.min() - finger.max(), finger.min() - thumb.max()))
         knuckle.position = before
         return float(np.interp(width, gaps[::-1], closures[::-1]))
+
+    def pad_corners(self, *, pad: Body) -> np.ndarray:
+        """
+        :param pad: The thumb's or the finger's pad of the left gripper.
+        :return: The corners of the pad's meshes in the left hand's tool frame, where
+            the gripper's knuckles are now, in metres, one row each.
+        """
+        tool = self.holding_arm.kinematics.arm.end_effector.tool_frame
+        return np.vstack(
+            [
+                shape.mesh_in_frame(target_frame=tool).vertices
+                for shape in pad.visual.shapes
+            ]
+        )
+
+    def pad_gap_at_touch(
+        self,
+        *,
+        piece: FruitPiece,
+        tool_pose: np.ndarray,
+        refinements: int = 4,
+    ) -> float:
+        """
+        :param piece: A piece of the avocado.
+        :param tool_pose: A pose of the left hand's tool frame round the piece, in the
+            scene, as a 4x4 homogeneous transformation.
+        :param refinements: How often the gap is worked out again with the pads where
+            the last gap puts them, as they swing along the piece while closing.
+        :return: How far apart the pads of the gripper stand once the first of them,
+            closing about the tool frame, reaches the piece, in metres.
+        """
+        knuckle = self.holding_arm.kinematics.arm.end_effector.knuckle_joint
+        before = knuckle.position
+        gap = self.piece_width_between_pads(piece=piece, tool_pose=tool_pose)
+        for _ in range(refinements):
+            knuckle.position = self.closure_for_width(width=gap)
+            gap = self.piece_width_between_pads(piece=piece, tool_pose=tool_pose)
+        knuckle.position = before
+        return gap
+
+    def piece_width_between_pads(
+        self, *, piece: FruitPiece, tool_pose: np.ndarray
+    ) -> float:
+        """
+        :param piece: A piece of the avocado.
+        :param tool_pose: A pose of the left hand's tool frame round the piece, in the
+            scene, as a 4x4 homogeneous transformation.
+        :return: Twice the farthest the piece reaches from the tool frame along the
+            hand's closing axis across the pads of the gripper as they are now, in
+            metres.
+        """
+        end_effector = self.holding_arm.kinematics.arm.end_effector
+        pads = np.vstack(
+            [
+                self.pad_corners(pad=pad)
+                for pad in (end_effector.thumb.tip, end_effector.finger.tip)
+            ]
+        )
+        low, high = pads.min(axis=0), pads.max(axis=0)
+        length = 2.0 * float(np.linalg.norm(piece.outline.extents))
+        piece_T_tool = (
+            np.linalg.inv(self.fruit.pose_of(piece=piece).transformation()) @ tool_pose
+        )
+        between_pads = (
+            manifold3d.Manifold.cube((length, *(high - low)[1:]))
+            .translate((-length / 2, low[1], low[2]))
+            .transform(piece_T_tool[:3])
+        )
+        reached = (
+            manifold3d.Manifold.batch_boolean(
+                [part.solid for part in piece.parts], manifold3d.OpType.Add
+            )
+            ^ between_pads
+        )
+        corners = reached.to_mesh().vert_properties[:, :3]
+        tool_T_piece = np.linalg.inv(piece_T_tool)
+        along_closing = corners @ tool_T_piece[0, :3] + tool_T_piece[0, 3]
+        return 2.0 * float(np.abs(along_closing).max())
 
     def grasp(
         self,
@@ -857,12 +942,6 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
                     lowest[2] + self.grasp_level * (highest[2] - lowest[2]),
                 ]
             )
-        section = piece.section(
-            plane=CuttingPlane(point=point, normal=np.array([0.0, 0.0, 1.0])).seen_from(
-                pose=pose
-            ),
-            materials=piece.materials(),
-        )
         above = self.downward_hand_pose(
             point=point + np.array([0.0, 0.0, self.lift_height]),
             closing_direction=closing_direction,
@@ -870,12 +949,10 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         self.turn_gripper(closure=0.0)
         self.move_tip_to(arm=self.holding_arm, tip_pose=above)
         self.move_hand_to(point=point)
-        width = float(
-            np.ptp(pose.to_world(points=section.outline_points()) @ closing_direction)
+        gap = self.pad_gap_at_touch(
+            piece=piece, tool_pose=self.robot.tip_pose(arm=self.holding_arm)
         )
-        self.turn_gripper(
-            closure=self.closure_for_width(width=width - self.grip_squeeze)
-        )
+        self.turn_gripper(closure=self.closure_for_width(width=gap - self.grip_squeeze))
         self.hold_in_hand(piece=piece)
 
     def downward_hand_pose(

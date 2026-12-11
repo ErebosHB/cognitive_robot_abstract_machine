@@ -226,8 +226,9 @@ only moves in and out. The halves stay where they lie, and the arms go back to w
 they started.
 
 The stroke is level with the board however the avocado lies (`LevelStrokeAroundPit`),
-so only the left arm's last wrist joint turns, by about 6.6 rad. The left hand starts
-that joint turned to leave it room.
+so the left arm turns it with its last wrist joint, by about 6.6 rad; at each step the
+other joints only correct how the hand holds it, in the same single posture. The left
+hand starts that joint turned to leave it room.
 
 The motions between are planned with `giskardpy` before the scene is shown
 (`demos/motion_planning.py`): the left hand onto the avocado, the knife to 10 cm from
@@ -240,6 +241,10 @@ what the hand holds may touch it, or the hand itself while it holds nothing; the
 of the arm keeps clear, the board included. Every step checks Tracy's arms against the
 board and its table, and a demo stops with `ArmReachesIntoObstacle` where a link short
 of what a hand holds would go into them, planned or not.
+
+The left gripper closes 2 mm narrower than the piece it takes is wide where its pads
+first touch it, worked out with the pads where they swing to as they close, so they
+press only about a millimetre into it.
 
 While the left hand comes down, every step compares the avocado's pose with the one
 the motions were planned for. If it has moved more than 1 cm, or turned more than

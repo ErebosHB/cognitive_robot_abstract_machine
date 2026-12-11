@@ -5241,11 +5241,56 @@ class TracyRun:
     step to the next, in radians per second.
     """
 
+    most_arm_moves_in_a_step: int
+    """
+    The most times one of Tracy's led arms was put in other joint positions within one
+    step of the simulation.
+    """
+
+    deepest_pad_press: float
+    """
+    How far the pads of Tracy's left gripper reached into what that hand held at most,
+    after every 25th step, in metres; zero if they never reached in.
+    """
+
     hand_offset_at_hold: np.ndarray
     """
     How far the tip of Tracy's left hand is from the middle of the halving's circuit
     along the floor's axes when the hand takes hold of the avocado, in metres.
     """
+
+
+def link_distances(
+    *, simulation: Any, link_names: set[str], body_name: str
+) -> dict[str, float]:
+    """
+    :param simulation: A MuJoCo simulation of the fruit with Tracy's links in it.
+    :param link_names: Names of some of Tracy's links.
+    :param body_name: The name of a body of the simulation.
+    :return: How far each of those links' meshes is from the body's colliding geoms at
+        the closest, in metres, below zero where it reaches in, by the link's name.
+    """
+    model, data = simulation.model, simulation.data
+    body = simulation.body_id(body_name=body_name)
+    targets = [
+        geom
+        for geom in range(model.ngeom)
+        if model.geom_bodyid[geom] == body
+        and (model.geom_contype[geom] or model.geom_conaffinity[geom])
+    ]
+    distances = {}
+    for geom in range(model.ngeom):
+        link = mujoco.mj_id2name(
+            model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[geom]
+        )
+        if link not in link_names:
+            continue
+        for target in targets:
+            distance = mujoco.mj_geomDistance(
+                model, data, geom, target, 0.01, np.zeros(6)
+            )
+            distances[link] = min(distances.get(link, distance), distance)
+    return distances
 
 
 def tracy_demonstration(
@@ -5289,6 +5334,8 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
         fastest_joint_speeds=[
             np.zeros(len(arm.joint_positions)) for arm in demonstration.robot.arms
         ],
+        most_arm_moves_in_a_step=0,
+        deepest_pad_press=0.0,
         hand_offset_at_hold=np.full(2, np.nan),
     )
     step = demonstration.step
@@ -5296,9 +5343,22 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
     robot = demonstration.robot
     time_step = demonstration.simulation.time_step
     previous_positions = [arm.joint_positions.copy() for arm in robot.arms]
+    move_arm = robot.move_arm
+    moves_in_this_step = [0 for _ in robot.arms]
+
+    def move_arm_and_count(
+        *, arm: Any, simulation: Any, joint_positions: np.ndarray
+    ) -> None:
+        if not np.array_equal(joint_positions, arm.joint_positions):
+            moves_in_this_step[robot.arms.index(arm)] += 1
+        move_arm(arm=arm, simulation=simulation, joint_positions=joint_positions)
 
     def step_and_measure_the_grips() -> None:
         step()
+        run.most_arm_moves_in_a_step = max(
+            run.most_arm_moves_in_a_step, *moves_in_this_step
+        )
+        moves_in_this_step[:] = [0 for _ in robot.arms]
         for number, arm in enumerate(robot.arms):
             speeds = (
                 np.abs(arm.joint_positions - previous_positions[number]) / time_step
@@ -5324,6 +5384,20 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
             == 0
         ):
             run.arm_positions.append([arm.joint_positions.copy() for arm in robot.arms])
+            holding = demonstration.holding_arm
+            if holding.held is not None:
+                end_effector = holding.kinematics.arm.end_effector
+                distances = link_distances(
+                    simulation=demonstration.simulation,
+                    link_names={
+                        pad.name.name
+                        for pad in (end_effector.thumb.tip, end_effector.finger.tip)
+                    },
+                    body_name=holding.held.body_name,
+                )
+                run.deepest_pad_press = max(
+                    run.deepest_pad_press, -min(distances.values(), default=0.0)
+                )
 
     def take_hold_and_measure_where() -> None:
         take_hold_of_avocado()
@@ -5335,6 +5409,7 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
 
     demonstration.step = step_and_measure_the_grips
     demonstration.take_hold_of_avocado = take_hold_and_measure_where
+    robot.move_arm = move_arm_and_count
     demonstration.run()
     return run
 
@@ -5856,39 +5931,6 @@ class TracyKnifePeelingRun:
     """
 
 
-def links_reaching_into(
-    *, simulation: Any, link_names: set[str], body_name: str
-) -> set[str]:
-    """
-    :param simulation: A MuJoCo simulation of the fruit with Tracy's links in it.
-    :param link_names: Names of some of Tracy's links.
-    :param body_name: The name of a body of the simulation.
-    :return: The names of those links whose meshes reach into the body's colliding
-        geoms, touching or not.
-    """
-    model, data = simulation.model, simulation.data
-    body = simulation.body_id(body_name=body_name)
-    targets = [
-        geom
-        for geom in range(model.ngeom)
-        if model.geom_bodyid[geom] == body
-        and (model.geom_contype[geom] or model.geom_conaffinity[geom])
-    ]
-    reaching = set()
-    for geom in range(model.ngeom):
-        link = mujoco.mj_id2name(
-            model, mujoco.mjtObj.mjOBJ_BODY, model.geom_bodyid[geom]
-        )
-        if link not in link_names:
-            continue
-        if any(
-            mujoco.mj_geomDistance(model, data, geom, target, 0.01, np.zeros(6)) < 0.0
-            for target in targets
-        ):
-            reaching.add(link)
-    return reaching
-
-
 @pytest.fixture(scope="module")
 def tracy_knife_peeling_run(cutting: ModuleType) -> TracyKnifePeelingRun:
     """
@@ -5937,11 +5979,13 @@ def tracy_knife_peeling_run(cutting: ModuleType) -> TracyKnifePeelingRun:
         ):
             return
         reaching_in.update(
-            links_reaching_into(
+            link
+            for link, distance in link_distances(
                 simulation=simulation,
                 link_names=gripper_links,
                 body_name=released["body"],
-            )
+            ).items()
+            if distance < 0.0
         )
 
     demonstration.pick_up_avocado = pick_up_and_record_where
@@ -6362,6 +6406,41 @@ def test_tracys_arms_keep_apart_all_through(request, tracy_run_name):
         assert all(contact.distance >= least_distance for contact in contacts)
 
 
+@pytest.mark.parametrize("width", [0.03, 0.05, 0.07])
+def test_tracys_left_gripper_closed_for_a_width_holds_its_pads_that_far_apart(
+    cutting, width
+):
+    """
+    Closed to the knuckle position worked out for a width, the meshes of the pads of
+    Tracy's left gripper stand that far apart in the simulation.
+    """
+    demonstration = tracy_demonstration()
+    arm = demonstration.holding_arm
+    demonstration.robot.close_gripper(
+        arm=arm,
+        closure=demonstration.closure_for_width(width=width),
+        simulation=demonstration.simulation,
+    )
+    demonstration.step()
+    simulation = demonstration.simulation
+    model = simulation.model
+    end_effector = arm.kinematics.arm.end_effector
+    thumb, finger = (
+        [
+            geom
+            for geom in range(model.ngeom)
+            if model.geom_bodyid[geom] == simulation.body_id(body_name=pad.name.name)
+        ]
+        for pad in (end_effector.thumb.tip, end_effector.finger.tip)
+    )
+    gap = min(
+        mujoco.mj_geomDistance(model, simulation.data, one, other, 0.2, np.zeros(6))
+        for one in thumb
+        for other in finger
+    )
+    assert gap == pytest.approx(width, abs=0.0002)
+
+
 def test_tracys_arm_led_into_the_table_stops_the_demonstration(cutting):
     """
     A step with a link of one of Tracy's arms in the table raises instead of leading the
@@ -6425,6 +6504,28 @@ def test_tracys_arms_keep_out_of_the_board_and_the_table_all_through(
             if contact.distance < 0.0
         }
     assert reaching_in == set()
+
+
+@tracy_runs()
+def test_tracys_arms_are_moved_at_most_once_a_step(request, tracy_run_name):
+    """
+    Within one step of the simulation each of Tracy's arms is put in new joint
+    positions at most once, so what is simulated is the one posture the step chose.
+    """
+    tracy_run = tracy_run_named(request=request, name=tracy_run_name)
+    assert tracy_run.most_arm_moves_in_a_step == 1
+
+
+@tracy_runs()
+def test_tracys_pads_press_into_what_they_hold_no_deeper_than_the_grip_squeezes(
+    request, tracy_run_name
+):
+    """
+    The pads of Tracy's left gripper reach no deeper into what that hand holds than the
+    gripper is closed narrower than it.
+    """
+    tracy_run = tracy_run_named(request=request, name=tracy_run_name)
+    assert tracy_run.deepest_pad_press <= tracy_run.demonstration.grip_squeeze
 
 
 @pytest.fixture(scope="module")
