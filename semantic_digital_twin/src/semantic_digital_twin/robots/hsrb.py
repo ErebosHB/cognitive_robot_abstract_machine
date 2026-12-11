@@ -492,6 +492,11 @@ class HSRBNeck(
     ],
     ServoedRobotPart,
 ):
+    """
+    The neck of the HSR, from the torso lift link through the head's pan and tilt joints
+    to the head, which carries the cameras.
+    """
+
     @property
     def drive_of_each_joint(self) -> dict[JointName, JointDrive]:
         head = JointDrive(
@@ -515,7 +520,7 @@ class HSRBNeck(
     ) -> Self:
         return cls(
             root=robot_root._world.get_body_in_branch_by_name(
-                robot_root, "head_pan_link"
+                robot_root, "torso_lift_link"
             ),
             tip=robot_root._world.get_body_in_branch_by_name(
                 robot_root, "head_tilt_link"

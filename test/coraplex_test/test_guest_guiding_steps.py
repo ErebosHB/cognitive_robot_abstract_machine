@@ -11,8 +11,14 @@ import pytest
 
 from coraplex.guest_guiding_steps import FaceFollowingStep, SofaScanningStep
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
-from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.navigation import (
+    LookAtAction,
+)
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from coraplex.sofa_demonstrations import FreeSeatSentence
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 
@@ -42,14 +48,14 @@ class RecordingFaceFollowing(RunRecording, FaceFollowingStep):
 @requires_hsr
 def test_the_sofa_scan_gets_ready_to_drive_then_scans():
     """
-    The scan parks the arm and lowers the torso in a run of its own, then scans the sofa
-    as the guest guiding demonstration does.
+    The scan parks the arm, lowers the torso and centres the head in a run of its own,
+    then scans the sofa as the guest guiding demonstration does.
     """
     step = RecordingSofaScan(voice=RecordingVoice())
     step.perform_plan(world=step.build_simulated_world())
 
     assert step.performed == [
-        [ParkArmsAction, MoveTorsoAction],
+        [ParkArmsAction, MoveTorsoAction, CenterHeadAction],
         [MoveTorsoAction, DetectSeatsAction, MoveTorsoAction],
     ]
 

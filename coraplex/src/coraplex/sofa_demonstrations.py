@@ -26,7 +26,11 @@ from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.node import StatechartNode
@@ -237,8 +241,8 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def departure_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
-        :return: What the robot does before it turns or drives: park the arm, then
-            lower the torso.
+        :return: What the robot does before it turns or drives: park the arm, lower the
+            torso and move the head into its default position.
         """
         return [
             ParkArmsAction(
@@ -247,6 +251,7 @@ class SofaDemonstration(RobotDemonstration, ABC):
                 ).robot.all_arms
             ),
             MoveTorsoAction(torso_state=TorsoState.LOW),
+            CenterHeadAction(),
         ]
 
     @staticmethod

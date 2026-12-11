@@ -27,8 +27,14 @@ from coraplex.robot_plans.actions.composite.facing import (
 )
 from coraplex.pumas_navigation import PumasPlanExecutor
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
-from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.navigation import (
+    LookAtAction,
+)
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from coraplex.voice import RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.definitions import TorsoState
@@ -302,6 +308,7 @@ def test_one_guest_takes_five_runs():
     driving_while_looking = [
         ParkArmsAction,
         MoveTorsoAction,
+        CenterHeadAction,
         FaceAndLookAtAction,
         NavigateAndLookAtAction,
     ]
@@ -326,13 +333,19 @@ def test_the_second_guest_is_received_after_a_drive_to_the_door():
     run = GuidedRun.from_occupied_seats(occupied_seats=[])
     demonstration, world = run.demonstration, run.world
     second_guest_runs = demonstration.performed[5:]
-    [_, _, face_and_look, navigate_and_look] = demonstration.run_nodes[5]
+    [*_, face_and_look, navigate_and_look] = demonstration.run_nodes[5]
     at_door = demonstration.guest_look_target(
         world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
     )
 
     assert second_guest_runs[:3] == [
-        [ParkArmsAction, MoveTorsoAction, FaceAndLookAtAction, NavigateAndLookAtAction],
+        [
+            ParkArmsAction,
+            MoveTorsoAction,
+            CenterHeadAction,
+            FaceAndLookAtAction,
+            NavigateAndLookAtAction,
+        ],
         [LookAtAction],
         [LookAtAction, FollowFaceAction],
     ]
@@ -454,7 +467,7 @@ def test_the_robot_looks_at_the_sofa_while_driving_to_it():
     ]
 
     assert len(drives_to_sofa) == demonstration.guest_count
-    for _, _, face_and_look, navigate_and_look in drives_to_sofa:
+    for *_, face_and_look, navigate_and_look in drives_to_sofa:
         assert face_and_look.look_at.look_target.position.to_np() == pytest.approx(sofa)
         assert navigate_and_look.look_at.look_target.position.to_np() == pytest.approx(
             sofa

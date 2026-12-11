@@ -12,15 +12,21 @@ from coraplex import sofa_demonstrations
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from coraplex.sofa_demonstrations import SofaDemonstration, SofaScanningDemonstration
+from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
-from semantic_digital_twin.robots.hsrb import HSRB
+from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 
+from ..plan_running import robot_extensions, simulated_executor, statechart_of
 from .sofa_run_recording import RunRecording
 
 pytestmark = pytest.mark.skipif(
@@ -53,21 +59,41 @@ def test_plan_drives_to_the_sofa():
     demonstration.perform_plan(world=demonstration.build_simulated_world())
 
     assert demonstration.performed == [
-        [ParkArmsAction, MoveTorsoAction, PathPlanningNavigateAction, MoveTorsoAction]
+        [
+            ParkArmsAction,
+            MoveTorsoAction,
+            CenterHeadAction,
+            PathPlanningNavigateAction,
+            MoveTorsoAction,
+        ]
     ]
 
 
-def test_the_robot_drives_with_the_torso_low():
+def test_the_departure_puts_the_head_straight_ahead_with_the_torso_low():
     """
-    Before it drives, the robot lowers its torso, once its arm is parked.
+    However the head and the torso were left, such as looking up at a guest, the robot
+    leaves with its arm parked, its torso low and its head looking straight ahead.
     """
     demonstration = RecordingScanningDemonstration()
+    world = demonstration.build_simulated_world()
+    [robot] = world.get_semantic_annotations_by_type(HSRB)
+    world.get_connection_by_name(HSRBJoint.HEAD_PAN).position = 0.8
+    world.get_connection_by_name(HSRBJoint.HEAD_TILT).position = 0.4
+    world.get_connection_by_name(HSRBJoint.ARM_LIFT).position = 0.5
+    executor = simulated_executor(robot_extensions(robot))
+    departure = Sequence(nodes=demonstration.departure_nodes(context=executor.context))
 
-    demonstration.perform_plan(world=demonstration.build_simulated_world())
+    executor.compile(statechart=statechart_of(executor, departure))
+    executor.execute()
 
-    [[park_arms, lower_torso, drive, *_]] = demonstration.run_nodes
-    assert isinstance(lower_torso, MoveTorsoAction)
-    assert lower_torso.torso_state == TorsoState.LOW
+    lowest_torso = robot.get_torso().get_joint_state_by_type(TorsoState.LOW)
+    assert [
+        world.get_connection_by_name(HSRBJoint.HEAD_PAN).position,
+        world.get_connection_by_name(HSRBJoint.HEAD_TILT).position,
+    ] == pytest.approx([0.0, 0.0], abs=0.05)
+    assert [connection.position for connection in lowest_torso.connections] == (
+        pytest.approx(lowest_torso.target_values, abs=0.02)
+    )
 
 
 # %% where the robot looks

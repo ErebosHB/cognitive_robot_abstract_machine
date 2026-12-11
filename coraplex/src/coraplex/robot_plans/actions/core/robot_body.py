@@ -94,6 +94,24 @@ class MoveTorsoAction(SequentialAction, HasTorsoStateParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
+class CenterHeadAction(SequentialAction):
+    """
+    Moves the head into its default position, every joint of the neck at zero, so the
+    camera looks straight ahead of the torso, whatever it looked at before.
+    """
+
+    def create_steps(self) -> list[StatechartNode]:
+        neck_joints = self.robot.get_torso().neck.active_connections
+        return [
+            JointPositionList(
+                goal_state=JointState(
+                    connections=neck_joints, target_values=[0.0] * len(neck_joints)
+                )
+            )
+        ]
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
 class SetGripperAction(OperatesGripper, GoalAction, HasGripperConfigurationParameter):
     """
     Moves a gripper to the given configuration.

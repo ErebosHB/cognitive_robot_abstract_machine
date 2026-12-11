@@ -19,9 +19,9 @@ from semantic_digital_twin.world import World
 @dataclass(kw_only=True)
 class SofaScanningStep(GuestGuidingDemonstration):
     """
-    Parks the arm and lowers the torso, scans the sofa from where the robot stands, as
-    the guest guiding demonstration does on arriving at the sofa, and says which seat
-    places are free.
+    Parks the arm, lowers the torso and centres the head, scans the sofa from where the
+    robot stands, as the guest guiding demonstration does on arriving at the sofa, and
+    says which seat places are free.
     """
 
     ros_node_name: str = "hsr_sofa_scanning_step"

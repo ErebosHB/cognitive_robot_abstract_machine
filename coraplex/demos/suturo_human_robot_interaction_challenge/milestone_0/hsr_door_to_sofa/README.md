@@ -153,7 +153,7 @@ of `apartment3`, in the start scripts' `map_name:=` and as the robot's `MAP_PATH
 
 The run is one Giskard run of three parts:
 
-1. Giskard parks the arm and lowers the torso.
+1. Giskard parks the arm, lowers the torso and moves the head into its default position.
 2. Pumas drives to the scanning pose: `PumasPlanExecutor` puts a `PumasNavigateAction` in
    the place of the path-planned drive, so Pumas plans the path on its laser map and
    drives to the position, then Giskard turns the base on the spot to face the sofa (see
