@@ -194,14 +194,14 @@ the replay `CameraRecordingReplay` in `coraplex/src/coraplex/camera_recordings.p
 ## The plan
 
 Each step below is a run of its own, since what follows depends on the scan. Before
-every drive the robot parks its arm and turns its base to what it looks at, so the
+every drive the robot parks its arm, lowers its torso and turns its base to what it looks at, so the
 head never has to turn round to a target behind it:
 
 ```
-return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest); not for the first guest
+return to the door:  ParkArmsAction, MoveTorsoAction(low), FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest); not for the first guest
 see the guest:       LookAtAction(guest)
 talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, 3 s), repeated while the conversation goes on
-guide the guest:     ParkArmsAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
+guide the guest:     ParkArmsAction, MoveTorsoAction(low), FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
 scan:                MoveTorsoAction(low), DetectSeatsAction(each seat), MoveTorsoAction(low)
 offer the seat:      LookAtAction(guest), FollowFaceAction(guest, 3 s), while the robot speaks
 ```

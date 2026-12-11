@@ -19,8 +19,9 @@ from semantic_digital_twin.world import World
 @dataclass(kw_only=True)
 class SofaScanningStep(GuestGuidingDemonstration):
     """
-    Parks the arm, scans the sofa from where the robot stands, as the guest guiding
-    demonstration does on arriving at the sofa, and says which seat places are free.
+    Parks the arm and lowers the torso, scans the sofa from where the robot stands, as
+    the guest guiding demonstration does on arriving at the sofa, and says which seat
+    places are free.
     """
 
     ros_node_name: str = "hsr_sofa_scanning_step"
@@ -30,8 +31,8 @@ class SofaScanningStep(GuestGuidingDemonstration):
 
     def perform_plan(self, *, world: World) -> None:
         """
-        Differs from :meth:`GuestGuidingDemonstration.perform_plan` in only parking the
-        arm and scanning the sofa, noted in a new :attr:`report`.
+        Differs from :meth:`GuestGuidingDemonstration.perform_plan` in only doing the
+        :meth:`departure_nodes` and scanning the sofa, noted in a new :attr:`report`.
         """
         self.report = GuidingReport(clock=self.clock)
         self.execute_sequence(

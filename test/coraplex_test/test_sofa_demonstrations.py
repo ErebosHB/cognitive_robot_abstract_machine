@@ -53,8 +53,21 @@ def test_plan_drives_to_the_sofa():
     demonstration.perform_plan(world=demonstration.build_simulated_world())
 
     assert demonstration.performed == [
-        [ParkArmsAction, PathPlanningNavigateAction, MoveTorsoAction]
+        [ParkArmsAction, MoveTorsoAction, PathPlanningNavigateAction, MoveTorsoAction]
     ]
+
+
+def test_the_robot_drives_with_the_torso_low():
+    """
+    Before it drives, the robot lowers its torso, once its arm is parked.
+    """
+    demonstration = RecordingScanningDemonstration()
+
+    demonstration.perform_plan(world=demonstration.build_simulated_world())
+
+    [[park_arms, lower_torso, drive, *_]] = demonstration.run_nodes
+    assert isinstance(lower_torso, MoveTorsoAction)
+    assert lower_torso.torso_state == TorsoState.LOW
 
 
 # %% where the robot looks

@@ -17,6 +17,7 @@ The plan:
 
 ```
 ParkArmsAction(all arms)
+MoveTorsoAction(low)
 FaceAndLookAtAction(
     FaceAtAction(sofa),
     LookAtAction(sofa))

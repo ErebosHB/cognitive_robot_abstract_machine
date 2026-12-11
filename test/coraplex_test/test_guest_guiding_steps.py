@@ -40,16 +40,16 @@ class RecordingFaceFollowing(RunRecording, FaceFollowingStep):
 
 
 @requires_hsr
-def test_the_sofa_scan_parks_the_arm_then_scans():
+def test_the_sofa_scan_gets_ready_to_drive_then_scans():
     """
-    The scan parks the arm in a run of its own, then scans the sofa as the guest guiding
-    demonstration does.
+    The scan parks the arm and lowers the torso in a run of its own, then scans the sofa
+    as the guest guiding demonstration does.
     """
     step = RecordingSofaScan(voice=RecordingVoice())
     step.perform_plan(world=step.build_simulated_world())
 
     assert step.performed == [
-        [ParkArmsAction],
+        [ParkArmsAction, MoveTorsoAction],
         [MoveTorsoAction, DetectSeatsAction, MoveTorsoAction],
     ]
 

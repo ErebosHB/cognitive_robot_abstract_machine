@@ -237,14 +237,16 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def departure_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
-        :return: What the robot does before it drives: park the arm.
+        :return: What the robot does before it turns or drives: park the arm, then
+            lower the torso.
         """
         return [
             ParkArmsAction(
                 arms=context.require_extension(
                     extension_type=RobotAccess
                 ).robot.all_arms
-            )
+            ),
+            MoveTorsoAction(torso_state=TorsoState.LOW),
         ]
 
     @staticmethod
