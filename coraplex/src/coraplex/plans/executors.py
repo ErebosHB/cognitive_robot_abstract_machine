@@ -34,7 +34,7 @@ from coraplex.plans.plan_transformation import (
     ConfigurationTransformation,
 )
 from coraplex.plans.underspecified import UnderspecifiedChildChooser
-from coraplex.robot_plans.actions.base import Action
+from coraplex.robot_plans.actions.base import Action, FollowsMovingTarget
 from coraplex.robot_plans.actions.core.navigation import DrivesBase
 from coraplex.robot_plans.plan_transformations import (
     CloseFingersToObjectWidth,
@@ -279,24 +279,39 @@ class PlanExecutor(Executor, ABC):
 
     def _add_stall_detection(self, statechart: Statechart) -> None:
         """
-        Cancel the statechart once a plan node stops approaching its goal.
-
-        Only the motions a plan node holds when it is compiled are watched; an action a
-        statement node chooses later is watched by its own stall monitor. A plan node
-        holding no motion yet is not watched at all, since it would read as stalled from
-        its first tick.
+        Cancel the statechart once a watched part of the plan stops approaching its
+        goal, see :meth:`progress_watched_nodes`.
 
         :param statechart: The statechart the plan was added to, which expanded it.
         """
         for plan_node in self.plan_nodes:
-            if not any(
-                isinstance(node, ConvergingTask)
-                for node in [plan_node, *plan_node.descendants]
-            ):
-                continue
-            still_progressing = StillProgressing(monitored_node=plan_node)
-            statechart.add_node(node=still_progressing)
-            statechart.add_node(node=still_progressing.cancel_motion())
+            for watched_node in self.progress_watched_nodes(node=plan_node):
+                still_progressing = StillProgressing(monitored_node=watched_node)
+                statechart.add_node(node=still_progressing)
+                statechart.add_node(node=still_progressing.cancel_motion())
+
+    def progress_watched_nodes(self, *, node: StatechartNode) -> list[StatechartNode]:
+        """
+        Only the motions a node holds when it is compiled are watched; an action a
+        statement node chooses later is watched by its own stall monitor. Neither a part
+        holding no motion yet, which would read as stalled from its first tick, nor an
+        action that :class:`~coraplex.robot_plans.actions.base.FollowsMovingTarget` is.
+
+        :param node: A node of the plan.
+        :return: The largest parts of ``node`` that are watched for progress.
+        """
+        if isinstance(node, FollowsMovingTarget):
+            return []
+        subtree = [node, *node.descendants]
+        if not any(isinstance(part, ConvergingTask) for part in subtree):
+            return []
+        if not any(isinstance(part, FollowsMovingTarget) for part in subtree):
+            return [node]
+        return [
+            watched_node
+            for child in node.children
+            for watched_node in self.progress_watched_nodes(node=child)
+        ]
 
     def compile(self, *, statechart: Statechart) -> None:
         """

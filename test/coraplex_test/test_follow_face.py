@@ -32,6 +32,7 @@ from semantic_digital_twin.world_description.geometry import Scale
 from semantic_digital_twin.world_description.world_entity import Body
 
 from coraplex.face_tracking import FaceTrackingTask
+from cramph.data_types import LifeCycleValue
 from coraplex.perception import FacePerception, FaceReport
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
@@ -260,6 +261,28 @@ def test_camera_ends_up_looking_at_the_followed_person(hsr_facing_the_sofa):
     )
 
     assert gaze_angle(robot, alice.root) < np.deg2rad(10.0)
+
+
+def test_following_a_face_out_of_the_heads_reach_ends_after_its_duration(
+    hsr_facing_the_sofa,
+):
+    """
+    A face the camera sees above what the head can tilt up to is followed as far as the
+    head reaches, and the following ends once its duration passed.
+    """
+    world, robot = hsr_facing_the_sofa
+    Human.get_annotation_specification(
+        "tall_guest", BodySpecification.box("tall_guest", Scale(0.25, 0.25, 0.3))
+    ).spawn(
+        world,
+        parent_T_self=robot.root.global_transform
+        @ HomogeneousTransformationMatrix.from_xyz_rpy(x=1.5, z=2.3),
+    )
+    action = FollowFaceAction(person_name="tall_guest", duration=timedelta(seconds=3))
+
+    run_plan(action, robot_extensions(robot))
+
+    assert action.life_cycle_state == LifeCycleValue.SUCCEEDED
 
 
 def test_camera_turns_to_the_new_speaker(hsr_facing_the_sofa):

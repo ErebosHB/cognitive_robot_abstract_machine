@@ -16,8 +16,13 @@ from coraplex.datastructures.enums import (
 )
 from coraplex.face_tracking import FaceTrackingTask
 from coraplex.perception import PerceptionQuery, PerceptionTask, SeatPerceptionTask
-from cramph.node import StatechartNode
-from coraplex.robot_plans.actions.base import Action, ParallelAction, SequentialAction
+from cramph.node import NodeArtifacts, StatechartNode
+from coraplex.robot_plans.actions.base import (
+    Action,
+    FollowsMovingTarget,
+    ParallelAction,
+    SequentialAction,
+)
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
 from coraplex.robot_plans.actions.core.navigation import LookAtAction, NavigateAction
 from coraplex.robot_plans.actions.core.robot_body import MoveManipulatorAction
@@ -196,7 +201,7 @@ class DetectSeatsAction(Perceives, SequentialAction):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FollowFaceAction(Perceives, ParallelAction):
+class FollowFaceAction(Perceives, FollowsMovingTarget, ParallelAction):
     """
     Looks at the face of a person and keeps following it as the person moves, see
     :class:`~coraplex.face_tracking.FaceTrackingTask`.
@@ -242,6 +247,17 @@ class FollowFaceAction(Perceives, ParallelAction):
             ),
             LookAtAction(look_target=Pose(reference_frame=gaze_target)),
         ]
+
+    def build_artifacts(self) -> NodeArtifacts:
+        """
+        Differs from :meth:`~cramph.composites.Parallel.build_artifacts` in observing
+        True once the face was followed for :attr:`duration`, also when the head cannot
+        reach the face, such as at a joint limit.
+        """
+        [face_tracking] = [
+            node for node in self.nodes if isinstance(node, FaceTrackingTask)
+        ]
+        return NodeArtifacts(observation=face_tracking.observes_true)
 
     def gaze_target(self) -> Body:
         """
