@@ -198,7 +198,7 @@ The demonstrations are short examples, each showing one thing once:
 | `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
 | `tracy_dicing_demo.py` | Tracy opens the avocado, lays the pit half aside and dices the upper half near the middle of the board with straight cuts down, crosswise. | 267 s |
-| `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 371 s |
+| `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 363 s |
 | `tracy_knife_peeling_demo.py` | Tracy picks the avocado up lengthwise by its base and peels it in the air like an apple, one strip per stroke, turning it between strips. | 153 s |
 | `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
 | `tracy_bruising_demo.py` | Tracy grips an overripe avocado too hard, halves and opens it; the bruises show brown on the cut faces. | 103 s |
@@ -316,12 +316,15 @@ reachable too.
   then picks up the serving spoon `iai_objects/objects/spoon.stl` from iai_maps and runs
   it five times along the half's length, however the half lies, 8 mm apart across it. Its bowl rests on the
   skin at its tip and on the highest skin behind it, rolls with the skin's sideways
-  slope, and slides off the skin where it would go into it. A die comes loose once the
-  space the bowl has passed under on its ways holds half of it
-  (`CuttableFruit.loosen`). The loose dice ride on the bowl out of the half, and Tracy
-  lets them fall onto the board. The spoon's bowl, 8 cm long and 4.7 cm wide, does not
+  slope, and slides off the skin where it would go into it. It tilts and rolls no
+  faster than 0.5 rad/s, so it tilts early where the skin ahead is steep. A die comes
+  loose once the space the bowl has passed under on its ways holds half of it
+  (`CuttableFruit.loosen`). The loose dice ride on the bowl out of the half, the spoon
+  no longer turning so that they do not swing into the dice still stuck to the skin,
+  and Tracy lets them fall onto the board, each planned motion of the spoon ending
+  gliding straight to where it was meant to. The spoon's bowl, 8 cm long and 4.7 cm wide, does not
   fit the half's narrow end or its rims, so the dice there stay in the skin: with seed
-  7, 16 of 22 dice come out. For room, the upper half lies on the far side of the board
+  7, 14 of 22 dice come out. For room, the upper half lies on the far side of the board
   and the spoon on Tracy's side, and the right arm parks its shoulder turned 0.3 rad
   out of the left arm's way.
 - **Knife peeling** (`tracy_knife_peeling_demo.py`): the whole avocado lies with its

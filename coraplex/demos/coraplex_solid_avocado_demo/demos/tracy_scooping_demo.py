@@ -260,6 +260,12 @@ class TracyScoopingDemonstration(
     How fast the spoon runs along the skin, in metres per second.
     """
 
+    tilting_speed: float = 0.5
+    """
+    How fast the spoon tilts its tip up or down, or rolls about its length, at most, in
+    radians per second.
+    """
+
     slide_step: float = 0.0005
     """
     Step in which the spoon's bowl slides off the skin in its way, in metres.
@@ -464,6 +470,13 @@ class TracyScoopingDemonstration(
                 )
             ),
         )
+        first = BodyPose.from_transformation(transformation=poses[0])
+        self.glide(
+            body_name=SpoonName.SPOON,
+            position=first.position,
+            quaternion=first.quaternion,
+            speed=self.tool_speed,
+        )
         last_space, last_centre = None, None
         loose = []
         for index, transformation in enumerate(poses):
@@ -538,8 +551,10 @@ class TracyScoopingDemonstration(
         :return: The spoon's way along the half's length upright through the point:
             the tip of its bowl coming down above the near end of the skin's floor
             there, along it :attr:`scoop_clearance` above, past the far end and up
-            again, its bowl resting on the floor at its tip and on the highest floor
-            behind the tip as far back as the bowl is long.
+            again, its bowl tilted at least as far as resting on the floor at its tip
+            and on the highest floor behind the tip as far back as the bowl is long,
+            rolled after the floor's slope across, tilting and rolling no faster than
+            :attr:`tilting_speed`, and turning no more once it rises.
         """
         across = np.cross([0.0, 0.0, 1.0], along)
         floors = [
@@ -566,33 +581,49 @@ class TracyScoopingDemonstration(
         )
         height = top + self.stroke_clearance
         beyond = floor[-1] + self.stroke_overshoot * along
-        tips = np.vstack(
+        corners = np.vstack(
             [[*floor[0, :2], height], floor, beyond, [*beyond[:2], height]]
         )
         travelled = np.concatenate(
-            [[0.0], np.cumsum(np.linalg.norm(np.diff(tips, axis=0), axis=1))]
+            [[0.0], np.cumsum(np.linalg.norm(np.diff(corners, axis=0), axis=1))]
         )
         distances = np.arange(
             0.0, travelled[-1], self.scoop_speed * self.simulation.time_step
         )
+        tips = np.column_stack(
+            [np.interp(distances, travelled, corners[:, axis]) for axis in range(3)]
+        )
         chord = 2 * self.spoon.bowl_size[0]
-        poses = []
-        for distance in distances:
-            tip = np.array(
-                [np.interp(distance, travelled, tips[:, axis]) for axis in range(3)]
-            )
+        tilts = []
+        for tip in tips:
             behind = (tip @ along - reach > 0.0) & (tip @ along - reach <= chord)
-            rise = np.max(
-                (floor[behind, 2] - tip[2]) / (tip @ along - reach[behind]),
-                initial=max(
-                    0.0,
-                    (np.interp(tip @ along - chord, reach, floor[:, 2]) - tip[2])
-                    / chord,
-                ),
+            tilts.append(
+                np.arctan(
+                    np.max(
+                        (floor[behind, 2] - tip[2]) / (tip @ along - reach[behind]),
+                        initial=max(
+                            0.0,
+                            (
+                                np.interp(tip @ along - chord, reach, floor[:, 2])
+                                - tip[2]
+                            )
+                            / chord,
+                        ),
+                    )
+                )
             )
-            to_tip = along - rise * np.array([0.0, 0.0, 1.0])
-            to_tip /= np.linalg.norm(to_tip)
-            roll = np.interp(tip @ along, reach, rolls)
+        rise = int(np.searchsorted(distances, travelled[-2]))
+        reached = self.tilts_reached_in_time(tilts=np.array(tilts[: rise + 1]))
+        change = self.tilting_speed * self.simulation.time_step
+        poses = []
+        roll = np.interp(tips[0] @ along, reach, rolls)
+        for index, tip in enumerate(tips):
+            tilt = reached[min(index, rise)]
+            to_tip = np.cos(tilt) * along - np.sin(tilt) * np.array([0.0, 0.0, 1.0])
+            if index <= rise:
+                roll = np.clip(
+                    np.interp(tip @ along, reach, rolls), roll - change, roll + change
+                )
             unrolled = np.cross(across, to_tip)
             back = np.cos(roll) * unrolled + np.sin(roll) * np.cross(to_tip, unrolled)
             poses.append(
@@ -601,9 +632,22 @@ class TracyScoopingDemonstration(
                     rotation=np.column_stack([to_tip, np.cross(back, to_tip), back]),
                 )
             )
-        return SpoonWay(
-            poses=poses, rise=int(np.searchsorted(distances, travelled[-2]))
-        )
+        return SpoonWay(poses=poses, rise=rise)
+
+    def tilts_reached_in_time(self, *, tilts: np.ndarray) -> np.ndarray:
+        """
+        :param tilts: How far the spoon has to tilt its tip down at least at each step
+            of its way, in radians.
+        :return: The tilts, each raised as little as possible for the spoon to tilt no
+            faster than :attr:`tilting_speed` from one step to the next.
+        """
+        change = self.tilting_speed * self.simulation.time_step
+        reached = tilts.copy()
+        for index in range(1, len(reached)):
+            reached[index] = max(reached[index], reached[index - 1] - change)
+        for index in range(len(reached) - 2, -1, -1):
+            reached[index] = max(reached[index], reached[index + 1] - change)
+        return reached
 
     def slid_off_skin(
         self, *, way: list[SpoonPose], bowl: SpoonBowl
@@ -655,7 +699,8 @@ class TracyScoopingDemonstration(
         """
         Lift the spoon by :attr:`lift_height`, carry it until its bowl is above
         :attr:`dice_place`, lower it until it or a die on it is :attr:`drop_height`
-        above the board, let the dice fall onto the board and lift the spoon away.
+        above the board, each motion ending gliding straight to where it was meant to,
+        let the dice fall onto the board and lift the spoon away.
 
         :param dice: The dice on the spoon's bowl.
         """
@@ -678,6 +723,13 @@ class TracyScoopingDemonstration(
         down = np.array([0.0, 0.0, self.board_size[2] + self.drop_height - lowest])
         for point in (tip + up, tip + up + across, tip + across + down):
             self.move_hand_to(point=point)
+            carried = self.simulation.led_body_pose(body_name=SpoonName.SPOON)
+            self.glide(
+                body_name=SpoonName.SPOON,
+                position=carried.position + point - self.robot.tip_pose(arm=arm)[:3, 3],
+                quaternion=carried.quaternion,
+                speed=self.tool_speed,
+            )
         self.fruit.release(pieces=dice)
         self.show_changes()
         arm.carried = []
