@@ -11,7 +11,7 @@ from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import timedelta
-from enum import StrEnum
+from enum import Enum, StrEnum, auto
 
 import numpy as np
 from typing_extensions import Callable
@@ -336,6 +336,23 @@ class SilentHost(GuestHost):
 # %% the demonstration
 
 
+class GuestGuidingView(Enum):
+    """
+    What the robot's head camera is turned to while it receives and guides a guest.
+    """
+
+    GUEST_AT_DOOR = auto()
+    """
+    The guest waiting at the door, once the robot looked to where their face is
+    expected.
+    """
+
+    SOFA = auto()
+    """
+    The sofa, once the robot drove to it with the guest following.
+    """
+
+
 class GuestName(StrEnum):
     """
     The names of the bodies the guests are drawn as in simulation.
@@ -548,6 +565,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             world=world,
             build_nodes=lambda context: [LookAtAction(look_target=look_target)],
         )
+        self.begin_viewing(
+            world=world, view=GuestGuidingView.GUEST_AT_DOOR, guest_number=guest_number
+        )
         if self.simulated_perception is not None:
             self.simulated_perception.capture_frame()
         earlier_looks = [
@@ -568,6 +588,19 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             ),
             meets_guest=True,
         )
+
+    def begin_viewing(
+        self, *, world: World, view: GuestGuidingView, guest_number: int
+    ) -> None:
+        """
+        Prepare what the robot perceives of ``view`` while it receives or guides guest
+        ``guest_number``, once its head camera is turned to it; nothing to prepare when
+        the robot perceives the world it acts in.
+
+        :param world: The world the robot acts in.
+        :param view: What the head camera is turned to.
+        :param guest_number: Which guest the robot receives or guides, counted from one.
+        """
 
     def perceive_look(self, *, guest_number: int) -> GuestLook | None:
         """
@@ -611,6 +644,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 goal=self.scanning_pose(world=world),
                 look_target=self.sofa_look_target(world=world),
             ),
+        )
+        self.begin_viewing(
+            world=world, view=GuestGuidingView.SOFA, guest_number=guest_number
         )
         world_T_guest = self.guest_spot_at_sofa(world=world)
         look_target = self.standing_guest_look_target(

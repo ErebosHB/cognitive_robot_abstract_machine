@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 import mujoco
+import numpy as np
 from typing_extensions import Callable
 
 from coraplex.demonstrations import RobotDemonstration
@@ -411,6 +412,36 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
                     BodySpecification.box(name, self.person_size, self.person_color),
                 ),
             )
+
+    @classproperty
+    def recorded_scanning_distance(cls) -> float:
+        """
+        :return: How far in front of the front edge of the sofa the robot's base stands
+            for its head camera to be as far from the seat cushions as in the recordings
+            of the sofa, about 2.15 m, in meters.
+        """
+        return 1.8
+
+    @staticmethod
+    def seat_middle_look_target(*, world: World) -> Pose:
+        """
+        :param world: The world holding the sofa.
+        :return: The middle of the seat places, to see all of them in one look, in the
+            frame of the root of ``world``.
+        """
+        seat_middle_x, seat_middle_y, seat_middle_z = np.mean(
+            [
+                seat.region_in(world).global_transform.position.to_np()[:3]
+                for seat in SofaSeat
+            ],
+            axis=0,
+        )
+        return Pose.from_xyz_rpy(
+            x=seat_middle_x,
+            y=seat_middle_y,
+            z=seat_middle_z,
+            reference_frame=world.root,
+        )
 
     def look_targets(self, *, world: World) -> list[Pose]:
         """

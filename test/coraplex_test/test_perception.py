@@ -15,14 +15,18 @@ import threading
 import time
 from copy import deepcopy
 from dataclasses import dataclass, field
+from datetime import timedelta
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 import rclpy
+from typing_extensions import Any
 import coraplex.perception as perception_module
 from coraplex.robot_plans.actions.core.exceptions import DetectionTargetMissing
+from krrood.patterns.called_positionally import called_positionally
 from rclpy.action import ActionServer
+from rclpy.action.server import ServerGoalHandle
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 
@@ -31,6 +35,7 @@ from coraplex.datastructures.enums import (
     PerceptionSource,
 )
 from coraplex.exceptions import (
+    PerceptionSourceDidNotAnswer,
     AmbiguousDetection,
     MotionDidNotFinish,
     PerceivedObjectNotInWorld,
@@ -699,6 +704,92 @@ def query_server_reporting(rclpy_node):
     yield start
     for server in started:
         server.stop()
+
+
+@dataclass(kw_only=True)
+class SilentQueryServer:
+    """
+    Action server accepting every perception query and answering none until it stops, as
+    a pipeline does that never finishes a query.
+    """
+
+    node_name: str
+    """
+    The name of the node the server runs on.
+    """
+
+    action_name: str
+    """
+    The action the queries arrive on.
+    """
+
+    released: threading.Event = field(default_factory=threading.Event)
+    """
+    Set once the server stops, to let the held queries go.
+    """
+
+    def __post_init__(self) -> None:
+        """
+        Start serving on a node and an executor thread of its own.
+        """
+        from robokudo_msgs.action import Query
+
+        self.node = rclpy.create_node(self.node_name)
+        self.server = ActionServer(self.node, Query, self.action_name, self.hold_query)
+        self.executor = SingleThreadedExecutor()
+        self.executor.add_node(self.node)
+        self.thread = threading.Thread(target=self.executor.spin, daemon=True)
+        self.thread.start()
+
+    @called_positionally
+    def hold_query(self, goal_handle: ServerGoalHandle) -> Any:
+        """
+        Keep the query unanswered until the server stops.
+
+        :param goal_handle: The query the server accepted.
+        :return: An empty result, once the query was aborted.
+        """
+        from robokudo_msgs.action import Query
+
+        self.released.wait()
+        goal_handle.abort()
+        return Query.Result()
+
+    def stop(self) -> None:
+        """
+        Let the held queries go and stop serving.
+        """
+        self.released.set()
+        self.server.destroy()
+        self.executor.shutdown()
+        self.thread.join(timeout=2.0)
+        self.node.destroy_node()
+
+
+@pytest.fixture
+def silent_query_server(rclpy_node):
+    """
+    A stand-in perception pipeline that accepts queries and never answers them.
+    """
+    pytest.importorskip("robokudo_msgs")
+    server = SilentQueryServer(
+        node_name="silent_robokudo_stand_in", action_name="robokudo/query"
+    )
+    yield server
+    server.stop()
+
+
+def test_a_robokudo_query_without_an_answer_gives_up(rclpy_node, silent_query_server):
+    """
+    A query the pipeline accepts but never answers fails once the answer timeout passed,
+    instead of waiting forever.
+    """
+    faces = RoboKudoFacePerception(
+        ros_node=rclpy_node, answer_timeout=timedelta(seconds=0.5)
+    )
+
+    with pytest.raises(PerceptionSourceDidNotAnswer):
+        faces.report_faces(world=World())
 
 
 def test_robokudo_detection_is_named_and_placed_by_the_pipeline(
