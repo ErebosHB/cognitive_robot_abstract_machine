@@ -290,7 +290,7 @@ class PlanExecutor(Executor, ABC):
         """
         for plan_node in self.plan_nodes:
             if not any(
-                isinstance(node, ConvergingTask)
+                isinstance(node, ConvergingTask) and node.watched_for_progress
                 for node in [plan_node, *plan_node.descendants]
             ):
                 continue

@@ -104,8 +104,35 @@ class ControlLoop:
         self.raise_if_client_disconnected()
         self.executor.tick()
         self.publish_commands()
+        if self.cycle_counter.completed_cycles % 40 == 0:
+            self.print_face_debug()
         self.feedback_publisher.publish_if_changed()
         self.cycle_counter.tick()
+
+    def print_face_debug(self) -> None:
+        """
+        Temporary: print once a second whether the look tasks still run and what the
+        head joints do, to find out why the head does not follow a face.
+        """
+        looks = [
+            f"{type(node).__name__}({node.name}) life={node.life_cycle_state} obs={node.observation_state}"
+            for node in self.executor.statechart.nodes
+            if type(node).__name__
+            in ("Pointing", "LookAtAction", "FollowFaceAction", "FaceTrackingTask")
+        ]
+        joints = []
+        for joint_name in ("head_pan_joint", "head_tilt_joint", "arm_lift_joint"):
+            connection = self.world.get_connection_by_name(joint_name)
+            joints.append(
+                f"{joint_name} pos={connection.position:.3f} vel={connection.velocity:.3f}"
+            )
+        print(
+            f"[FACE-DEBUG giskard] cycle {self.cycle_counter.completed_cycles}: "
+            + " | ".join(joints)
+            + " || "
+            + " | ".join(looks),
+            flush=True,
+        )
 
     def apply_world_updates(self) -> None:
         """

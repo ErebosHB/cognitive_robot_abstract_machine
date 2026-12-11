@@ -30,6 +30,8 @@ from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, P
 from semantic_digital_twin.adapters.multi_sim import ContactCategories, MujocoGeom
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
+from semantic_digital_twin.robots.hsrb import HSRBHeadRGBDCamera
+from semantic_digital_twin.robots.robot_parts import RobotCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human, Sofa
 from semantic_digital_twin.specifications.connections import (
     Connection6DoFSpecification,
@@ -459,6 +461,12 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     How long the robot follows the face of the guest it talks to, at least.
     """
 
+    face_following_camera_type: type[RobotCamera] = HSRBHeadRGBDCamera
+    """
+    The camera the robot points at the face it follows: the one whose images the faces
+    are found in, so the face ends up in the middle of them.
+    """
+
     conversation_check_interval: timedelta = timedelta(seconds=0.5)
     """
     How long the robot waits for a conversation to end before it follows the face of
@@ -705,7 +713,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 build_nodes=lambda context: [
                     LookAtAction(look_target=look_target),
                     self.follow_guest_face(
-                        guest_number=guest_number, remembers_face=meets_guest
+                        world=world,
+                        guest_number=guest_number,
+                        remembers_face=meets_guest,
                     ),
                 ],
             )
@@ -715,16 +725,17 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 self.execute_sequence(
                     world=world,
                     build_nodes=lambda context: [
-                        self.follow_guest_face(guest_number=guest_number)
+                        self.follow_guest_face(world=world, guest_number=guest_number)
                     ],
                 )
             # Reading the result raises what the conversation raised.
             talking.result()
 
     def follow_guest_face(
-        self, *, guest_number: int, remembers_face: bool = False
+        self, *, world: World, guest_number: int, remembers_face: bool = False
     ) -> FollowFaceAction:
         """
+        :param world: The world holding the robot and its cameras.
         :param guest_number: Which guest the robot talks to, counted from one.
         :param remembers_face: Whether the face in view is remembered as the guest's.
         :return: Following the face of the guest for :attr:`guest_following_duration`.
@@ -733,7 +744,18 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             person_name=self.face_name(guest_number=guest_number),
             duration=self.guest_following_duration,
             remembers_face=remembers_face,
+            camera=self.face_following_camera(world=world),
         )
+
+    def face_following_camera(self, *, world: World) -> RobotCamera:
+        """
+        :param world: The world holding the robot.
+        :return: The camera of :attr:`face_following_camera_type` in ``world``.
+        """
+        [camera] = world.get_semantic_annotations_by_type(
+            self.face_following_camera_type
+        )
+        return camera
 
     def face_name(self, *, guest_number: int) -> str:
         """

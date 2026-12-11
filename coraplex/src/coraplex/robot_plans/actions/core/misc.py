@@ -196,13 +196,13 @@ class DetectSeatsAction(Perceives, SequentialAction):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class FollowFaceAction(Perceives, ParallelAction):
+class FollowFaceAction(Perceives, ParallelAction, HasCameraParameter):
     """
     Looks at the face of a person and keeps following it as the person moves, see
     :class:`~coraplex.face_tracking.FaceTrackingTask`.
 
-    The robot looks at a body of the world, the gaze target, that the tracking moves to
-    the face; until the face is seen, the gaze target stays where the camera looked when
+    The robot points :attr:`camera` at a body of the world, the gaze target, that the
+    tracking moves to the face; until the face is seen, the gaze target stays where the camera looked when
     the action started, :attr:`initial_gaze_distance` ahead of it.
     """
 
@@ -240,7 +240,11 @@ class FollowFaceAction(Perceives, ParallelAction):
                 remembers_face=self.remembers_face,
                 answered_by=self.perception_source,
             ),
-            LookAtAction(look_target=Pose(reference_frame=gaze_target)),
+            LookAtAction(
+                look_target=Pose(reference_frame=gaze_target),
+                camera=self.camera,
+                ends_at_target=False,
+            ),
         ]
 
     def gaze_target(self) -> Body:
@@ -253,7 +257,7 @@ class FollowFaceAction(Perceives, ParallelAction):
         existing = self.world.get_bodies_by_name(name)
         if existing:
             return existing[0]
-        camera = self.robot.get_default_camera()
+        camera = self.pointed_camera(robot=self.robot)
         world_T_camera = camera.root.global_transform.to_np()
         camera_V_view = camera.viewing_direction.to_np()[:3]
         world_P_target = (

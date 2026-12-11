@@ -564,7 +564,7 @@ class StillProgressing(EndedByOwner, CompositeNode):
         :return: The converging tasks found, depth first.
         """
         if isinstance(node, ConvergingTask):
-            return [node]
+            return [node] if node.watched_for_progress else []
         if not isinstance(node, CompositeNode):
             return []
         tasks = []

@@ -75,12 +75,12 @@ class FaceTracker:
     The world the reported faces and the camera are located in.
     """
 
-    smoothing: float = 0.5
+    smoothing: float = 0.8
     """
     Weight of a newly reported position against the tracked one, between 0 and 1.
     """
 
-    maximum_unidentified_offset: float = 0.4
+    maximum_unidentified_offset: float = 0.6
     """
     Distance in meters from a tracked face up to which an unidentified face is that
     face.
@@ -91,7 +91,7 @@ class FaceTracker:
     How long a track is followed after its face was seen last.
     """
 
-    gaze_tolerance: float = np.deg2rad(6.0)
+    gaze_tolerance: float = np.deg2rad(2.0)
     """
     Angle in radians, seen from the camera, by which the followed face may move away
     from where the robot looks before the robot looks at it again.
@@ -217,7 +217,7 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
     How long the face is followed, None to follow it until the owner ends the node.
     """
 
-    query_period: timedelta = field(default=timedelta(seconds=0.5))
+    query_period: timedelta = field(default=timedelta(seconds=0.25))
     """
     The least time between asking the perception source twice.
     """
@@ -349,6 +349,14 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
             HomogeneousTransformationMatrix.from_xyz_rpy(
                 *target.to_np()[:3], reference_frame=world.root
             )
+        )
+        print(
+            f"[FACE-DEBUG] t={time.total_seconds():.1f}s gaze target set to "
+            f"{target.to_np()[:3].round(2)}, now at "
+            f"{world.compute_forward_kinematics_np(world.root, self.gaze_target)[:3, 3].round(2)}, "
+            f"robot world id {id(world)}, context world id {id(self.context.world)}, "
+            f"gaze target world id {id(self.gaze_target._world)}",
+            flush=True,
         )
 
     def on_end(self) -> None:

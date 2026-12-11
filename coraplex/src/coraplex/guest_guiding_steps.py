@@ -10,7 +10,9 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from coraplex.guest_guiding import GuestGuidingDemonstration, GuidingReport
+from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
 from coraplex.sofa_demonstrations import FreeSeatSentence
+from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.world import World
 
 # %% scanning the sofa
@@ -63,12 +65,25 @@ class FaceFollowingStep(GuestGuidingDemonstration):
     How long the robot follows the face of the guest.
     """
 
+    following_torso_state: TorsoState = TorsoState.HIGH
+    """
+    The torso height the robot moves to once before it looks at the guest, so the head
+    camera can look up to the face of a standing guest without moving the torso.
+    """
+
     def perform_plan(self, *, world: World) -> None:
         """
         Differs from :meth:`GuestGuidingDemonstration.perform_plan` in only meeting the
         first guest at the door and following their face for
-        :attr:`following_duration`.
+        :attr:`following_duration`, after moving the torso to
+        :attr:`following_torso_state`.
         """
+        self.execute_sequence(
+            world=world,
+            build_nodes=lambda context: [
+                MoveTorsoAction(torso_state=self.following_torso_state)
+            ],
+        )
         self.talk_to_guest(
             world=world,
             guest_number=1,

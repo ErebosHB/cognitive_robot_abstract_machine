@@ -54,6 +54,14 @@ class Pointing(
         )
 
         root_P_goal_point = self.root_T_goal_reference_frame @ self.goal_point
+        print(
+            f"[FACE-DEBUG] Pointing {self.name}: goal frame "
+            f"{self.goal_point.reference_frame.name if self.goal_point.reference_frame else None}, "
+            f"free variables of goal point {len(self.goal_point.free_variables())}, "
+            f"of root goal point {len(root_P_goal_point.free_variables())}, "
+            f"world id {id(self.context.world)}",
+            flush=True,
+        )
 
         root_V_goal_axis = root_P_goal_point - root_T_tip.position
         root_V_goal_axis.scale(1)
