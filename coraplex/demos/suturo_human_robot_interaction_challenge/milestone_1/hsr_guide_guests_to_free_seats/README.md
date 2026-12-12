@@ -105,6 +105,7 @@ of `cram_suturo` active (`workon suturo-cram-env`):
 |---|---|
 | `python guide_guests_in_mujoco.py [LEFT] [RIGHT]` | A MuJoCo viewer, the camera window, the robot's voice, and the report at the end. |
 | `cramera-live guide_guests_in_mujoco.py [LEFT] [RIGHT]` | The same, also published to the cramera viewer, see below. |
+| `python guide_guests_in_recordings.py --guest <door> <sofa> ...` | MuJoCo with RoboKudo perceiving recordings of the head camera, see [With recordings of the real head camera](#with-recordings-of-the-real-head-camera). |
 | `python guide_guests_on_hsr.py` | The real robot, see [On the real robot](#on-the-real-robot). |
 | `python test_guide_guests.py` | No viewer, no camera window, no voice; exit code 0 if, with a person on the right seat, Anna is welcomed and guided to the left seat. |
 
@@ -138,17 +139,69 @@ Arguments after the options go to the demo, such as `right`. While watching with
 `cramera-live`, the **Live** tab of the viewer stops and saves the recording too; do it
 before Ctrl+C, which leaves without saving.
 
+## With recordings of the real head camera
+
+`guide_guests_in_recordings.py` runs the same plan in MuJoCo, but RoboKudo perceives the
+guests and the sofa in `ros2 bag` recordings of the real HSR's head camera, as on the
+real robot: it remembers the face it sees at the door, the robot looks at where that
+face is and follows it, and RoboKudo checks the seats in the sofa recording. Give a door
+and a sofa recording for every guest, in the order they arrive:
+
+| Recording | Shows | When it plays |
+|---|---|---|
+| door | the guest the robot talks to at the door, face visible | from the robot's first look at the guest until it reaches the sofa |
+| sofa | the sofa as the robot finds it when it arrives with that guest, from about 2.15 m in front, as in the [milestone 0 recordings](../../milestone_0/hsr_door_to_sofa/README.md#simulation-from-a-recording) | from the arrival at the sofa until the next guest is at the door |
+
+The camera of a recording is put where the robot's head camera is when the recording
+starts and stays there, so the face and the seats keep their place in the world while
+the head turns to them. At the sofa the robot first lowers its torso and looks at the
+middle of the seats, as the sofa recordings were taken. The guests are not drawn in
+MuJoCo: they are the people in the recordings.
+
+1. Start RoboKudo with the pipeline answering face and seat queries:
+
+   ```bash
+   python -m robokudo.scripts.main _ae guest_guiding
+   ```
+
+2. Run the demo from this folder, for example with the recordings in
+   `~/workspace/src/kinect`, where `02` and `04` show a person on a chair, `05` the empty
+   sofa and `07` a person on its left seat:
+
+   ```bash
+   python guide_guests_in_recordings.py \
+       --guest ~/workspace/src/kinect/02 ~/workspace/src/kinect/05 \
+       --guest ~/workspace/src/kinect/04 ~/workspace/src/kinect/07
+   ```
+
+   The first guest is offered the left seat, the second the right one, since the left
+   one is taken in `07`.
+
+The guests' answers come from the script, as in `guide_guests_in_mujoco.py`. No
+recording of a guest standing at the door exists yet; `02` and `04` stand in for one.
+Their camera looked straight ahead at a seated person, but the robot looks up to where
+it expects a standing guest's face, so their face lands high above the door and the
+head stops at its tilt limit a few degrees below it. A recording the real robot takes
+while it looks at a guest at the door, as `follow_guest_face_on_hsr.py` does, lines up.
+
+The replay publishes the recorded images stamped with `head_rgbd_sensor_rgb_frame`, the
+frame RoboKudo takes the camera pose from, whatever frame they were recorded with. RoboKudo keeps the faces it remembered in
+`~/.local/share/robokudo/known_faces`: when the same person appears in several
+recordings, it may name them as an earlier guest. The demonstration is
+`RecordedGuestGuidingDemonstration` in `coraplex/src/coraplex/guest_guiding_recordings.py`,
+the replay `CameraRecordingReplay` in `coraplex/src/coraplex/camera_recordings.py`.
+
 ## The plan
 
 Each step below is a run of its own, since what follows depends on the scan. Before
-every drive the robot parks its arm and turns its base to what it looks at, so the
+every drive the robot parks its arm, lowers its torso, moves its head into the default position and turns its base to what it looks at, so the
 head never has to turn round to a target behind it:
 
 ```
-return to the door:  ParkArmsAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest); not for the first guest
+return to the door:  ParkArmsAction, MoveTorsoAction(low), CenterHeadAction, FaceAndLookAtAction(guest), NavigateAndLookAtAction(drive to the start, facing the door, look at the guest); not for the first guest
 see the guest:       LookAtAction(guest)
 talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, 3 s), repeated while the conversation goes on
-guide the guest:     ParkArmsAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
+guide the guest:     ParkArmsAction, MoveTorsoAction(low), CenterHeadAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
 scan:                MoveTorsoAction(low), DetectSeatsAction(each seat), MoveTorsoAction(low)
 offer the seat:      LookAtAction(guest), FollowFaceAction(guest, 3 s), while the robot speaks
 ```

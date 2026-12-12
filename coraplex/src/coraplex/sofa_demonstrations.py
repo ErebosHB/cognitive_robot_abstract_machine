@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 
 import mujoco
+import numpy as np
 from typing_extensions import Callable
 
 from coraplex.demonstrations import RobotDemonstration
@@ -25,7 +26,11 @@ from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction, ParkArmsAction
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from cramph.composites import Sequence
 from cramph.context import ContextExtension, StatechartContext
 from cramph.node import StatechartNode
@@ -236,14 +241,17 @@ class SofaDemonstration(RobotDemonstration, ABC):
     def departure_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
-        :return: What the robot does before it drives: park the arm.
+        :return: What the robot does before it turns or drives: park the arm, lower the
+            torso and move the head into its default position.
         """
         return [
             ParkArmsAction(
                 arms=context.require_extension(
                     extension_type=RobotAccess
                 ).robot.all_arms
-            )
+            ),
+            MoveTorsoAction(torso_state=TorsoState.LOW),
+            CenterHeadAction(),
         ]
 
     @staticmethod
@@ -411,6 +419,36 @@ class DoorToSofaDemonstration(SofaScanningDemonstration):
                     BodySpecification.box(name, self.person_size, self.person_color),
                 ),
             )
+
+    @classproperty
+    def recorded_scanning_distance(cls) -> float:
+        """
+        :return: How far in front of the front edge of the sofa the robot's base stands
+            for its head camera to be as far from the seat cushions as in the recordings
+            of the sofa, about 2.15 m, in meters.
+        """
+        return 1.8
+
+    @staticmethod
+    def seat_middle_look_target(*, world: World) -> Pose:
+        """
+        :param world: The world holding the sofa.
+        :return: The middle of the seat places, to see all of them in one look, in the
+            frame of the root of ``world``.
+        """
+        seat_middle_x, seat_middle_y, seat_middle_z = np.mean(
+            [
+                seat.region_in(world).global_transform.position.to_np()[:3]
+                for seat in SofaSeat
+            ],
+            axis=0,
+        )
+        return Pose.from_xyz_rpy(
+            x=seat_middle_x,
+            y=seat_middle_y,
+            z=seat_middle_z,
+            reference_frame=world.root,
+        )
 
     def look_targets(self, *, world: World) -> list[Pose]:
         """

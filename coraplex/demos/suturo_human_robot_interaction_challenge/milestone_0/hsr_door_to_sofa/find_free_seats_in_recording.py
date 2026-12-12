@@ -11,10 +11,53 @@ your own, see the README::
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 from pathlib import Path
 
-from camera_recording import RecordedDoorToSofaDemonstration
-from free_seats_demonstration import main
+from coraplex.camera_recordings import (
+    RecordedSofaDemonstration,
+    RecordedCameraMount,
+)
+from coraplex.plans.executors import KinematicallySimulatedPlanExecutor, PlanExecutor
+from free_seats_demonstration import OneLookDoorToSofaDemonstration, main
+from semantic_digital_twin.world import World
+
+# %% the demonstration
+
+
+@dataclass(kw_only=True)
+class RecordedDoorToSofaDemonstration(
+    OneLookDoorToSofaDemonstration, RecordedSofaDemonstration
+):
+    """
+    The door to sofa demonstration with a kinematically simulated robot, whose
+    perception RoboKudo answers from :attr:`recording` seen through the head camera.
+
+    .. warning:: Needs RoboKudo answering seat queries, see the README.
+    """
+
+    recording: Path
+    """
+    The folder of the ``ros2 bag`` recording of the HSR's head camera looking at the
+    sofa.
+    """
+
+    executor_type: type[PlanExecutor] = KinematicallySimulatedPlanExecutor
+    """
+    The executor running the plan, which has to simulate the robot.
+    """
+
+    def acquire_world(self) -> World:
+        """
+        As :meth:`RecordedSofaDemonstration.acquire_world`, and start playing
+        :attr:`recording` on the head camera of the robot.
+        """
+        world = super().acquire_world()
+        self.recording_player.play(
+            recording=self.recording, mount=RecordedCameraMount.HEAD_CAMERA
+        )
+        return world
+
 
 # %% running it
 

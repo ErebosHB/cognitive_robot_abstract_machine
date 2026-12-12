@@ -13,6 +13,7 @@ from coraplex.plans.failures import PlanFailure
 
 if TYPE_CHECKING:
     from datetime import timedelta
+    from pathlib import Path
 
     from coraplex.plans.executors import PlanExecutor
     from coraplex.robot_plans.actions.base import Action
@@ -346,6 +347,35 @@ class PerceptionSourceUnavailable(PerceptionException):
 
 
 @dataclass(kw_only=True)
+class PerceptionSourceDidNotAnswer(PerceptionException):
+    """
+    Raised when the perception pipeline accepted a query but did not answer it in time.
+    """
+
+    action_name: str
+    """
+    The action the query was sent on.
+    """
+
+    timeout: timedelta
+    """
+    How long the answer was waited for.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The perception source on '{self.action_name}' did not answer a query "
+            f"within {self.timeout.total_seconds()} s."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "check that the perception pipeline receives camera images and is not busy "
+            "with an earlier query."
+        )
+
+
+@dataclass(kw_only=True)
 class PerceptionWithoutPhysicalSimulation(PerceptionException):
     """
     Raised when a demonstration is to perceive through simulated cameras in a run
@@ -595,4 +625,36 @@ class TooFewGuestLooks(DataclassException):
         return (
             "Give every guest a look, or let people sit on more seat places from the "
             "start."
+        )
+
+
+# %% replaying camera recordings
+
+
+@dataclass(kw_only=True)
+class RecordingNotPlaying(DataclassException):
+    """
+    A recording of the HSR's head camera did not deliver its images in time.
+    """
+
+    recording: Path
+    """
+    The folder of the recording that was replayed.
+    """
+
+    timeout: timedelta
+    """
+    How long the images were waited for.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The recording {self.recording} delivered no camera images within "
+            f"{self.timeout.total_seconds()} s."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Check that the folder is a ros2 bag recording that holds the color images, "
+            "depth images and camera info of the HSR's head camera."
         )

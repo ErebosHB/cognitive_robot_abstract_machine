@@ -5,6 +5,7 @@ the interfaces and statechart task that perceive through the world or RoboKudo.
 
 from __future__ import annotations
 
+import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -20,6 +21,7 @@ from cramph.node import StatechartNode
 from giskardpy.motion_statechart.ros_context import RosContextExtension
 from krrood.adapters.json_serializer import SubclassJSONSerializer, from_json, to_json
 from rclpy.action import ActionClient
+from rclpy.task import Future
 from rclpy.node import Node
 from rosidl_runtime_py.utilities import get_message
 from semantic_digital_twin.adapters.world_entity_kwargs_tracker import (
@@ -63,6 +65,7 @@ from coraplex.datastructures.enums import PerceptionSource
 from coraplex.exceptions import (
     AmbiguousDetection,
     PerceivedObjectNotInWorld,
+    PerceptionSourceDidNotAnswer,
     PerceptionSourceUnavailable,
     UnidentifiedDetections,
 )
@@ -487,6 +490,11 @@ class RoboKudoQuerying:
     How long to wait for the action server before giving up.
     """
 
+    answer_timeout: timedelta = field(default=timedelta(seconds=10))
+    """
+    How long to wait for the pipeline to accept a query and for its answer.
+    """
+
     _client: ActionClient | None = field(init=False, default=None, repr=False)
     """
     The client every query is sent through, created by the first one.
@@ -497,6 +505,8 @@ class RoboKudoQuerying:
         :param requested: What the pipeline is asked for.
         :return: The object designators the pipeline answered with.
         :raises PerceptionSourceUnavailable: If no pipeline serves the query action.
+        :raises PerceptionSourceDidNotAnswer: If the pipeline does not accept the query
+            or does not answer it within :attr:`answer_timeout` each.
         """
         from robokudo_msgs.action import Query
 
@@ -506,7 +516,27 @@ class RoboKudoQuerying:
             timeout_sec=self.server_timeout.total_seconds()
         ):
             raise PerceptionSourceUnavailable(self.action_name)
-        return list(self._client.send_goal(Query.Goal(obj=requested)).result.res)
+        goal_handle = self.wait_for_answer(
+            future=self._client.send_goal_async(Query.Goal(obj=requested))
+        )
+        return list(
+            self.wait_for_answer(future=goal_handle.get_result_async()).result.res
+        )
+
+    def wait_for_answer(self, *, future: Future) -> Any:
+        """
+        :param future: What the pipeline is to answer.
+        :return: The answer, once it arrived.
+        :raises PerceptionSourceDidNotAnswer: If it does not arrive within
+            :attr:`answer_timeout`.
+        """
+        answered = threading.Event()
+        future.add_done_callback(lambda _: answered.set())
+        if not answered.wait(self.answer_timeout.total_seconds()):
+            raise PerceptionSourceDidNotAnswer(
+                action_name=self.action_name, timeout=self.answer_timeout
+            )
+        return future.result()
 
     @staticmethod
     def pose_in(world: World, pose_stamped: PoseStamped) -> Pose:
