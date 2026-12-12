@@ -23,6 +23,7 @@ from coraplex.plans.failures import (
     MotionViolatedCollisionAvoidance,
     MotionWasInfeasible,
 )
+from coraplex.robot_plans.actions.base import FollowsMovingTarget
 from coraplex.robot_plans.actions.core.pick_up import ReachAction
 from coraplex.robot_plans.plan_transformations import DetectBeforeGrasp
 from coraplex.robot_plans.actions.core.robot_body import (
@@ -82,6 +83,17 @@ class WaitCountingPacer(Pacer):
 
     def sleep(self) -> None:
         self.wait_count += 1
+
+
+# %% an action following a moving target
+
+
+@dataclass(eq=False, repr=False, kw_only=True)
+class TorsoFollowingATarget(FollowsMovingTarget, MoveTorsoAction):
+    """
+    Moves the torso like :class:`MoveTorsoAction`, declared as following a target that
+    moves, as following a face is.
+    """
 
 
 # %% compiling
@@ -200,6 +212,46 @@ def test_compiling_watches_the_plan_for_progress(pr2_apartment_context) -> None:
     [progress_monitor] = plan.statechart.get_nodes_by_type(node_type=StillProgressing)
     assert progress_monitor.monitored_node is plan
     assert len(plan.statechart.get_nodes_by_type(node_type=CancelStatechart)) == 1
+
+
+def test_an_action_following_a_moving_target_is_not_watched_for_progress(
+    pr2_apartment_context,
+) -> None:
+    """
+    Following a moving target can hold short of it, such as at a joint limit, for as
+    long as it runs, so only the steps of the plan around it are watched for progress.
+    """
+    world, robot_view, extensions = pr2_apartment_context
+    looking_up = MoveTorsoAction(torso_state=TorsoState.HIGH)
+    plan = Sequence(
+        nodes=[looking_up, TorsoFollowingATarget(torso_state=TorsoState.LOW)]
+    )
+    executor = simulated_executor(extensions)
+
+    executor.compile(statechart=statechart_of(executor, plan))
+
+    assert [
+        progress_monitor.monitored_node
+        for progress_monitor in plan.statechart.get_nodes_by_type(
+            node_type=StillProgressing
+        )
+    ] == [looking_up]
+
+
+def test_a_plan_only_following_a_moving_target_is_not_watched_for_progress(
+    pr2_apartment_context,
+) -> None:
+    """
+    A plan that does nothing but follow a moving target ends when the following does,
+    never for a lack of progress.
+    """
+    world, robot_view, extensions = pr2_apartment_context
+    plan = TorsoFollowingATarget(torso_state=TorsoState.LOW)
+    executor = simulated_executor(extensions)
+
+    executor.compile(statechart=statechart_of(executor, plan))
+
+    assert plan.statechart.get_nodes_by_type(node_type=StillProgressing) == []
 
 
 @pytest.fixture
