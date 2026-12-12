@@ -110,9 +110,31 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
     relative to a body that moves.
     """
 
+    lifts_torso: bool = True
+    """
+    Whether the robot may move its torso to look, as well as its head.
+    """
+
+    ends_at_target: bool = True
+    """
+    Whether the look ends once the camera points at the target; otherwise its owner
+    ends it, so the camera keeps following a target that moves.
+    """
+
+    @property
+    def inherent_success_condition(self) -> Scalar:
+        """
+        Differs from :attr:`ParallelAction.inherent_success_condition` in leaving the
+        end to the owner unless :attr:`ends_at_target`.
+        """
+        if self.ends_at_target:
+            return super().inherent_success_condition
+        return Scalar.const_false()
+
     def create_steps(self) -> list[StatechartNode]:
+        torso = self.robot.get_torso()
         return [
-            self._point_camera(root=self.robot.get_torso().root),
+            self._point_camera(root=torso.root if self.lifts_torso else torso.tip),
             *self.keep_base_still(),
         ]
 
