@@ -350,14 +350,6 @@ class FaceTrackingTask(EndedByOwner, PerceivingNode):
                 *target.to_np()[:3], reference_frame=world.root
             )
         )
-        print(
-            f"[FACE-DEBUG] t={time.total_seconds():.1f}s gaze target set to "
-            f"{target.to_np()[:3].round(2)}, now at "
-            f"{world.compute_forward_kinematics_np(world.root, self.gaze_target)[:3, 3].round(2)}, "
-            f"robot world id {id(world)}, context world id {id(self.context.world)}, "
-            f"gaze target world id {id(self.gaze_target._world)}",
-            flush=True,
-        )
 
     def on_end(self) -> None:
         """

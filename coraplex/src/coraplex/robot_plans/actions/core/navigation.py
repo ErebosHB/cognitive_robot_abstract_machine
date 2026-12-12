@@ -155,7 +155,6 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
             kinematic_chain=KinematicChain(root=root, tip=camera.root),
             goal_point=world_T_target_frame @ self.look_target.position,
             pointing_axis=camera.viewing_direction,
-            watched_for_progress=self.ends_at_target,
         )
 
 

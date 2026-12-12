@@ -304,12 +304,6 @@ class ConvergingTask(Task, HasThresholdParameter, ABC):
     observation.
     """
 
-    watched_for_progress: bool = True
-    """
-    Whether a stall monitor may give up on this task when it stops approaching its goal;
-    a task whose goal keeps moving, such as one following a person, may rest at it.
-    """
-
     def build(self) -> MotionNodeArtifacts:
         """
         Build the task and derive its observation from its error.

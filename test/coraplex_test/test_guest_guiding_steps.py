@@ -72,15 +72,29 @@ def test_the_sofa_scan_says_and_reports_the_free_seats():
 
 
 @requires_hsr
+def test_the_face_following_first_moves_the_torso_to_the_following_height():
+    """
+    Before it looks at the guest, the robot moves its torso in a run of its own, so the
+    head camera can look up to a standing guest's face without moving the torso.
+    """
+    step = RecordingFaceFollowing(following_duration=timedelta())
+    step.perform_plan(world=step.build_simulated_world())
+    [move_torso] = step.run_nodes[0]
+
+    assert isinstance(move_torso, MoveTorsoAction)
+    assert move_torso.torso_state == step.following_torso_state
+
+
+@requires_hsr
 def test_the_face_following_meets_the_guest_at_the_door():
     """
-    The robot looks to where the first guest waits at the door, then follows their face,
-    remembering it as theirs.
+    Once the torso is in place, the robot looks to where the first guest waits at the
+    door, then follows their face, remembering it as theirs.
     """
     step = RecordingFaceFollowing(following_duration=timedelta())
     world = step.build_simulated_world()
     step.perform_plan(world=world)
-    [look_at, follow_face] = step.run_nodes[0]
+    [look_at, follow_face] = step.run_nodes[1]
 
     assert isinstance(look_at, LookAtAction)
     assert look_at.look_target.position.to_np() == pytest.approx(
@@ -96,8 +110,8 @@ def test_the_face_following_meets_the_guest_at_the_door():
 @requires_hsr
 def test_the_face_is_followed_for_the_following_duration():
     """
-    The robot keeps following the face, one run after the other, until the following
-    duration has passed.
+    After moving the torso and meeting the guest, the robot keeps following the face,
+    one run after the other, until the following duration has passed.
     """
     step = RecordingFaceFollowing(
         following_duration=timedelta(seconds=0.2),
@@ -105,5 +119,5 @@ def test_the_face_is_followed_for_the_following_duration():
     )
     step.perform_plan(world=step.build_simulated_world())
 
-    assert len(step.performed) > 1
-    assert step.performed[1:] == [[FollowFaceAction]] * (len(step.performed) - 1)
+    assert len(step.performed) > 2
+    assert step.performed[2:] == [[FollowFaceAction]] * (len(step.performed) - 2)
