@@ -197,7 +197,7 @@ The demonstrations are short examples, each showing one thing once:
 | `tracy_cutting_demo.py` | Tracy presses the avocado onto the board with its left hand and turns it under the knife in its right. | 63 s |
 | `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
-| `tracy_dicing_demo.py` | Tracy opens the avocado and dices the upper half with straight cuts down, crosswise. | 150 s |
+| `tracy_dicing_demo.py` | Tracy opens the avocado, lays the pit half aside and dices the upper half near the middle of the board with straight cuts down, crosswise. | 267 s |
 | `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 371 s |
 | `tracy_knife_peeling_demo.py` | Tracy picks the avocado up lengthwise by its base and peels it in the air like an apple, one strip per stroke, turning it between strips. | 153 s |
 | `tracy_squeezing_demo.py` | Tracy squeezes the avocado gently with its fingertips and tells how ripe it is. | 41 s |
@@ -288,19 +288,27 @@ reachable too.
   of the table. It lifts the pit straight out, carries it level and lowers it onto the
   board on Tracy's right, where its arm reaches without strain. The pit never sinks into
   the flesh, at any ripeness.
-- **Dicing** (`tracy_dicing_demo.py`): after opening, the knife cuts the upper half
-  straight down, 16 mm apart, first along one direction and then across it. Its handle
-  is raised 0.244 rad, toward the right arm's shoulder, so the gripper stays 2 cm above
-  the board: the tip goes down first, and the knife is then drawn back along its edge
-  until the whole edge has passed through the half, as a slicing cut does. Before each
-  cut the knife glides the last millimetres from where its planned motion stopped to
-  where the cut starts, so the arm never jumps. The upper
-  half is laid 3 cm farther from Tracy than in opening, so the right forearm stays clear
-  of the pedestal on Tracy's table as the knife is drawn back. Each slice is
-  held where it lies once it is cut, so the next cut goes through it. The edge reaches
-  5 mm past the half on one side and over it on the other, on the side nearer the
-  knife of those where it passes over no other piece, so it never rests on the lower
-  half.
+- **Dicing** (`tracy_dicing_demo.py`): after opening, which lays the upper half 9 cm
+  farther from Tracy than the other demos do, the left hand makes room: it carries the
+  lower half, which keeps the pit, 8 cm to the board's left, held at 0.7 of its height,
+  and then the upper half straight across to 9 cm beyond the board's centre and 4 cm to
+  Tracy's right of it, where no cut comes near the lower half and the right forearm
+  keeps clear of the camera pole. Both are carried sideways to the grip. The knife then
+  cuts the upper half straight down, 16 mm apart, first along the board and then across
+  it, and never passes through the lower half. Its handle is raised 0.244 rad, so the
+  gripper stays 2 cm above the board: the tip goes down first, and the knife is then
+  drawn back along its edge until the whole edge has passed through the half, as a
+  slicing cut does. The handle is at the end of the edge that turns the tip and the
+  hand's approach farthest away from Tracy, so the right hand always holds the knife
+  from Tracy's side: the cuts along the board point the tip away from Tracy, those
+  across it point the tip to Tracy's right with the handle on its left. Where the arm
+  would follow the knife into the board or the table from the posture it reaches the
+  cut's start in, it takes the cut with its wrist turned over. Before each cut the knife
+  glides the last millimetres from where its planned motion stopped to where the cut
+  starts, so the arm never jumps. Each slice is held where it lies once it is cut, so
+  the next cut goes through it. The edge reaches 5 mm past the half on one side and
+  over it on the other, on the side nearer the knife of those where it passes over no
+  other piece.
 - **Scooping** (`tracy_scooping_demo.py`): after the pit is out, the knife's tip, its
   handle leaning back 0.5 rad, is drawn along the inside of the lower half's skin, 1 mm
   into it (`FleshScoringStroke`). It scores the flesh down to the skin, 16 mm apart in

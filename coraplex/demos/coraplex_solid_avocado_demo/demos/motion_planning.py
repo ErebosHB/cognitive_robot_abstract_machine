@@ -25,6 +25,7 @@ from giskardpy.motion_statechart.weights import DefaultWeights
 from krrood_spatial_math.spatial_types import (
     HomogeneousTransformationMatrix3Dimensional,
 )
+from semantic_digital_twin.collision_checking.collision_detector import ClosestPoints
 from semantic_digital_twin.collision_checking.collision_matrix import (
     CollisionCheck,
     CollisionMatrix,
@@ -422,6 +423,21 @@ class MotionPlanner:
             }
         return CollisionMatrix(collision_checks=checks)
 
+    def contacts_reaching_in(self, *, checks: CollisionMatrix) -> list[ClosestPoints]:
+        """
+        :param checks: Checks of :meth:`arm_clearance_checks`.
+        :return: The contacts where, as the robot stands in :attr:`world`, a link of one
+            of its arms or what its hand holds reaches into one of the checks'
+            obstacles.
+        """
+        return [
+            contact
+            for contact in self.world.collision_manager.collision_detector.check_collisions(
+                collision_matrix=checks
+            ).contacts
+            if contact.distance < 0.0
+        ]
+
     def check_arms_clear(self, *, checks: CollisionMatrix) -> None:
         """
         :param checks: Checks of :meth:`arm_clearance_checks`.
@@ -429,13 +445,7 @@ class MotionPlanner:
             link of one of its arms or what its hand holds reaches into one of the
             checks' obstacles.
         """
-        reaching = [
-            contact
-            for contact in self.world.collision_manager.collision_detector.check_collisions(
-                collision_matrix=checks
-            ).contacts
-            if contact.distance < 0.0
-        ]
+        reaching = self.contacts_reaching_in(checks=checks)
         if not reaching:
             return
         arm_links = {link for arm in self.arms for link in self.arm_bodies(arm=arm)}

@@ -5618,6 +5618,24 @@ class TracyDicingRun:
     the cut's plane divides the die into where it was cut, in cubic metres.
     """
 
+    blade_points_in_lower_half: int
+    """
+    How many points of the knife's blade lay inside the convex hull of the lower half,
+    which keeps the pit, summed over every step while Tracy diced.
+    """
+
+    gripper_approaches: list[np.ndarray]
+    """
+    The direction the right gripper approaches the knife's handle along, in the scene,
+    at each step of a dicing stroke.
+    """
+
+    free_dice: int
+    """
+    How many pieces of the diced half were free to move, summed over every step while
+    Tracy diced.
+    """
+
 
 @pytest.fixture(scope="module")
 def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
@@ -5630,8 +5648,50 @@ def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
     )
     dice = demonstration.dice
     cut_points = demonstration.cut_points
+    cut_along = demonstration.cut_along
+    step = demonstration.step
     planes = []
-    diced = {}
+    diced = {"blade points in lower half": 0, "approaches": [], "free dice": 0}
+    scene_name = importlib.import_module("demos.studio").SceneName
+    knife_name = scene_name.KNIFE
+    blade = next(
+        shape.surface
+        for shape in demonstration.knife.shapes()
+        if shape.name == scene_name.BLADE
+    )
+    blade_points = blade.vertices[:: max(1, len(blade.vertices) // 300)]
+    grip = demonstration.knife.grip_pose()
+
+    def cut_along_and_record(
+        *, stroke: Any, holds_cut_pieces: bool = False
+    ) -> list[Any]:
+        diced["stroking"] = True
+        made = cut_along(stroke=stroke, holds_cut_pieces=holds_cut_pieces)
+        diced["stroking"] = False
+        return made
+
+    def step_and_record_the_knife() -> None:
+        step()
+        if not diced.get("dicing"):
+            return
+        knife = demonstration.simulation.led_body_pose(body_name=knife_name)
+        lower = demonstration.lower_half()
+        diced["free dice"] += sum(
+            not demonstration.fruit.is_held(piece=piece)
+            for piece in demonstration.fruit.pieces
+            if piece is not lower
+        )
+        lower_pose = demonstration.fruit.pose_of(piece=lower)
+        hull = lower.outline.convex_hull
+        in_lower = (
+            knife.to_world(points=blade_points) - lower_pose.position
+        ) @ lower_pose.rotation()
+        offsets = np.einsum("ij,ij->i", hull.face_normals, hull.triangles[:, 0])
+        diced["blade points in lower half"] += int(
+            (in_lower @ hull.face_normals.T <= offsets).all(axis=1).sum()
+        )
+        if diced.get("stroking"):
+            diced["approaches"].append((knife.transformation() @ grip)[:3, 2])
 
     def cut_points_and_record(*, pieces: list[Any], normal: np.ndarray) -> list[Any]:
         points = cut_points(pieces=pieces, normal=normal)
@@ -5642,7 +5702,9 @@ def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
 
     def dice_and_record(*, piece: Any) -> list[Any]:
         diced["mass"] = piece.mass_distribution().mass
+        diced["dicing"] = True
         diced["dice"] = dice(piece=piece)
+        diced["dicing"] = False
         diced["parts"] = [
             min(
                 sum(sides)
@@ -5668,12 +5730,17 @@ def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
 
     demonstration.cut_points = cut_points_and_record
     demonstration.dice = dice_and_record
+    demonstration.cut_along = cut_along_and_record
+    demonstration.step = step_and_record_the_knife
     run = run_tracy(demonstration=demonstration)
     return TracyDicingRun(
         run=run,
         diced_mass=diced["mass"],
         dice=diced["dice"],
         parts_left_uncut=diced["parts"],
+        blade_points_in_lower_half=diced["blade points in lower half"],
+        gripper_approaches=diced["approaches"],
+        free_dice=diced["free dice"],
     )
 
 
@@ -5685,6 +5752,40 @@ def test_tracy_cuts_the_half_wherever_its_dicing_crosses_it(tracy_dicing_run):
     fruit = tracy_dicing_run.run.demonstration.fruit
     assert len(tracy_dicing_run.dice) > 1
     assert max(tracy_dicing_run.parts_left_uncut) < fruit.smallest_piece_volume
+
+
+def test_tracys_knife_keeps_out_of_the_lower_half_while_dicing(tracy_dicing_run):
+    """
+    While Tracy dices the upper half, the knife's blade never goes into the lower half,
+    which keeps the pit.
+    """
+    assert tracy_dicing_run.blade_points_in_lower_half == 0
+
+
+def test_tracy_holds_the_knife_from_its_own_side_while_dicing(tracy_dicing_run):
+    """
+    At every step of a dicing stroke, Tracy's right gripper approaches the knife's
+    handle from Tracy's side or from beside it, never from beyond the knife.
+    """
+    away_from_tracy = -tracy_dicing_run.run.demonstration.robot.placement[:3, 3]
+    away_from_tracy[2] = 0.0
+    away_from_tracy /= np.linalg.norm(away_from_tracy)
+    assert tracy_dicing_run.gripper_approaches
+    assert (
+        min(
+            approach @ away_from_tracy
+            for approach in tracy_dicing_run.gripper_approaches
+        )
+        >= -1e-9
+    )
+
+
+def test_tracy_holds_each_die_where_it_lies_from_the_step_it_is_cut(tracy_dicing_run):
+    """
+    While Tracy dices the upper half, every piece of it is held where it lies, from the
+    step it is cut off.
+    """
+    assert tracy_dicing_run.free_dice == 0
 
 
 def test_dicing_keeps_all_of_the_half(tracy_dicing_run):

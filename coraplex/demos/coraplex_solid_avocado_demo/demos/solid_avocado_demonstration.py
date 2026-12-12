@@ -674,13 +674,17 @@ class SolidAvocadoDemonstration(ABC):
         """
         return self.stroke_speed * self.simulation.time_step
 
-    def cut_along(self, *, stroke: KnifeStroke) -> list[CutOff]:
+    def cut_along(
+        self, *, stroke: KnifeStroke, holds_cut_pieces: bool = False
+    ) -> list[CutOff]:
         """
         Make a stroke with the knife.
 
         It cuts each piece once: what it has cut off may shift against the blade without being cut again.
 
         :param stroke: The stroke, given in the frame of :attr:`whole_fruit`.
+        :param holds_cut_pieces: Whether each piece the stroke cuts off is held where it
+            lies from the step it is cut, so the blade never pushes it.
         :return: The pieces the stroke made that are still whole.
         """
         fruit = self.fruit
@@ -691,14 +695,16 @@ class SolidAvocadoDemonstration(ABC):
         for blade_pose in stroke.blade_path(
             demonstration=self, fruit_pose=self.whole_fruit
         ):
-            cut_off.extend(
-                self.advance_knife(
-                    blade_pose=blade_pose,
-                    plane=plane,
-                    pieces=uncut,
-                    materials=materials,
-                )
+            made = self.advance_knife(
+                blade_pose=blade_pose,
+                plane=plane,
+                pieces=uncut,
+                materials=materials,
             )
+            if holds_cut_pieces and made:
+                fruit.hold(pieces=[entry.piece for entry in made])
+                self.show_changes()
+            cut_off.extend(made)
             uncut = [piece for piece in uncut if piece in fruit.pieces]
         return [entry for entry in cut_off if entry.piece in fruit.pieces]
 

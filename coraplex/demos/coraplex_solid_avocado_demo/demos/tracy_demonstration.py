@@ -930,6 +930,7 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         piece: FruitPiece,
         closing_direction: np.ndarray,
         point: np.ndarray | None = None,
+        level: float | None = None,
     ) -> None:
         """
         Open the left gripper, bring it down round a piece from above, its fingers
@@ -938,7 +939,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :param piece: A piece of the avocado.
         :param closing_direction: The level unit direction in the scene, either way.
         :param point: Where between its fingers the hand holds the piece, in the scene;
-            above the middle of the piece at :attr:`grasp_level` if None.
+            above the middle of the piece at *level* if None.
+        :param level: How far up the piece, as a share of its height, the fingertips
+            close round it if *point* is None; :attr:`grasp_level` if None.
         :raises PoseOutOfReach: If the arm cannot reach round the piece.
         """
         pose = self.fruit.pose_of(piece=piece)
@@ -948,7 +951,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             point = np.array(
                 [
                     *(lowest[:2] + highest[:2]) / 2,
-                    lowest[2] + self.grasp_level * (highest[2] - lowest[2]),
+                    lowest[2]
+                    + (self.grasp_level if level is None else level)
+                    * (highest[2] - lowest[2]),
                 ]
             )
         above = self.downward_hand_pose(
