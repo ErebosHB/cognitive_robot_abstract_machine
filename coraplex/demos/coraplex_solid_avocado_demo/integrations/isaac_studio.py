@@ -293,7 +293,8 @@ class IsaacStudio(Studio):
 
     def add_tool(self, *, simulation: IsaacFruitSimulation, tool: LedTool) -> None:
         """
-        Add a tool as a kinematic rigid body that touches nothing, with its sites at its
+        Add a tool as a kinematic rigid body that touches nothing but the pieces that
+        move freely, through its shapes that touch the fruit, with its sites at its
         frame's origin.
 
         :param simulation: The simulation to track the tool's body.
@@ -309,11 +310,12 @@ class IsaacStudio(Studio):
         )
         UsdPhysics.RigidBodyAPI.Apply(body.GetPrim()).CreateKinematicEnabledAttr(True)
         for number, shape in enumerate(tool.shapes):
-            self.add_shape(
-                prims=simulation.prims,
-                path=f"{path}/{shape.name or f'shape_{number}'}",
-                shape=shape,
-            )
+            shape_path = f"{path}/{shape.name or f'shape_{number}'}"
+            self.add_shape(prims=simulation.prims, path=shape_path, shape=shape)
+            if shape.touches_fruit and not shape.collides:
+                simulation.fruit_touching_shapes.setdefault(tool.name, []).append(
+                    shape_path
+                )
         simulation.add_led_body(
             body_name=tool.name,
             path=path,
@@ -330,8 +332,8 @@ class IsaacStudio(Studio):
         """
         :param prims: Writes into the stage.
         :param path: Where the shape goes, under the prim of its frame.
-        :param shape: The shape, in that frame; one that collides gets a physics
-            material with its friction.
+        :param shape: The shape, in that frame; one that collides or touches the fruit
+            gets a collider, and one that collides a physics material with its friction.
         :raises StudioShapeNotBuilt: For a kind of shape Isaac Sim has no prim for here.
         """
         stage = prims.stage
@@ -374,10 +376,10 @@ class IsaacStudio(Studio):
         geometry.CreateDisplayColorAttr([Gf.Vec3f(*shape.material.colour[:3])])
         if not shape.shown:
             geometry.MakeInvisible()
-        if not shape.collides:
+        if not (shape.collides or shape.touches_fruit):
             return
         UsdPhysics.CollisionAPI.Apply(geometry.GetPrim())
-        if shape.friction is None:
+        if shape.friction is None or not shape.collides:
             return
         material = UsdShade.Material.Define(stage, f"{path}_physics_material")
         physics = UsdPhysics.MaterialAPI.Apply(material.GetPrim())

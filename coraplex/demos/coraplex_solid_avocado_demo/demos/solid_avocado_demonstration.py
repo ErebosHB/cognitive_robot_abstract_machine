@@ -298,7 +298,8 @@ class SolidAvocadoDemonstration(ABC):
 
     playback_start: float = field(init=False, default=0.0)
     """
-    Wall-clock time at which the viewer started, in seconds.
+    Wall-clock time at which the playback started, in seconds, moved on by the time the
+    run fell more than :attr:`drawing_interval` behind it.
     """
 
     world_updated_at: float = field(init=False, default=-np.inf)
@@ -315,6 +316,24 @@ class SolidAvocadoDemonstration(ABC):
     whole_fruit: BodyPose = field(init=False)
     """
     The pose of the whole avocado at rest, the frame the strokes are given in.
+    """
+
+    pieces_cut: frozenset[str] = field(init=False, default_factory=frozenset)
+    """
+    The names of the bodies of the pieces the knife is cutting or striking into now,
+    which it passes through.
+    """
+
+    passing: dict[str, frozenset[str]] = field(init=False, default_factory=dict)
+    """
+    The names of the pieces' bodies each led body touching the fruit passes through, by
+    its name: those :meth:`pieces_let_through` lets it pass through, and those it has
+    reached into since without coming clear of them.
+    """
+
+    known_pieces: frozenset[str] = field(init=False, default_factory=frozenset)
+    """
+    The names of the pieces' bodies when :attr:`passing` was last brought up to date.
     """
 
     def __post_init__(self) -> None:
@@ -623,13 +642,14 @@ class SolidAvocadoDemonstration(ABC):
 
     def step(self) -> None:
         """
-        Advance the simulation by one step with the forces the avocado's material puts
-        up against the tools, let go of the pieces pulled apart, record bruises, bring
-        :attr:`fruit_world` up to date once :attr:`world_update_interval` has passed,
-        and draw the viewer once :attr:`drawing_interval` has.
+        Advance the simulation by one step, the tools passing through the pieces of
+        :meth:`update_passing` against the avocado's forces, let go of pulled-apart
+        pieces, record bruises, update :attr:`fruit_world` and draw the viewer at their
+        intervals, and keep to the playback, going on at its speed after falling behind.
 
         :raises UnstableSimulation: If the simulation reports diverging accelerations.
         """
+        self.update_passing()
         for number, resistance in enumerate(self.resistances):
             force = float(np.linalg.norm(resistance.apply()))
             self.largest_tool_forces[number] = max(
@@ -648,7 +668,47 @@ class SolidAvocadoDemonstration(ABC):
         if self.viewer is not None and played - self.drawn_at >= self.drawing_interval:
             self.viewer.draw()
             self.drawn_at = played
-        time.sleep(max(0.0, self.playback_start + played - time.time()))
+        ahead = self.playback_start + played - time.time()
+        if ahead < -self.drawing_interval:
+            self.playback_start -= ahead
+            return
+        time.sleep(max(0.0, ahead))
+
+    def pieces_let_through(self) -> dict[str, frozenset[str]]:
+        """
+        :return: The names of the pieces' bodies each led body touching the fruit may
+            pass through now, by its name: the knife those of :attr:`pieces_cut`.
+        """
+        return {SceneName.KNIFE: self.pieces_cut}
+
+    def update_passing(self) -> None:
+        """
+        Let each led body touching the fruit pass through the pieces
+        :meth:`pieces_let_through` lets it, those it passed through before and those
+        made since, as far as it still reaches into them, and touch every other piece.
+        """
+        simulation = self.simulation
+        pieces = frozenset(piece.body_name for piece in self.fruit.pieces)
+        made = pieces - self.known_pieces
+        let_through = self.pieces_let_through()
+        passing = {}
+        for body_name in simulation.fruit_touching_bodies:
+            allowed = let_through.get(body_name, frozenset()) & pieces
+            unsure = (
+                (self.passing.get(body_name, frozenset()) | made) & pieces
+            ) - allowed
+            passed = allowed | (
+                simulation.bodies_reached_into(body_name=body_name, body_names=unsure)
+                if unsure
+                else frozenset()
+            )
+            if passed:
+                passing[body_name] = passed
+        self.known_pieces = pieces
+        if passing == self.passing:
+            return
+        self.passing = passing
+        simulation.let_bodies_pass(passing=passing)
 
     def update_fruit_world(self) -> None:
         """
@@ -678,7 +738,7 @@ class SolidAvocadoDemonstration(ABC):
         self, *, stroke: KnifeStroke, holds_cut_pieces: bool = False
     ) -> list[CutOff]:
         """
-        Make a stroke with the knife.
+        Make a stroke with the knife, which passes through the pieces it is to cut.
 
         It cuts each piece once: what it has cut off may shift against the blade without being cut again.
 
@@ -691,6 +751,7 @@ class SolidAvocadoDemonstration(ABC):
         plane = stroke.plane_in(fruit_pose=self.whole_fruit)
         uncut = stroke.pieces_to_cut(fruit=fruit)
         materials = stroke.materials_cut(fruit=fruit)
+        self.pieces_cut = frozenset(piece.body_name for piece in uncut)
         cut_off = []
         for blade_pose in stroke.blade_path(
             demonstration=self, fruit_pose=self.whole_fruit
@@ -706,6 +767,7 @@ class SolidAvocadoDemonstration(ABC):
                 self.show_changes()
             cut_off.extend(made)
             uncut = [piece for piece in uncut if piece in fruit.pieces]
+        self.pieces_cut = frozenset()
         return [entry for entry in cut_off if entry.piece in fruit.pieces]
 
     def advance_knife(

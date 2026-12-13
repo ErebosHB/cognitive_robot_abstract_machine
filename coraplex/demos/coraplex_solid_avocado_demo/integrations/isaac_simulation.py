@@ -29,7 +29,11 @@ from fruit.simulation import (
 )
 from isaacsim import SimulationApp
 from isaacsim.core.utils.viewports import set_camera_view
-from omni.physx import get_physx_interface, get_physx_simulation_interface
+from omni.physx import (
+    get_physx_interface,
+    get_physx_scene_query_interface,
+    get_physx_simulation_interface,
+)
 from omni.physx.bindings._physx import ContactEventType
 from pxr import (
     Gf,
@@ -314,6 +318,20 @@ class IsaacFruitSimulation(FruitSimulation):
     The simulated time so far, in seconds.
     """
 
+    fruit_touching_shapes: dict[str, list[str]] = field(
+        init=False, default_factory=dict
+    )
+    """
+    Where the prims of each led body's shapes that touch the fruit's pieces though
+    nothing else lie, by the body's name.
+    """
+
+    passing: dict[str, frozenset[str]] = field(init=False, default_factory=dict)
+    """
+    The names of the pieces' bodies each led body passes through, by its name, as
+    :meth:`let_bodies_pass` last gave them.
+    """
+
     @property
     def stage(self) -> Usd.Stage:
         """
@@ -553,6 +571,61 @@ class IsaacFruitSimulation(FruitSimulation):
 
     def clear_wrench(self, *, body_name: str) -> None:
         self.wrenches.pop(body_name, None)
+
+    # %% tools passing through pieces
+
+    @property
+    def fruit_touching_bodies(self) -> frozenset[str]:
+        return frozenset(self.fruit_touching_shapes)
+
+    def let_bodies_pass(self, *, passing: dict[str, frozenset[str]]) -> None:
+        """
+        Filter out the contacts of each led body with the pieces it passes through, as
+        pairs of PhysX's; see :meth:`FruitSimulation.let_bodies_pass`.
+        """
+        for body_name in self.fruit_touching_shapes:
+            passed = passing.get(body_name, frozenset())
+            if passed == self.passing.get(body_name, frozenset()):
+                continue
+            UsdPhysics.FilteredPairsAPI.Apply(
+                self.stage.GetPrimAtPath(self.bodies[body_name].path)
+            ).GetFilteredPairsRel().SetTargets(
+                [
+                    Sdf.Path(self.bodies[name].path)
+                    for name in sorted(passed)
+                    if name in self.bodies
+                ]
+            )
+        self.passing = dict(passing)
+
+    def bodies_reached_into(
+        self, *, body_name: str, body_names: frozenset[str]
+    ) -> frozenset[str]:
+        """
+        See :meth:`FruitSimulation.bodies_reached_into`; PhysX overlaps the convex
+        hulls of the shapes.
+        """
+        paths = {
+            self.bodies[name].path: name for name in body_names if name in self.bodies
+        }
+        reached = set()
+
+        def keep(hit: object) -> bool:
+            """
+            :param hit: A shape PhysX found overlapping.
+            :return: That PhysX is to go on looking, having noted the hit's body.
+            """
+            name = paths.get(hit.rigid_body)
+            if name is not None:
+                reached.add(name)
+            return True
+
+        query = get_physx_scene_query_interface()
+        for path in self.fruit_touching_shapes.get(body_name, []):
+            query.overlap_shape(
+                *PhysicsSchemaTools.encodeSdfPath(Sdf.Path(path)), keep, False
+            )
+        return frozenset(reached)
 
     def contact_patches(self, *, ignored_bodies: frozenset[str]) -> list[ContactPatch]:
         """

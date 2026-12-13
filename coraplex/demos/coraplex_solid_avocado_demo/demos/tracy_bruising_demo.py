@@ -62,8 +62,9 @@ class TracyBruisingDemonstration(LeftHandTouchDemonstration, TracyOpeningDemonst
 
     def grip_too_hard(self) -> None:
         """
-        Bring the open left gripper down round the avocado, its fingers closing level
-        along y in the plane the knife will cut, close it until both pads press with
+        Bring the open left gripper over the avocado and slide it straight down round
+        it, its fingers closing level along y in the plane the knife will cut, close it,
+        its links but the pads passing through the avocado, until both pads press with
         :attr:`grip_force` or it is closed, open it again and lift it.
         """
         circuit = self.halving.circuit(demonstration=self, fruit_pose=self.whole_fruit)
@@ -75,9 +76,13 @@ class TracyBruisingDemonstration(LeftHandTouchDemonstration, TracyOpeningDemonst
                 point=above, closing_direction=np.array([0.0, 1.0, 0.0])
             ),
         )
-        self.move_hand_to(point=circuit.centre)
+        self.slide_hand_to(point=circuit.centre)
+        self.pieces_closed_on = frozenset(
+            piece.body_name for piece in self.fruit.pieces
+        )
         self.grip_forces = self.close_gripper_until(force=self.grip_force)
         self.turn_gripper(closure=0.0)
+        self.pieces_closed_on = frozenset()
         self.move_hand_to(point=above)
 
     def close_gripper_until(self, *, force: float) -> dict[str, float]:

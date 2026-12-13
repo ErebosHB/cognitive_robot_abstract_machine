@@ -16,16 +16,15 @@ import trimesh
 from fruit.cutting import BodyPose, FruitPiece
 from fruit.knife_strokes import BladePose, OutlineCircuit
 from scipy.spatial.transform import Rotation
-from krrood_spatial_math.spatial_types import (
-    HomogeneousTransformationMatrix3Dimensional,
-)
 from semantic_digital_twin.adapters.package_resolver import CompositePathResolver
 from semantic_digital_twin.adapters.urdf import URDFParser
 from semantic_digital_twin.collision_checking.collision_matrix import CollisionMatrix
 from semantic_digital_twin.datastructures.definitions import StaticJointState
 from semantic_digital_twin.robots.robot_parts import Arm
 from semantic_digital_twin.robots.tracy import Tracy
-from semantic_digital_twin.world_description.geometry import Box, Mesh, Scale
+from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
+from semantic_digital_twin.world_description.geometry import Mesh
+from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import (
     Body,
     KinematicStructureEntity,
@@ -33,7 +32,7 @@ from semantic_digital_twin.world_description.world_entity import (
 from typing_extensions import Callable, Iterable
 
 from demos.cutting_demo import AvocadoCuttingDemonstration
-from demos.exceptions import AvocadoKeepsMoving
+from demos.exceptions import AvocadoKeepsMoving, NoRoomOnBoard
 from demos.motion_planning import JointTrajectory, MotionPlanner
 from demos.robot_in_scene import ArmKinematics, HeldBody, LedArm, RobotInScene
 from demos.studio import (
@@ -102,7 +101,8 @@ class MeshKnife:
 
     def shapes(self) -> list[StudioShape]:
         """
-        :return: The handle and the blade in the frame of the blade, touching nothing.
+        :return: The handle and the blade in the frame of the blade, touching nothing
+            but the avocado's pieces.
         """
         mesh = trimesh.load_mesh(CompositePathResolver().resolve(uri=self.mesh_address))
         on_handle = mesh.triangles_center @ np.array(self.along_edge) < self.handle_end
@@ -115,7 +115,13 @@ class MeshKnife:
             part = mesh.submesh([np.flatnonzero(triangles)], append=True)
             part.vertices = (part.vertices - self.edge_middle) @ rotation.T
             shapes.append(
-                StudioMesh(name=name, surface=part, material=material, collides=False)
+                StudioMesh(
+                    name=name,
+                    surface=part,
+                    material=material,
+                    collides=False,
+                    touches_fruit=True,
+                )
             )
         return shapes
 
@@ -237,6 +243,43 @@ class AvocadoTurn(ABC):
         )
 
 
+# %% places on the board
+
+
+@dataclass(kw_only=True)
+class BoardArea:
+    """
+    A level rectangle of the board, along the scene's axes.
+    """
+
+    low: np.ndarray
+    """
+    Its corner of the least x and y in the scene, in metres.
+    """
+
+    high: np.ndarray
+    """
+    Its corner of the greatest x and y in the scene, in metres.
+    """
+
+    def moved(self, *, offset: np.ndarray) -> BoardArea:
+        """
+        :param offset: How far to move the area, in metres, along x and y.
+        :return: The area moved that far.
+        """
+        return BoardArea(low=self.low + offset, high=self.high + offset)
+
+    def is_apart_from(self, *, other: BoardArea, gap: float) -> bool:
+        """
+        :param other: Another area.
+        :param gap: How far apart the two are to be at the least, in metres.
+        :return: Whether the two areas are at least that far apart along x or y.
+        """
+        return bool(
+            np.any(self.low > other.high + gap) or np.any(other.low > self.high + gap)
+        )
+
+
 # %% Tracy at the board
 
 
@@ -320,6 +363,12 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     round it.
     """
 
+    grasp_height_precision: float = 0.0005
+    """
+    How closely :meth:`grasp` finds the lowest height the open gripper slides down to
+    round a piece wider lower down than it opens, in metres.
+    """
+
     grip_squeeze: float = 0.002
     """
     How much narrower than a piece Tracy's left gripper closes on it, in metres, so its
@@ -346,6 +395,23 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     """
     How far the knife's handle is raised where its edge comes down to the board, in
     radians; measured off Tracy's gripper to keep it 2 cm above the board.
+    """
+
+    room_spacing: float = 0.01
+    """
+    How far apart the places of the board are that a piece set aside to make room is
+    tried at, in metres.
+    """
+
+    room_gap: float = 0.02
+    """
+    How far a piece set aside to make room stays from every other piece and from the
+    areas kept free, and how high above every other piece it is carried, in metres.
+    """
+
+    board_edge_gap: float = 0.01
+    """
+    How far inside the board's edge a piece set aside to make room is laid, in metres.
     """
 
     robot: RobotInScene = field(init=False)
@@ -381,6 +447,18 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     table.
     """
 
+    table_clearance_checks: CollisionMatrix = field(init=False)
+    """
+    The checks in :attr:`planner`'s world whether a link of Tracy's arms, or what its
+    hands hold, reaches into Tracy's table.
+    """
+
+    planner_pieces: dict[str, Body] = field(init=False, default_factory=dict)
+    """
+    The body of each piece of the avocado in :attr:`planner`'s world, touching through
+    the piece's convex hull, by the name of the piece's body.
+    """
+
     planned_avocado: BodyPose = field(init=False)
     """
     Where the avocado was when Tracy's motions were planned.
@@ -395,6 +473,12 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
     pressing_point: np.ndarray = field(init=False)
     """
     Where the left hand's tool frame presses the avocado, in the scene, in metres.
+    """
+
+    pieces_closed_on: frozenset[str] = field(init=False, default_factory=frozenset)
+    """
+    The names of the bodies of the pieces the left gripper is closing on now, which its
+    links pass through.
     """
 
     def __post_init__(self) -> None:
@@ -417,6 +501,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
                 table,
             ],
             held_obstacles=[table],
+        )
+        self.table_clearance_checks = self.planner.arm_clearance_checks(
+            obstacles=[table], held_obstacles=[table]
         )
 
     def tracy_at_the_board(self) -> RobotInScene:
@@ -467,8 +554,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def planner_at_the_board(self) -> MotionPlanner:
         """
-        :return: A planner in a copy of Tracy's world, with boxes round the board and
-            the avocado, and the knife in Tracy's right hand.
+        :return: A planner in a copy of Tracy's world, with a box round the board and
+            the knife in Tracy's right hand.
         """
         planner = MotionPlanner(world=deepcopy(self.robot.world))
         world_T_scene = np.linalg.inv(self.robot.placement)
@@ -479,12 +566,6 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             parent=planner.world.root,
             parent_T_obstacle=world_T_scene @ board,
             size=self.board_size,
-        )
-        avocado = self.piece_box(piece=self.fruit.pieces[0])
-        planner.add_movable_obstacle(
-            name=SceneName.AVOCADO,
-            world_T_obstacle=avocado.origin.to_np(),
-            size=(avocado.scale.x, avocado.scale.y, avocado.scale.z),
         )
         planner.attach_to_hand(
             arm=planner.robot.right_arm,
@@ -569,17 +650,30 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def sync_planner(self) -> None:
         """
-        Put the planner's arms where Tracy's are, and its avocado, a box round each
-        piece of the avocado, where the pieces are.
+        Put the planner's arms where Tracy's are, and give it a body for each piece of
+        the avocado, where the piece is, in :attr:`planner_pieces`.
         """
         planner = self.planner
         self.put_planner_arms()
-        avocado = planner.world.get_body_by_name(name=SceneName.AVOCADO)
-        planner.move_obstacle(obstacle=avocado, world_T_obstacle=np.eye(4))
-        planner.reshape_obstacle(
-            obstacle=avocado,
-            shapes=[self.piece_box(piece=piece) for piece in self.fruit.pieces],
-        )
+        pieces = {piece.body_name: piece for piece in self.fruit.pieces}
+        for name in [name for name in self.planner_pieces if name not in pieces]:
+            planner.remove_obstacle(obstacle=self.planner_pieces.pop(name))
+        for name, piece in pieces.items():
+            if name not in self.planner_pieces:
+                body = Body(
+                    name=PrefixedName(name=name),
+                    collision=ShapeCollection(
+                        shapes=[Mesh.from_trimesh(mesh=piece.outline.convex_hull)]
+                    ),
+                )
+                planner.add_movable_body(body=body)
+                self.planner_pieces[name] = body
+            planner.move_obstacle(
+                obstacle=self.planner_pieces[name],
+                world_T_obstacle=self.in_tracys_world(
+                    transformation=self.fruit.pose_of(piece=piece).transformation()
+                ),
+            )
 
     def put_planner_arms(self) -> None:
         """
@@ -594,15 +688,33 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             arm=tracy.left_arm, joint_positions=self.holding_arm.joint_positions
         )
 
-    def touchable_boxes(self) -> list[Body]:
+    def bodies_touched(
+        self, *, arm: LedArm, pieces: tuple[FruitPiece, ...]
+    ) -> list[Body]:
         """
-        :return: The planner's boxes round the avocado and the board, which Tracy's
-            hands and what they hold may touch; they keep clear of Tracy's table.
+        :param arm: One of Tracy's led arms.
+        :param pieces: Pieces of the avocado the arm's hand, or what it holds, is to
+            reach.
+        :return: The bodies of :attr:`planner`'s world a planned motion of the arm may
+            touch with its hand, or what that holds: the board, the pieces, those the
+            hand holds or carries and those it or what it holds reaches into already.
         """
-        world = self.planner.world
+        reached = {piece.body_name for piece in pieces} | {
+            held.body_name
+            for held in [*([] if arm.held is None else [arm.held]), *arm.carried]
+        }
+        touched = [
+            body for name, body in self.planner_pieces.items() if name in reached
+        ]
         return [
-            world.get_body_by_name(name=SceneName.AVOCADO),
-            world.get_body_by_name(name=SceneName.BOARD),
+            self.planner.world.get_body_by_name(name=SceneName.BOARD),
+            *touched,
+            *self.planner.bodies_reached_into(
+                arm=self.planner_arm(arm=arm),
+                bodies=[
+                    body for body in self.planner_pieces.values() if body not in touched
+                ],
+            ),
         ]
 
     def in_tracys_world(self, *, transformation: np.ndarray) -> np.ndarray:
@@ -620,25 +732,6 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
         :param avocado: Where the avocado is.
         """
-
-    def piece_box(self, *, piece: FruitPiece) -> Box:
-        """
-        :param piece: A piece of the avocado.
-        :return: The box round the piece where it is, placed in Tracy's world.
-        """
-        low, high = piece.outline.bounds
-        middle = np.eye(4)
-        middle[:3, 3] = (low + high) / 2
-        x, y, z = high - low
-        return Box(
-            origin=HomogeneousTransformationMatrix3Dimensional(
-                data=self.in_tracys_world(
-                    transformation=self.fruit.pose_of(piece=piece).transformation()
-                    @ middle
-                )
-            ),
-            scale=Scale(x=float(x), y=float(y), z=float(z)),
-        )
 
     def avocado_moved(self) -> bool:
         """
@@ -695,6 +788,26 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         return -float(normal @ axis) / float(np.linalg.norm(axis))
 
     # %% moving
+
+    def pieces_let_through(self) -> dict[str, frozenset[str]]:
+        """
+        The knife also passes through what it carries, and the links of each arm through
+        what its hand holds or, for the left arm, closes on; see
+        :meth:`SolidAvocadoDemonstration.pieces_let_through`.
+        """
+        let_through = super().pieces_let_through()
+        let_through[SceneName.KNIFE] = let_through.get(
+            SceneName.KNIFE, frozenset()
+        ) | frozenset(held.body_name for held in self.knife_arm.carried)
+        for arm in self.robot.arms:
+            held = frozenset(
+                [] if arm.held is None else [arm.held.body_name]
+            ) | frozenset(carried.body_name for carried in arm.carried)
+            if arm is self.holding_arm:
+                held |= self.pieces_closed_on
+            for body in arm.moved_bodies:
+                let_through[body.name.name] = held
+        return let_through
 
     def step(self) -> None:
         """
@@ -761,7 +874,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
                 trajectory=self.hand_onto_avocado,
                 stop_condition=self.avocado_moved,
             ):
-                self.move_hand_to(point=self.pressing_point)
+                self.move_hand_to(
+                    point=self.pressing_point, pieces_touched=(self.fruit.pieces[0],)
+                )
                 return
             self.plan_motions()
         raise AvocadoKeepsMoving(replanning_limit=self.replanning_limit)
@@ -793,17 +908,63 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             @ self.robot.tip_pose(arm=self.holding_arm),
         )
 
-    def move_hand_to(self, *, point: np.ndarray) -> None:
+    def move_hand_to(
+        self, *, point: np.ndarray, pieces_touched: tuple[FruitPiece, ...] = ()
+    ) -> None:
         """
         Plan and make the left arm's motion from where it is that brings its tool frame
         to a point, the hand turned as it is, carrying what it holds.
 
         :param point: The point in the scene, in metres.
+        :param pieces_touched: The pieces the hand, or what it holds, is to reach; see
+            :meth:`plan_and_move_arm`.
         :raises PoseOutOfReach: If the arm cannot reach there.
         """
         tip_pose = self.robot.tip_pose(arm=self.holding_arm)
         tip_pose[:3, 3] = point
-        self.move_tip_to(arm=self.holding_arm, tip_pose=tip_pose)
+        self.move_tip_to(
+            arm=self.holding_arm, tip_pose=tip_pose, pieces_touched=pieces_touched
+        )
+
+    def slide_hand_to(self, *, point: np.ndarray) -> None:
+        """
+        Move the left hand's tool frame in a straight line towards a point at
+        :attr:`tool_speed`, turned as it is, the arm following it, carrying what it
+        holds, as far as the arm keeps clear of the board and Tracy's table.
+
+        :param point: The point in the scene, in metres.
+        :raises PoseOutOfReach: If the arm cannot follow the tool frame there.
+        """
+        arm = self.holding_arm
+        start = self.robot.tip_pose(arm=arm)
+        shift = point - start[:3, 3]
+        steps = max(
+            1,
+            round(
+                float(np.linalg.norm(shift))
+                / self.tool_speed
+                / self.simulation.time_step
+            ),
+        )
+        for step in range(1, steps + 1):
+            tip_pose = start.copy()
+            tip_pose[:3, 3] += shift * step / steps
+            joint_positions = arm.kinematics.joint_positions_reaching(
+                tip_pose=self.in_tracys_world(transformation=tip_pose),
+                start=arm.joint_positions,
+            )
+            if not self.arm_clear_at(
+                arm=arm,
+                joint_positions=joint_positions,
+                checks=self.arm_clearance_checks,
+            ):
+                return
+            self.robot.move_arm(
+                arm=arm, simulation=self.simulation, joint_positions=joint_positions
+            )
+            if arm.held is not None:
+                self.robot.lead_held_body(arm=arm, simulation=self.simulation)
+            self.step()
 
     def turn_gripper(self, *, closure: float) -> None:
         """
@@ -829,22 +990,28 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :return: The knuckle position at which the pads of the left gripper stand that
             far apart, within the gripper's range.
         """
-        end_effector = self.holding_arm.kinematics.arm.end_effector
-        knuckle = end_effector.knuckle_joint
+        knuckle = self.holding_arm.kinematics.arm.end_effector.knuckle_joint
         closures = np.linspace(
             knuckle.dof.limits.lower.position, knuckle.dof.limits.upper.position, 9
         )
-        before = knuckle.position
-        gaps = []
-        for closure in closures:
-            knuckle.position = float(closure)
-            thumb, finger = (
-                self.pad_corners(pad=pad)[:, 0]
-                for pad in (end_effector.thumb.tip, end_effector.finger.tip)
-            )
-            gaps.append(max(thumb.min() - finger.max(), finger.min() - thumb.max()))
-        knuckle.position = before
+        gaps = [self.pad_gap(closure=float(closure)) for closure in closures]
         return float(np.interp(width, gaps[::-1], closures[::-1]))
+
+    def pad_gap(self, *, closure: float) -> float:
+        """
+        :param closure: A knuckle position of the left gripper.
+        :return: How far apart the gripper's pads stand at it, in metres.
+        """
+        end_effector = self.holding_arm.kinematics.arm.end_effector
+        knuckle = end_effector.knuckle_joint
+        before = knuckle.position
+        knuckle.position = closure
+        thumb, finger = (
+            self.pad_corners(pad=pad)[:, 0]
+            for pad in (end_effector.thumb.tip, end_effector.finger.tip)
+        )
+        knuckle.position = before
+        return float(max(thumb.min() - finger.max(), finger.min() - thumb.max()))
 
     def pad_corners(self, *, pad: Body) -> np.ndarray:
         """
@@ -874,7 +1041,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :param refinements: How often the gap is worked out again with the pads where
             the last gap puts them, as they swing along the piece while closing.
         :return: How far apart the pads of the gripper stand once the first of them,
-            closing about the tool frame, reaches the piece, in metres.
+            closing about the tool frame, reaches the shapes the piece collides
+            through, in metres.
         """
         knuckle = self.holding_arm.kinematics.arm.end_effector.knuckle_joint
         before = knuckle.position
@@ -892,9 +1060,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :param piece: A piece of the avocado.
         :param tool_pose: A pose of the left hand's tool frame round the piece, in the
             scene, as a 4x4 homogeneous transformation.
-        :return: Twice the farthest the piece reaches from the tool frame along the
-            hand's closing axis across the pads of the gripper as they are now, in
-            metres.
+        :return: Twice the farthest the shapes the piece collides through reach from
+            the tool frame along the hand's closing axis across the pads of the gripper
+            as they are now, in metres.
         """
         end_effector = self.holding_arm.kinematics.arm.end_effector
         pads = np.vstack(
@@ -915,7 +1083,13 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         )
         reached = (
             manifold3d.Manifold.batch_boolean(
-                [part.solid for part in piece.parts], manifold3d.OpType.Add
+                [
+                    manifold3d.Manifold.hull_points(mesh.vertices)
+                    for mesh in self.simulation.collision_meshes(
+                        body_name=piece.body_name
+                    )
+                ],
+                manifold3d.OpType.Add,
             )
             ^ between_pads
         )
@@ -933,8 +1107,9 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         level: float | None = None,
     ) -> None:
         """
-        Open the left gripper, bring it down round a piece from above, its fingers
-        closing along a level direction, close it on the piece and hold the piece.
+        Open the left gripper, bring it over a piece, slide it straight down round the
+        piece, its fingers closing along a level direction, no lower than the piece fits
+        between its open pads, close it on the piece and hold the piece.
 
         :param piece: A piece of the avocado.
         :param closing_direction: The level unit direction in the scene, either way.
@@ -962,12 +1137,62 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         )
         self.turn_gripper(closure=0.0)
         self.move_tip_to(arm=self.holding_arm, tip_pose=above)
-        self.move_hand_to(point=point)
+        self.slide_hand_to(point=self.lowest_open_grasp(piece=piece, above=above))
+        self.close_gripper_on(piece=piece)
+
+    def lowest_open_grasp(self, *, piece: FruitPiece, above: np.ndarray) -> np.ndarray:
+        """
+        :param piece: A piece of the avocado.
+        :param above: The pose of the left hand's tool frame :attr:`lift_height` above
+            where it grasps the piece, the gripper open, in the scene.
+        :return: The lowest point down to there, within :attr:`grasp_height_precision`,
+            where the piece fits between the open pads, in the scene, in metres.
+        """
+        open_gap = self.pad_gap(
+            closure=self.holding_arm.kinematics.arm.end_effector.knuckle_joint.position
+        )
+
+        def fits(*, depth: float) -> bool:
+            """
+            :param depth: How far below *above* the tool frame is, in metres.
+            :return: Whether the piece fits between the open pads there.
+            """
+            tool_pose = above.copy()
+            tool_pose[2, 3] -= depth
+            return (
+                self.piece_width_between_pads(piece=piece, tool_pose=tool_pose)
+                < open_gap
+            )
+
+        point = above[:3, 3].copy()
+        if fits(depth=self.lift_height):
+            point[2] -= self.lift_height
+            return point
+        fitting, too_low = 0.0, self.lift_height
+        while too_low - fitting > self.grasp_height_precision:
+            middle = (fitting + too_low) / 2
+            if fits(depth=middle):
+                fitting = middle
+            else:
+                too_low = middle
+        point[2] -= fitting
+        return point
+
+    def close_gripper_on(self, *, piece: FruitPiece) -> None:
+        """
+        Close the left gripper, round a piece, by :attr:`grip_squeeze` narrower than
+        where its pads touch the piece, its links passing through the piece, and hold
+        it.
+
+        :param piece: A piece of the avocado.
+        """
         gap = self.pad_gap_at_touch(
             piece=piece, tool_pose=self.robot.tip_pose(arm=self.holding_arm)
         )
+        self.pieces_closed_on = frozenset({piece.body_name})
         self.turn_gripper(closure=self.closure_for_width(width=gap - self.grip_squeeze))
         self.hold_in_hand(piece=piece)
+        self.pieces_closed_on = frozenset()
 
     def downward_hand_pose(
         self, *, point: np.ndarray, closing_direction: np.ndarray
@@ -1034,28 +1259,163 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
 
     def set_held_piece_down(self, *, offset: np.ndarray) -> None:
         """
-        Lift what the left hand holds by :attr:`lift_height`, carry it level by an
-        offset, lower it to :attr:`drop_height` above the board, let go of it and take
-        the hand away with :meth:`withdraw_hand`.
+        Carry what the left hand holds through :meth:`setting_down_points`, let go of it
+        and take the hand away with :meth:`withdraw_hand`.
 
         :param offset: How far to carry it, in the scene, in metres; only the horizontal
             part counts.
         """
-        arm = self.holding_arm
-        piece = self.fruit.piece_named(body_name=arm.held.body_name)
-        lowest = (
-            self.fruit.pose_of(piece=piece)
-            .to_world(points=piece.outline.vertices)[:, 2]
-            .min()
-        )
-        tip = self.robot.tip_pose(arm=arm)[:3, 3]
-        up = np.array([0.0, 0.0, self.lift_height])
-        across = np.array([offset[0], offset[1], 0.0])
-        down = np.array([0.0, 0.0, self.board_size[2] + self.drop_height - lowest])
-        for point in (tip + up, tip + up + across, tip + across + down):
+        for point in self.setting_down_points(offset=offset):
             self.move_hand_to(point=point)
         self.let_go()
         self.withdraw_hand()
+
+    def setting_down_points(self, *, offset: np.ndarray) -> list[np.ndarray]:
+        """
+        :param offset: How far to carry what the left hand holds, in the scene, in
+            metres; only the horizontal part counts.
+        :return: Where the left hand's tool frame goes, in the scene, to set what it
+            holds down: lifted by :attr:`lift_height`, or higher so it passes
+            :attr:`room_gap` above every other piece, carried level by the offset and
+            lowered to :attr:`drop_height` above the board.
+        """
+        arm = self.holding_arm
+        fruit = self.fruit
+        held = fruit.piece_named(body_name=arm.held.body_name)
+        lowest = (
+            fruit.pose_of(piece=held).to_world(points=held.outline.vertices)[:, 2].min()
+        )
+        highest_other = max(
+            (
+                fruit.pose_of(piece=piece)
+                .to_world(points=piece.outline.vertices)[:, 2]
+                .max()
+                for piece in fruit.pieces
+                if piece is not held
+            ),
+            default=-np.inf,
+        )
+        tip = self.robot.tip_pose(arm=arm)[:3, 3]
+        up = np.array(
+            [0.0, 0.0, max(self.lift_height, highest_other + self.room_gap - lowest)]
+        )
+        across = np.array([offset[0], offset[1], 0.0])
+        down = np.array([0.0, 0.0, self.board_size[2] + self.drop_height - lowest])
+        return [tip + up, tip + up + across, tip + across + down]
+
+    def footprint(self, *, piece: FruitPiece) -> BoardArea:
+        """
+        :param piece: A piece of the avocado.
+        :return: The area of the board under the piece where it is.
+        """
+        corners = self.fruit.pose_of(piece=piece).to_world(
+            points=piece.outline.vertices
+        )
+        return BoardArea(low=corners.min(axis=0)[:2], high=corners.max(axis=0)[:2])
+
+    def areas_kept_free(self) -> list[BoardArea]:
+        """
+        :return: The areas of the board no piece is set aside on to make room, as
+            something else is to lie there; none.
+        """
+        return []
+
+    def room_offset(self, *, work: np.ndarray) -> np.ndarray:
+        """
+        :param work: Where the work goes on, in the scene, in metres; only the
+            horizontal part counts.
+        :return: How far :meth:`set_held_piece_down` carries what the left hand holds
+            to make room: to the place of :meth:`board_places` farthest from the work
+            where it lies :attr:`room_gap` clear of every other piece and of
+            :meth:`areas_kept_free`, and the left arm reaches to carry it and set it
+            down, as :meth:`hand_reaches_points` tells.
+        :raises NoRoomOnBoard: If there is no such place.
+        """
+        arm = self.holding_arm
+        held = self.fruit.piece_named(body_name=arm.held.body_name)
+        footprint = self.footprint(piece=held)
+        middle = (footprint.low + footprint.high) / 2
+        places = self.board_places(footprint=footprint)
+        others = [
+            self.footprint(piece=piece)
+            for piece in self.fruit.pieces
+            if piece is not held
+        ] + self.areas_kept_free()
+        for place in places[
+            np.argsort(-np.linalg.norm(places - work[:2], axis=1), kind="stable")
+        ]:
+            offset = place - middle
+            if all(
+                footprint.moved(offset=offset).is_apart_from(
+                    other=other, gap=self.room_gap
+                )
+                for other in others
+            ) and self.hand_reaches_points(
+                points=self.setting_down_points(offset=offset)[1:]
+            ):
+                return np.array([*offset, 0.0])
+        raise NoRoomOnBoard(piece_name=held.body_name)
+
+    def board_places(self, *, footprint: BoardArea) -> np.ndarray:
+        """
+        :param footprint: An area of the board.
+        :return: The places of the board, :attr:`room_spacing` apart along x and y,
+            where an area as large as the footprint lies with its middle and
+            :attr:`board_edge_gap` inside the board's edge, in the scene, in metres.
+        """
+        reach = np.array(self.board_size[:2]) / 2 - self.board_edge_gap
+        reach -= (footprint.high - footprint.low) / 2
+        return np.array(
+            [
+                (x, y)
+                for x in np.arange(-reach[0], reach[0] + 1e-9, self.room_spacing)
+                for y in np.arange(-reach[1], reach[1] + 1e-9, self.room_spacing)
+            ]
+        )
+
+    def hand_reaches_points(self, *, points: list[np.ndarray]) -> bool:
+        """
+        :param points: Points in the scene, in metres.
+        :return: Whether the left arm reaches each in turn from where it is, its tool
+            frame turned as it is, clear of Tracy's table, and of the board but at the
+            last, where the hand may touch the board to set what it holds down on it.
+        """
+        arm = self.holding_arm
+        tip_pose = self.robot.tip_pose(arm=arm)
+        joint_positions = arm.joint_positions
+        for index, point in enumerate(points):
+            tip_pose[:3, 3] = point
+            joint_positions = arm.kinematics.reachable_joint_positions(
+                tip_pose=self.in_tracys_world(transformation=tip_pose),
+                start=joint_positions,
+            )
+            if joint_positions is None or not self.arm_clear_at(
+                arm=arm,
+                joint_positions=joint_positions,
+                checks=self.table_clearance_checks
+                if index == len(points) - 1
+                else self.arm_clearance_checks,
+            ):
+                return False
+        return True
+
+    def arm_clear_at(
+        self, *, arm: LedArm, joint_positions: np.ndarray, checks: CollisionMatrix
+    ) -> bool:
+        """
+        :param arm: One of Tracy's led arms.
+        :param joint_positions: Positions of its joints, from its root to its tip.
+        :param checks: Checks of :attr:`planner`'s world, such as
+            :attr:`arm_clearance_checks`.
+        :return: Whether none of the checks' bodies reach into each other with the arm
+            in those positions, the other arm where it is.
+        """
+        self.planner.set_joint_positions(
+            arm=self.planner_arm(arm=arm), joint_positions=joint_positions
+        )
+        clear = not self.planner.contacts_reaching_in(checks=checks)
+        self.put_planner_arms()
+        return clear
 
     def withdraw_hand(self) -> None:
         """
@@ -1102,6 +1462,7 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         arm: LedArm,
         tip_pose: np.ndarray,
         posture: np.ndarray | None = None,
+        pieces_touched: tuple[FruitPiece, ...] = (),
     ) -> None:
         """
         Plan and make an arm's motion from where it is that brings its tip into a pose,
@@ -1111,6 +1472,8 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
         :param tip_pose: The pose, in the scene, as a 4x4 homogeneous transformation.
         :param posture: Joint positions the arm's goal is found nearest to, from its
             root to its tip; None for where the arm is.
+        :param pieces_touched: The pieces the hand, or what it holds, is to reach; see
+            :meth:`plan_and_move_arm`.
         :raises PoseOutOfReach: If the arm cannot reach the pose.
         """
         self.plan_and_move_arm(
@@ -1119,15 +1482,24 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
                 tip_pose=self.in_tracys_world(transformation=tip_pose),
                 start=arm.joint_positions if posture is None else posture,
             ),
+            pieces_touched=pieces_touched,
         )
 
-    def plan_and_move_arm(self, *, arm: LedArm, joint_positions: np.ndarray) -> None:
+    def plan_and_move_arm(
+        self,
+        *,
+        arm: LedArm,
+        joint_positions: np.ndarray,
+        pieces_touched: tuple[FruitPiece, ...] = (),
+    ) -> None:
         """
         Plan and make an arm's motion from where it is into joint positions, clear of
-        Tracy, its table and the boxes round the work, carrying what it holds.
+        Tracy, its table and the avocado's pieces but those :meth:`bodies_touched` of
+        each arm gives, carrying what it holds.
 
         :param arm: One of Tracy's led arms.
         :param joint_positions: The positions, from the arm's root to its tip.
+        :param pieces_touched: The pieces the hand, or what it holds, is to reach.
         """
         self.sync_planner()
         self.follow(
@@ -1135,7 +1507,13 @@ class TracyDemonstration(AvocadoCuttingDemonstration, ABC):
             trajectory=self.planner.move_to_joint_positions(
                 arm=self.planner_arm(arm=arm),
                 joint_positions=joint_positions,
-                touched=self.touchable_boxes(),
+                touched=self.bodies_touched(arm=arm, pieces=pieces_touched),
+                touched_by_still_arms=tuple(
+                    body
+                    for other in self.robot.arms
+                    if other is not arm
+                    for body in self.bodies_touched(arm=other, pieces=())
+                ),
             ),
         )
 

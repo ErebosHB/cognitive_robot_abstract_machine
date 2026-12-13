@@ -52,6 +52,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import ActiveConnection1DOF
+from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.world_entity import Body
 from typing_extensions import Any, Callable, Iterator
 
@@ -4660,6 +4661,111 @@ def test_unseen_shapes_are_not_drawn_in_mujocos_viewer_but_touch(
     assert geom.contype[0] or geom.conaffinity[0]
 
 
+@pytest.fixture
+def avocado_over_a_plate(cutting: ModuleType, studio: ModuleType) -> Any:
+    """
+    The MuJoCo studio's simulation of the whole avocado, a cuttable fruit, standing on
+    its base 5 cm above a level plate, a led tool touching nothing but the fruit, its
+    top at the world's origin and the floor half a metre down.
+    """
+    plate = studio.LedTool(
+        name="plate",
+        position=(0.0, 0.0, -0.01),
+        shapes=[
+            studio.StudioMesh(
+                name="plate_box",
+                surface=trimesh.creation.box(extents=[0.3, 0.3, 0.02]),
+                material=studio.StudioMaterial.STEEL,
+                collides=False,
+                touches_fruit=True,
+            )
+        ],
+    )
+    scene = studio.StudioScene(
+        avocado_pose=cutting.BodyPose(
+            position=np.array([0.0, 0.0, 0.05]),
+            quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+            velocity=np.zeros(6),
+        ),
+        shapes=[],
+        tools=[plate],
+        pit_seed=1,
+        random_pit=None,
+        floor_height=-0.5,
+    )
+    simulation = (
+        importlib.import_module("demos.mujoco_studio").MuJoCoStudio().build(scene=scene)
+    )
+    cutting.CuttableFruit(simulation=simulation, body_name="avocado", holders=[])
+    return simulation
+
+
+def lowest_avocado_point_after_a_second(*, simulation: Any) -> float:
+    """
+    :param simulation: :func:`avocado_over_a_plate`.
+    :return: How high the whole avocado's base is after a second's fall, in metres.
+    """
+    for _ in range(round(1.0 / simulation.time_step)):
+        simulation.step()
+    return float(simulation.body_pose(body_name="avocado").position[2])
+
+
+def test_avocado_comes_to_rest_on_a_tool_that_touches_the_fruit(avocado_over_a_plate):
+    """
+    A led tool's shape that touches the fruit holds up a piece falling onto it, as
+    firmly as the fruit's softness lets it.
+    """
+    assert lowest_avocado_point_after_a_second(
+        simulation=avocado_over_a_plate
+    ) == pytest.approx(0.0, abs=0.003)
+
+
+def test_avocado_falls_through_a_tool_the_simulation_lets_pass_through_it(
+    avocado_over_a_plate,
+):
+    """
+    A led tool the simulation lets pass through a piece does not hold it up.
+    """
+    avocado_over_a_plate.let_bodies_pass(passing={"plate": frozenset({"avocado"})})
+    assert lowest_avocado_point_after_a_second(simulation=avocado_over_a_plate) < -0.1
+
+
+def test_avocado_touches_a_tool_again_once_it_is_no_longer_let_through(
+    avocado_over_a_plate,
+):
+    """
+    Letting a led tool pass through no piece any more, while the piece is still falling
+    towards it, makes them touch again.
+    """
+    avocado_over_a_plate.let_bodies_pass(passing={"plate": frozenset({"avocado"})})
+    for _ in range(round(0.05 / avocado_over_a_plate.time_step)):
+        avocado_over_a_plate.step()
+    avocado_over_a_plate.let_bodies_pass(passing={})
+    assert lowest_avocado_point_after_a_second(
+        simulation=avocado_over_a_plate
+    ) == pytest.approx(0.0, abs=0.003)
+
+
+def test_a_led_tool_tells_the_pieces_it_reaches_into(avocado_over_a_plate, cutting):
+    """
+    A led tool reaches into the pieces its shapes touching the fruit overlap, and into
+    none it keeps clear of.
+    """
+    names = frozenset({"avocado"})
+    simulation = avocado_over_a_plate
+    clear = simulation.bodies_reached_into(body_name="plate", body_names=names)
+    simulation.move_led_body(
+        body_name="plate",
+        position=np.array([0.0, 0.0, 0.06]),
+        quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+    )
+    simulation.step()
+    assert (
+        clear,
+        simulation.bodies_reached_into(body_name="plate", body_names=names),
+    ) == (frozenset(), names)
+
+
 def test_mujoco_studio_lays_the_floor_at_the_height_the_scene_gives(
     mujoco_scene_with_a_mesh, scene_with_a_mesh
 ):
@@ -4886,6 +4992,26 @@ def test_demo_draws_its_viewer_once_a_drawing_interval_has_passed(cutting):
     assert len(gaps) > 0
     assert gaps.min() >= demonstration.drawing_interval - 1e-12
     assert gaps.max() < demonstration.drawing_interval + step
+
+
+def test_paced_demo_goes_on_at_its_playback_speed_after_a_pause(cutting):
+    """
+    A paced demonstration that falls behind its playback, as while it plans a motion,
+    goes on at its playback speed from where it is instead of hurrying to catch up.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    demonstration = demo.AvocadoCuttingDemonstration(
+        headless=True, pit_seed=7, fruit_world=None, paced=True
+    )
+    demonstration.playback_start = time.time()
+    demonstration.step()
+    time.sleep(0.2)
+    steps = 50
+    started = time.time()
+    for _ in range(steps):
+        demonstration.step()
+    played = steps * demonstration.simulation.time_step / demonstration.playback_speed
+    assert time.time() - started >= played - demonstration.drawing_interval
 
 
 # %% the demos' command line
@@ -5136,6 +5262,37 @@ def tracy_planner(motion_planning: ModuleType, tracy_world_copy: World) -> Any:
     return planner
 
 
+def test_planner_plans_on_once_a_body_its_hand_held_is_taken_away(tracy_planner):
+    """
+    Once a body attached to a hand is taken out of the planner's world, after the
+    planner planned a motion carrying it, the planner plans the hand's next motion to a
+    pose as if the body had never been there.
+    """
+    tracy = tracy_planner.robot
+    arm = tracy.left_arm
+    held = tracy_planner.attach_to_hand(
+        arm=arm,
+        name="held box",
+        tool_T_held=np.eye(4),
+        shapes=[Box(scale=Scale(x=0.02, y=0.02, z=0.02))],
+    )
+    carrying = np.diag([1.0, -1.0, -1.0, 1.0])
+    carrying[:3, 3] = [0.6, 0.3, tracy.table.top_z + 0.2]
+    tracy_planner.move_to_pose(arm=arm, pose=carrying, touched=[])
+    tracy_planner.remove_obstacle(obstacle=held)
+    pose = np.diag([1.0, -1.0, -1.0, 1.0])
+    pose[:3, 3] = [0.6, 0.2, tracy.table.top_z + 0.2]
+    tracy_planner.move_to_pose(arm=arm, pose=pose, touched=[])
+    world = tracy_planner.world
+    np.testing.assert_allclose(
+        world.compute_forward_kinematics_np(
+            root=world.root, tip=arm.end_effector.tool_frame
+        ),
+        pose,
+        atol=0.01,
+    )
+
+
 def test_planned_motion_keeps_the_robot_off_an_obstacle_it_may_not_touch(
     tracy_planner,
 ):
@@ -5289,6 +5446,13 @@ class TracyRun:
     along the floor's axes when the hand takes hold of the avocado, in metres.
     """
 
+    deepest_unwanted_reach: float = 0.0
+    """
+    How far a led body touching the fruit, a link of Tracy's arms, the knife or the
+    spoon, reached at most into a piece it was not passing through, after every 25th
+    step, in metres; zero if none ever did.
+    """
+
 
 def link_distances(
     *, simulation: Any, link_names: set[str], body_name: str
@@ -5321,6 +5485,35 @@ def link_distances(
             )
             distances[link] = min(distances.get(link, distance), distance)
     return distances
+
+
+def deepest_unwanted_reach(*, demonstration: Any) -> float:
+    """
+    :param demonstration: One of Tracy's demonstrations in MuJoCo.
+    :return: How far the geoms of the led bodies that touch the fruit reach at most into
+        the colliding geoms of the pieces they are not passing through, as the bodies
+        stand after the last step, in metres; zero if they reach into none.
+    """
+    simulation = demonstration.simulation
+    model, data = simulation.model, simulation.data
+    deepest = 0.0
+    for body_name, geom_names in simulation.fruit_touching_geoms.items():
+        passed = demonstration.passing.get(body_name, frozenset())
+        tools = [model.geom(geom_name).id for geom_name in geom_names]
+        for piece in demonstration.fruit.pieces:
+            if piece.body_name in passed:
+                continue
+            for tool in tools:
+                for geom in simulation.colliding_geoms(body_name=piece.body_name):
+                    if np.linalg.norm(data.geom_xpos[tool] - data.geom_xpos[geom]) > (
+                        model.geom_rbound[tool] + model.geom_rbound[geom]
+                    ):
+                        continue
+                    distance = mujoco.mj_geomDistance(
+                        model, data, tool, geom, 0.0, None
+                    )
+                    deepest = max(deepest, -distance)
+    return deepest
 
 
 def tracy_demonstration(
@@ -5414,6 +5607,10 @@ def run_tracy(*, demonstration: Any) -> TracyRun:
             == 0
         ):
             run.arm_positions.append([arm.joint_positions.copy() for arm in robot.arms])
+            run.deepest_unwanted_reach = max(
+                run.deepest_unwanted_reach,
+                deepest_unwanted_reach(demonstration=demonstration),
+            )
             holding = demonstration.holding_arm
             if holding.held is not None:
                 end_effector = holding.kinematics.arm.end_effector
@@ -5518,6 +5715,24 @@ class TracyPitRemovalRun:
     scene, in metres.
     """
 
+    upper_half_carried_from: np.ndarray
+    """
+    Where the centre of mass of the half Tracy twists off was when Tracy looked for room
+    to set it down, in the scene, in metres.
+    """
+
+    upper_half_offset: np.ndarray
+    """
+    How far Tracy's search for room sent the half it twisted off, in the scene, in
+    metres.
+    """
+
+    pit_lowest_at_release: float
+    """
+    The height of the lowest corner of the pit's outline as Tracy let go of it, in the
+    scene, in metres.
+    """
+
 
 @pytest.fixture(scope="module")
 def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
@@ -5565,7 +5780,13 @@ def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
         return freed["pit"]
 
     def release_and_stop_recording(*, pieces: list[Any]) -> None:
-        freed.pop("pit", None)
+        pit = freed.pop("pit", None)
+        if pit is not None:
+            freed["lowest"] = (
+                fruit.pose_of(piece=pit)
+                .to_world(points=pit.outline.vertices)[:, 2]
+                .min()
+            )
         release(pieces=pieces)
 
     def step_and_record_the_pit() -> None:
@@ -5577,7 +5798,18 @@ def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
                 )
             )
 
+    room_offset = demonstration.room_offset
+
+    def find_room_and_record_it(*, work: np.ndarray) -> np.ndarray:
+        if "offset" not in opening:
+            opening["carried_from"] = demonstration.simulation.centre_of_mass(
+                body_name=opening["upper"]
+            )
+            opening["offset"] = room_offset(work=work)
+        return opening["offset"]
+
     demonstration.open_avocado = open_avocado_and_record_the_halves
+    demonstration.room_offset = find_room_and_record_it
     fruit.separate = separate_and_record_the_pit
     fruit.release = release_and_stop_recording
     demonstration.step = step_and_record_the_pit
@@ -5588,6 +5820,9 @@ def tracy_pit_removal_run(cutting: ModuleType) -> TracyPitRemovalRun:
         lower_half_centre=opening["lower"],
         pit_centres=pit_centres,
         emptied_half_corners=freed["emptied"],
+        upper_half_carried_from=opening["carried_from"],
+        upper_half_offset=opening["offset"],
+        pit_lowest_at_release=freed["lowest"],
     )
 
 
@@ -5634,6 +5869,17 @@ class TracyDicingRun:
     """
     How many pieces of the diced half were free to move, summed over every step while
     Tracy diced.
+    """
+
+    lower_half_carried_from: np.ndarray
+    """
+    Where the centre of mass of the lower half was when Tracy looked for room to set it
+    down out of the way of the dicing, in the scene, in metres.
+    """
+
+    lower_half_offset: np.ndarray
+    """
+    How far Tracy's search for room sent the lower half, in the scene, in metres.
     """
 
 
@@ -5700,6 +5946,20 @@ def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
         )
         return points
 
+    room_offset = demonstration.room_offset
+
+    def find_room_and_record_it(*, work: np.ndarray) -> np.ndarray:
+        held = demonstration.holding_arm.held.body_name
+        if held == demonstration.lower_half().body_name:
+            diced["lower from"] = demonstration.simulation.centre_of_mass(
+                body_name=held
+            )
+            diced["lower offset"] = room_offset(work=work)
+            return diced["lower offset"]
+        return room_offset(work=work)
+
+    demonstration.room_offset = find_room_and_record_it
+
     def dice_and_record(*, piece: Any) -> list[Any]:
         diced["mass"] = piece.mass_distribution().mass
         diced["dicing"] = True
@@ -5741,6 +6001,26 @@ def tracy_dicing_run(cutting: ModuleType) -> TracyDicingRun:
         blade_points_in_lower_half=diced["blade points in lower half"],
         gripper_approaches=diced["approaches"],
         free_dice=diced["free dice"],
+        lower_half_carried_from=diced["lower from"],
+        lower_half_offset=diced["lower offset"],
+    )
+
+
+def test_tracy_sets_the_lower_half_down_where_it_found_room_before_dicing(
+    tracy_dicing_run,
+):
+    """
+    Before dicing, Tracy sets the lower half down on the board where its search for
+    room, away from where the upper half is diced, sent it.
+    """
+    demonstration = tracy_dicing_run.run.demonstration
+    centre = demonstration.simulation.centre_of_mass(
+        body_name=demonstration.lower_half().body_name
+    )
+    np.testing.assert_allclose(
+        centre[:2] - tracy_dicing_run.lower_half_carried_from[:2],
+        tracy_dicing_run.lower_half_offset[:2],
+        atol=0.015,
     )
 
 
@@ -6317,63 +6597,78 @@ def tracy_run_named(*, request: pytest.FixtureRequest, name: str) -> TracyRun:
     return value if isinstance(value, TracyRun) else value.run
 
 
-def test_planners_avocado_is_a_box_round_each_piece_where_it_lies(
-    tracy_pit_removal_run, studio
-):
+@tracy_runs()
+def test_tracy_reaches_into_no_piece_it_is_not_let_through(tracy_run_name, request):
     """
-    Once the avocado is halved, opened and its pit taken out, the planner's avocado is
-    a box round each of its pieces, standing where the piece lies.
+    All through each of Tracy's demonstrations, neither a link of its arms, nor the
+    knife, nor the spoon reaches into a piece of the avocado it does not pass through:
+    only into what it cuts, holds or scoops, until it has come clear of it again: a
+    piece it pushes gives at most 3 mm.
+    """
+    run = tracy_run_named(request=request, name=tracy_run_name)
+    assert run.deepest_unwanted_reach <= 0.003
+
+
+def test_planner_has_a_body_for_each_piece_where_it_lies(tracy_pit_removal_run):
+    """
+    Once the avocado is halved, opened and its pit taken out, the planner has a body
+    for each of its pieces, standing where the piece lies.
     """
     demonstration = tracy_pit_removal_run.run.demonstration
     demonstration.sync_planner()
     world = demonstration.planner.world
-    avocado = world.get_body_by_name(name=studio.SceneName.AVOCADO)
-    world_T_avocado = world.compute_forward_kinematics_np(root=world.root, tip=avocado)
-    boxes = [
-        (
-            world_T_avocado @ shape.origin.to_np(),
-            np.array([shape.scale.x, shape.scale.y, shape.scale.z]),
+    poses = {
+        name: world.compute_forward_kinematics_np(root=world.root, tip=body)
+        for name, body in demonstration.planner_pieces.items()
+    }
+    expected = {
+        piece.body_name: demonstration.in_tracys_world(
+            transformation=demonstration.fruit.pose_of(piece=piece).transformation()
         )
-        for shape in avocado.collision.shapes
-    ]
-    expected = []
-    for piece in demonstration.fruit.pieces:
-        low, high = piece.outline.bounds
-        middle = np.eye(4)
-        middle[:3, 3] = (low + high) / 2
-        expected.append(
-            (
-                demonstration.in_tracys_world(
-                    transformation=demonstration.fruit.pose_of(
-                        piece=piece
-                    ).transformation()
-                    @ middle
-                ),
-                high - low,
-            )
-        )
-    assert len(boxes) == len(expected)
-    for (pose, size), (expected_pose, expected_size) in zip(boxes, expected):
-        assert pose == pytest.approx(expected_pose, abs=1e-9)
-        assert size == pytest.approx(expected_size, abs=1e-9)
+        for piece in demonstration.fruit.pieces
+    }
+    assert sorted(poses) == sorted(expected)
+    for name, pose in poses.items():
+        np.testing.assert_allclose(pose, expected[name], atol=1e-9)
 
 
-def test_tracy_sets_the_upper_half_down_beside_the_lower_one(tracy_pit_removal_run):
+def test_tracy_sets_the_upper_half_down_where_it_found_room(tracy_pit_removal_run):
     """
-    Tracy twists the upper half off and sets it down on the board where the lower half
-    lay, moved by the upper half's set-aside offset.
+    Tracy sets the upper half it twisted off down on the board where its search for
+    room sent it.
+    """
+    demonstration = tracy_pit_removal_run.run.demonstration
+    upper = demonstration.fruit.piece_named(
+        body_name=tracy_pit_removal_run.upper_half_name
+    )
+    centre = demonstration.simulation.centre_of_mass(body_name=upper.body_name)
+    np.testing.assert_allclose(
+        centre[:2] - tracy_pit_removal_run.upper_half_carried_from[:2],
+        tracy_pit_removal_run.upper_half_offset[:2],
+        atol=0.015,
+    )
+
+
+def test_tracy_sets_the_upper_half_down_on_the_board_clear_of_the_lower_one(
+    tracy_pit_removal_run,
+):
+    """
+    The upper half Tracy set aside lies inside the board's edge by its edge gap, and
+    apart from the lower half by the room's gap.
     """
     demonstration = tracy_pit_removal_run.run.demonstration
     fruit = demonstration.fruit
-    upper = fruit.piece_named(body_name=tracy_pit_removal_run.upper_half_name)
-    centre = demonstration.simulation.centre_of_mass(body_name=upper.body_name)
-    np.testing.assert_allclose(
-        centre[:2] - tracy_pit_removal_run.lower_half_centre[:2],
-        demonstration.upper_half_set_aside[:2],
-        atol=0.015,
+    upper = demonstration.footprint(
+        piece=fruit.piece_named(body_name=tracy_pit_removal_run.upper_half_name)
     )
-    lowest = fruit.pose_of(piece=upper).to_world(points=upper.outline.vertices)[:, 2]
-    assert lowest.min() == pytest.approx(demonstration.board_size[2], abs=0.003)
+    emptied = tracy_pit_removal_run.emptied_half_corners
+    lower = type(upper)(low=emptied.min(axis=0)[:2], high=emptied.max(axis=0)[:2])
+    board = np.array(demonstration.board_size[:2]) / 2
+    assert (
+        bool(np.all(upper.low >= -board + demonstration.board_edge_gap - 0.005)),
+        bool(np.all(upper.high <= board - demonstration.board_edge_gap + 0.005)),
+        upper.is_apart_from(other=lower, gap=demonstration.room_gap - 0.005),
+    ) == (True, True, True)
 
 
 def test_pit_tracy_takes_out_never_sinks_into_the_flesh(tracy_pit_removal_run):
@@ -6390,6 +6685,17 @@ def test_pit_tracy_takes_out_never_sinks_into_the_flesh(tracy_pit_removal_run):
     )
     assert over_the_half[0]
     assert centres[over_the_half, 2].min() >= centres[0, 2] - 0.001
+
+
+def test_tracy_lets_go_of_the_pit_just_above_the_board(tracy_pit_removal_run):
+    """
+    Tracy lets go of the pit when its lowest point is :attr:`drop_height` above the
+    board.
+    """
+    demonstration = tracy_pit_removal_run.run.demonstration
+    assert tracy_pit_removal_run.pit_lowest_at_release == pytest.approx(
+        demonstration.board_size[2] + demonstration.drop_height, abs=0.001
+    )
 
 
 def test_tracy_lays_the_pit_where_it_belongs(cutting, tracy_pit_removal_run):

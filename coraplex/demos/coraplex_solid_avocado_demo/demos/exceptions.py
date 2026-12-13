@@ -166,6 +166,28 @@ class ArmReachesIntoObstacle(DataclassException):
         )
 
 
+@dataclass(kw_only=True)
+class NoRoomOnBoard(DataclassException):
+    """
+    Raised when no place on the board is left for a robot's hand to set a piece of the
+    avocado down at, clear of everything else on the board.
+    """
+
+    piece_name: str
+    """
+    The name of the body of the piece.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The board has no place left within the hand's reach to set "
+            f"{self.piece_name} down, clear of what lies on it."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Use a larger board, or take something off it first."
+
+
 # %% the avocado's model
 
 

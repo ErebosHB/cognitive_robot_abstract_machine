@@ -21,7 +21,7 @@ class TracyOpeningDemonstration(TracyCuttingDemonstration):
     """
     Tracy halves the avocado with both hands, then grasps the upper half with its left
     hand, twists it off the lower half, which keeps the pit, and sets it down cut face
-    down beside it.
+    down as far from it as there is room.
     """
 
     def run(self) -> None:
@@ -45,7 +45,7 @@ class TracyOpeningDemonstration(TracyCuttingDemonstration):
         """
         Hold the lower half in place, as a second hand would, grasp the upper half with
         the left hand across its narrow side, twist it off and set it down
-        :attr:`upper_half_set_aside` away, then park the left arm.
+        :meth:`upper_half_offset` away, then park the left arm.
 
         :return: The upper half, set down.
         """
@@ -55,11 +55,21 @@ class TracyOpeningDemonstration(TracyCuttingDemonstration):
         self.show_changes()
         self.grasp(piece=upper, closing_direction=np.array([1.0, 0.0, 0.0]))
         self.twist_hand(arm=self.holding_arm)
-        self.set_held_piece_down(offset=self.upper_half_set_aside)
+        self.set_held_piece_down(offset=self.upper_half_offset(lower=lower))
         self.fruit.release(pieces=[self.lower_half()])
         self.show_changes()
         self.park_holding_arm()
         return upper
+
+    def upper_half_offset(self, *, lower: FruitPiece) -> np.ndarray:
+        """
+        :param lower: The lower half, which keeps the pit.
+        :return: How far the left hand carries the upper half it has twisted off before
+            setting it down: out of the way of the work on the lower half, as far from
+            it as :meth:`TracyDemonstration.room_offset` finds room.
+        """
+        footprint = self.footprint(piece=lower)
+        return self.room_offset(work=(footprint.low + footprint.high) / 2)
 
 
 # %% entry point

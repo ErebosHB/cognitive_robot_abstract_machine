@@ -195,7 +195,7 @@ The demonstrations are short examples, each showing one thing once:
 | `slicing_demo.py`      | Halve the avocado and cut the held half into four slices.         | 22 s   |
 | `scooping_demo.py`     | Halve the avocado and take one spoonful of flesh out of a half.   | 22 s   |
 | `tracy_cutting_demo.py` | Tracy presses the avocado onto the board with its left hand and turns it under the knife in its right. | 63 s |
-| `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down beside the lower one. | 87 s |
+| `tracy_opening_demo.py` | Tracy halves the avocado, twists the upper half off and sets it down as far from the lower one as the board leaves room. | 87 s |
 | `tracy_pit_removal_demo.py` | Tracy opens the avocado, strikes the knife into the pit, twists it out and lays it aside. | 113 s |
 | `tracy_dicing_demo.py` | Tracy opens the avocado, lays the pit half aside and dices the upper half near the middle of the board with straight cuts down, crosswise. | 267 s |
 | `tracy_scooping_demo.py` | Tracy takes the pit out, scores a grid into the lower half down to the skin and scoops the dice out with a spoon. | 363 s |
@@ -233,19 +233,28 @@ hand starts that joint turned to leave it room.
 The motions between are planned with `giskardpy` before the scene is shown
 (`demos/motion_planning.py`): the left hand onto the avocado, the knife to 10 cm from
 where it comes in, and the left hand back. The plans avoid collisions with Tracy itself,
-its table, the knife's blade and handle, a box round the board and a box round each
-piece of the avocado where it lies, and they keep the arms 2 cm apart. The knife glides
+its table, the knife's blade and handle, the spoon while the left hand holds it, a box
+round the board and the convex hull of each piece of the avocado where it lies, and they
+keep the arms 2 cm apart. The knife glides
 the last 10 cm in and out straight. While its hand holds something, an arm follows it
-by inverse kinematics (`demos/robot_in_scene.py`), within a micrometre. Where a motion
-has to touch something, such as the avocado or the board, only what the hand holds may
-touch it, or the hand itself while it holds nothing; the rest of the arm keeps clear,
-the board included, and nothing touches the table. Every step checks Tracy's arms
+by inverse kinematics (`demos/robot_in_scene.py`), within a micrometre. A motion may
+touch only the board, the pieces its hand is to reach, those the hand holds or carries
+and those it already reaches into as it starts, and only with the hand or what it
+holds; the rest of the arm keeps clear, the board included, nothing touches the table,
+and the other hand may go on touching what it holds. Every step checks Tracy's arms
 against the board and its table, and the knife against the table, and a demo stops
 with `ArmReachesIntoObstacle` where one would go into them, planned or not.
 
+In MuJoCo and Isaac Sim the knife, the spoon and Tracy's moving links touch the
+avocado's pieces, so a piece they come against is pushed. A piece held in place cannot
+push back on them, so the planned motions and glides keep them out of it. They pass
+only through what they are cutting, the piece the hand holds or the
+gripper closes on, and the dice the spoon scoops through or carries, and through any
+piece they still reach into once that ends, until they have come clear of it.
+
 The left gripper closes 2 mm narrower than the piece it takes is wide where its pads
-first touch it, worked out with the pads where they swing to as they close, so they
-press only about a millimetre into it.
+first touch the shapes the piece collides through, worked out with the pads where they
+swing to as they close, so they press only about a millimetre into it.
 
 While the left hand comes down, every step compares the avocado's pose with the one
 the motions were planned for. If it has moved more than 1 cm, or turned more than
@@ -278,8 +287,13 @@ they share). A hand moves to a pose by inverse kinematics and a planned joint mo
 reachable too.
 
 - **Opening** (`tracy_opening_demo.py`): after halving, the lower half, which keeps the
-  pit, is held as a second hand would hold it. The left gripper closes round the upper
-  half at half its height, twists it by 0.4 rad and back, and sets it down 9 cm away.
+  pit, is held as a second hand would hold it. The left gripper comes over the upper
+  half, slides straight down round it, stopping where its fingertips would reach the
+  board, closes round it at half its height, twists it by 0.4 rad and back, and sets it
+  down as far from the lower half as it finds room (`room_offset`): lifted 2 cm above
+  every other piece, carried level and lowered, on a 1 cm grid, 1 cm inside the board's
+  edge, 2 cm clear of every other piece and of the places a demo keeps free, where the
+  left arm reaches without going into the board or the table.
 - **Pit removal** (`tracy_pit_removal_demo.py`): after opening, the knife comes down edge
   first above the middle of the pit, its handle raised as in dicing, and bites 3 mm into
   it. The pit comes away from the flesh and sticks to the blade. The right hand turns
@@ -288,12 +302,11 @@ reachable too.
   of the table. It lifts the pit straight out, carries it level and lowers it onto the
   board on Tracy's right, where its arm reaches without strain. The pit never sinks into
   the flesh, at any ripeness.
-- **Dicing** (`tracy_dicing_demo.py`): after opening, which lays the upper half 9 cm
-  farther from Tracy than the other demos do, the left hand makes room: it carries the
-  lower half, which keeps the pit, 8 cm to the board's left, held at 0.7 of its height,
-  and then the upper half straight across to 9 cm beyond the board's centre and 4 cm to
-  Tracy's right of it, where no cut comes near the lower half and the right forearm
-  keeps clear of the camera pole. Both are carried sideways to the grip. The knife then
+- **Dicing** (`tracy_dicing_demo.py`): after opening, the left hand makes room: it
+  carries the lower half, which keeps the pit, held at 0.7 of its height, as far from
+  where the upper half is to be diced as it finds room, and then the upper half straight
+  across to 9 cm beyond the board's centre and 4 cm to Tracy's right of it, where the
+  right forearm keeps clear of the camera pole. Both are carried sideways to the grip. The knife then
   cuts the upper half straight down, 16 mm apart, first along the board and then across
   it, and never passes through the lower half. Its handle is raised 0.244 rad, so the
   gripper stays 2 cm above the board: the tip goes down first, and the knife is then
@@ -303,9 +316,10 @@ reachable too.
   from Tracy's side: the cuts along the board point the tip away from Tracy, those
   across it point the tip to Tracy's right with the handle on its left. Where the arm
   would follow the knife into the board or the table from the posture it reaches the
-  cut's start in, it takes the cut with its wrist turned over. Before each cut the knife
-  glides the last millimetres from where its planned motion stopped to where the cut
-  starts, so the arm never jumps. Each slice is held where it lies once it is cut, so
+  cut's start in, it takes the cut with its wrist turned over. Before each cut the
+  planned motion brings the knife 3 cm above where the cut starts, and the knife glides
+  straight down from there, and back up after the cut, so it never passes through a
+  piece on its way. Each slice is held where it lies once it is cut, so
   the next cut goes through it. The edge reaches 5 mm past the half on one side and
   over it on the other, on the side nearer the knife of those where it passes over no
   other piece.
@@ -324,9 +338,17 @@ reachable too.
   and Tracy lets them fall onto the board, each planned motion of the spoon ending
   gliding straight to where it was meant to. The spoon's bowl, 8 cm long and 4.7 cm wide, does not
   fit the half's narrow end or its rims, so the dice there stay in the skin: with seed
-  7, 14 of 22 dice come out. For room, the upper half lies on the far side of the board
-  and the spoon on Tracy's side, and the right arm parks its shoulder turned 0.3 rad
-  out of the left arm's way.
+  7, 14 of 22 dice come out. The search for room keeps the spoon's place and the place
+  the dice fall onto clear, and the right arm parks its shoulder turned 0.3 rad out of
+  the left arm's way. The planned motion brings the spoon above the start of each way,
+  2 cm above the half, and the spoon glides down into it from there. Tracy carries
+  each way's loose dice to the place nearest `dice_place` where they lie 2 cm clear of
+  every other piece and the spoon is over none, and lowers them until they or the
+  spoon are 1 mm above the board. The pit is laid at (0.05, -0.1), clear of where the
+  left hand comes down with the spoon. The spoon touches the pieces as 17 convex parts that follow its surface,
+  its outline cut into 8 along its length and 3 across (`touching_parts_along`,
+  `touching_parts_across`), rather than as its convex hull, which fills the space under
+  its curved handle.
 - **Knife peeling** (`tracy_knife_peeling_demo.py`): the whole avocado lies with its
   stem toward the right arm and its base 4 cm out over the board's left edge. The left
   gripper comes in along the avocado's long axis from beyond its base, closes round it

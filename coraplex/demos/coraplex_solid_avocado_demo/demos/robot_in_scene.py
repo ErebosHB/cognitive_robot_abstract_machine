@@ -186,6 +186,43 @@ class ArmKinematics:
             within :attr:`tolerance` of the pose.
         :raises PoseOutOfReach: If the arm cannot follow the tip there.
         """
+        joint_positions = np.array(start, dtype=float)
+        for waypoint in self.waypoints(tip_pose=tip_pose, start=start):
+            joint_positions = self.joint_positions_near(
+                tip_pose=waypoint, start=joint_positions
+            )
+        return joint_positions
+
+    def reachable_joint_positions(
+        self, *, tip_pose: np.ndarray, start: np.ndarray
+    ) -> np.ndarray | None:
+        """
+        :param tip_pose: A pose of the tip in the world, as a 4x4 homogeneous
+            transformation.
+        :param start: Positions of the arm's joints to start from, from its root to its
+            tip.
+        :return: The positions :meth:`joint_positions_reaching` finds; None where the
+            arm cannot follow the tip there.
+        """
+        joint_positions = np.array(start, dtype=float)
+        for waypoint in self.waypoints(tip_pose=tip_pose, start=start):
+            joint_positions = self.joint_positions_towards(
+                tip_pose=waypoint, start=joint_positions
+            )
+            error = self.pose_error(tip_pose=waypoint, joint_positions=joint_positions)
+            if np.linalg.norm(error) > self.tolerance:
+                return None
+        return joint_positions
+
+    def waypoints(self, *, tip_pose: np.ndarray, start: np.ndarray) -> list[np.ndarray]:
+        """
+        :param tip_pose: A pose of the tip in the world, as a 4x4 homogeneous
+            transformation.
+        :param start: Positions of the arm's joints, from its root to its tip.
+        :return: The poses the tip passes going straight from where the positions put
+            it to the pose, turning evenly, no farther apart than
+            :attr:`waypoint_distance` and :attr:`waypoint_turn`; the pose itself last.
+        """
         begin = self.frame_pose(frame=self.tip, joint_positions=start)
         turn = Rotation.from_matrix(tip_pose[:3, :3] @ begin[:3, :3].T).as_rotvec()
         shift = tip_pose[:3, 3] - begin[:3, 3]
@@ -200,19 +237,16 @@ class ArmKinematics:
                 )
             ),
         )
-        joint_positions = np.array(start, dtype=float)
-        for index in range(1, waypoint_count + 1):
+        waypoints = []
+        for index in range(1, waypoint_count):
             fraction = index / waypoint_count
             waypoint = np.eye(4)
             waypoint[:3, :3] = (
                 Rotation.from_rotvec(fraction * turn).as_matrix() @ begin[:3, :3]
             )
             waypoint[:3, 3] = begin[:3, 3] + fraction * shift
-            joint_positions = self.joint_positions_near(
-                tip_pose=tip_pose if index == waypoint_count else waypoint,
-                start=joint_positions,
-            )
-        return joint_positions
+            waypoints.append(waypoint)
+        return [*waypoints, tip_pose]
 
     def unwind(self, *, joint_positions: np.ndarray) -> np.ndarray:
         """
@@ -231,10 +265,30 @@ class ArmKinematics:
         :param tip_pose: A pose of the tip in the world, as a 4x4 homogeneous
             transformation.
         :param start: Positions of the arm's joints, from its root to its tip.
+        :return: The positions of :meth:`joint_positions_towards`, which bring the tip
+            within :attr:`tolerance` of the pose.
+        :raises PoseOutOfReach: If they do not bring it there.
+        """
+        joint_positions = self.joint_positions_towards(tip_pose=tip_pose, start=start)
+        error = self.pose_error(tip_pose=tip_pose, joint_positions=joint_positions)
+        if np.linalg.norm(error) <= self.tolerance:
+            return joint_positions
+        raise PoseOutOfReach(
+            frame_name=self.tip.name.name,
+            position_error=float(np.linalg.norm(error[:3])),
+            orientation_error=float(np.linalg.norm(error[3:])),
+        )
+
+    def joint_positions_towards(
+        self, *, tip_pose: np.ndarray, start: np.ndarray
+    ) -> np.ndarray:
+        """
+        :param tip_pose: A pose of the tip in the world, as a 4x4 homogeneous
+            transformation.
+        :param start: Positions of the arm's joints, from its root to its tip.
         :return: The positions within their joint limits nearest to *start* that damped
-            least-squares steps lead to, bringing the tip within :attr:`tolerance` of
-            the pose.
-        :raises PoseOutOfReach: If :attr:`step_limit` steps do not bring it there.
+            least-squares steps lead to, once they bring the tip within
+            :attr:`tolerance` of the pose or after :attr:`step_limit` steps.
         """
         joint_positions = np.array(start, dtype=float)
         for _ in range(self.step_limit):
@@ -248,11 +302,7 @@ class ArmKinematics:
             joint_positions = np.clip(
                 joint_positions + step, self.lower_limits, self.upper_limits
             )
-        raise PoseOutOfReach(
-            frame_name=self.tip.name.name,
-            position_error=float(np.linalg.norm(error[:3])),
-            orientation_error=float(np.linalg.norm(error[3:])),
-        )
+        return joint_positions
 
     def pose_error(
         self, *, tip_pose: np.ndarray, joint_positions: np.ndarray
@@ -420,6 +470,7 @@ class RobotInScene:
                 body=body,
                 placement=self.placement
                 @ world.compute_forward_kinematics_np(root=world.root, tip=body),
+                touches_fruit=False,
             )
         ]
 
@@ -433,7 +484,9 @@ class RobotInScene:
                 name=body.name.name,
                 position=tuple(pose.position),
                 quaternion=tuple(pose.quaternion),
-                shapes=self.link_meshes(body=body, placement=np.eye(4)),
+                shapes=self.link_meshes(
+                    body=body, placement=np.eye(4), touches_fruit=True
+                ),
             )
             for arm in self.arms
             for body, pose in zip(
@@ -441,13 +494,17 @@ class RobotInScene:
             )
         ]
 
-    def link_meshes(self, *, body: Body, placement: np.ndarray) -> list[StudioMesh]:
+    def link_meshes(
+        self, *, body: Body, placement: np.ndarray, touches_fruit: bool
+    ) -> list[StudioMesh]:
         """
         :param body: A link of the robot.
         :param placement: The 4x4 homogeneous transformation from the link's frame
             into the frame its meshes are to be given in.
-        :return: The meshes the link is seen as, touching what they meet only if it
-            is one of :attr:`touching_links`.
+        :param touches_fruit: Whether the meshes of a link that is not one of
+            :attr:`touching_links` touch the avocado's pieces, as a tool's do.
+        :return: The meshes the link is seen as, touching what they meet if it is one
+            of :attr:`touching_links`.
         """
         material = (
             StudioMaterial.GRIPPER
@@ -464,6 +521,7 @@ class RobotInScene:
                     surface=surface,
                     material=material,
                     collides=body in self.touching_links,
+                    touches_fruit=touches_fruit,
                 )
             )
         return meshes

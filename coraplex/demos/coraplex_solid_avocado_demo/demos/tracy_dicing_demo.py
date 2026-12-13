@@ -26,22 +26,6 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
     width, then across its length, and lets the dice go.
     """
 
-    upper_half_set_aside: np.ndarray = field(
-        default_factory=lambda: np.array([0.09, 0.09, 0.0])
-    )
-    """
-    How far the opening lays the upper half aside, in metres: as far from Tracy as
-    :attr:`dicing_place`, so the left hand then carries it straight across the board.
-    """
-
-    lower_half_place: np.ndarray = field(
-        default_factory=lambda: np.array([0.0, 0.08, 0.0])
-    )
-    """
-    Where the left hand lays the middle of the lower half before the dicing, in the
-    scene, in metres: on the board's left, beside where the avocado was halved.
-    """
-
     lower_half_grasp_level: float = 0.7
     """
     How far up the lower half, as a share of its height, the left fingertips close round
@@ -87,22 +71,25 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
 
     def make_room(self, *, upper: FruitPiece) -> None:
         """
-        Lay the lower half at :attr:`lower_half_place` and the upper half at
-        :attr:`dicing_place` with the left hand, each grasped across the board's length,
-        the lower half at :attr:`lower_half_grasp_level`, then park the left arm.
+        With the left hand, each half grasped across the board's length, carry the lower
+        half, grasped at :attr:`lower_half_grasp_level`, out of the way of the work, as
+        far from :attr:`dicing_place` as :meth:`TracyDemonstration.room_offset` finds
+        room, and the upper half to :attr:`dicing_place`, then park the left arm.
 
         :param upper: The upper half, lying cut face down.
         """
-        for piece, place, level in (
-            (self.lower_half(), self.lower_half_place, self.lower_half_grasp_level),
-            (upper, self.dicing_place, None),
-        ):
-            self.grasp(
-                piece=piece, closing_direction=np.array([1.0, 0.0, 0.0]), level=level
-            )
-            self.set_held_piece_down(
-                offset=place - self.robot.tip_pose(arm=self.holding_arm)[:3, 3]
-            )
+        closing_direction = np.array([1.0, 0.0, 0.0])
+        self.grasp(
+            piece=self.lower_half(),
+            closing_direction=closing_direction,
+            level=self.lower_half_grasp_level,
+        )
+        self.set_held_piece_down(offset=self.room_offset(work=self.dicing_place))
+        self.grasp(piece=upper, closing_direction=closing_direction)
+        footprint = self.footprint(piece=upper)
+        self.set_held_piece_down(
+            offset=self.dicing_place[:2] - (footprint.low + footprint.high) / 2
+        )
         self.park_holding_arm()
 
     def dice(self, *, piece: FruitPiece) -> list[FruitPiece]:
@@ -280,32 +267,41 @@ class TracyDicingDemonstration(TracyOpeningDemonstration):
 
     def make_dicing_cut(self, *, stroke: KnifeStroke) -> None:
         """
-        Bring the knife to where a stroke starts, the last of the way gliding from where
-        the planned motion left it, make the stroke, holding each piece it cuts off
-        where it lies from the step it is cut, as a cook's other hand does, and lift the
-        knife back to where it started.
+        Bring the knife :attr:`lift_height` above where a stroke starts, glide it down
+        to the start, make the stroke, holding each piece it cuts off where it lies from
+        the step it is cut, as a cook's other hand does, and glide the knife back to the
+        start and up above it again.
 
         :param stroke: The stroke.
         """
         start = next(
             iter(stroke.blade_path(demonstration=self, fruit_pose=self.whole_fruit))
         )
+        above = start.edge + np.array([0.0, 0.0, self.lift_height])
+        staging = start.transformation() @ self.knife_arm.held.tip_in_body
+        staging[:3, 3] += above - start.edge
         self.plan_and_move_arm(
-            arm=self.knife_arm, joint_positions=self.knife_posture(stroke=stroke)
+            arm=self.knife_arm,
+            joint_positions=self.knife_arm.kinematics.joint_positions_reaching(
+                tip_pose=self.in_tracys_world(transformation=staging),
+                start=self.knife_posture(stroke=stroke),
+            ),
         )
-        self.glide(
-            body_name=SceneName.KNIFE,
-            position=start.edge,
-            quaternion=start.quaternion(),
-            speed=self.tool_speed,
-        )
+        for position in (above, start.edge):
+            self.glide(
+                body_name=SceneName.KNIFE,
+                position=position,
+                quaternion=start.quaternion(),
+                speed=self.tool_speed,
+            )
         self.cut_along(stroke=stroke, holds_cut_pieces=True)
-        self.glide(
-            body_name=SceneName.KNIFE,
-            position=start.edge,
-            quaternion=start.quaternion(),
-            speed=self.tool_speed,
-        )
+        for position in (start.edge, above):
+            self.glide(
+                body_name=SceneName.KNIFE,
+                position=position,
+                quaternion=start.quaternion(),
+                speed=self.tool_speed,
+            )
 
 
 # %% entry point

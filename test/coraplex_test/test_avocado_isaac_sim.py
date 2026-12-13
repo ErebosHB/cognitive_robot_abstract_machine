@@ -14,6 +14,7 @@ from types import ModuleType
 
 import numpy as np
 import pytest
+import trimesh
 from typing_extensions import Any, Iterator
 
 from semantic_digital_twin.robots.tracy import Tracy
@@ -135,6 +136,144 @@ def test_whole_avocado_presses_the_board_with_its_weight(cutting_scene, demo_mod
     )
     weight = cutting_scene.fruit.pieces[0].mass_distribution().mass * 9.81
     assert pressing == pytest.approx(weight, rel=0.2)
+
+
+@pytest.fixture
+def avocado_over_a_plate_in_isaac(
+    demo_modules: dict[str, ModuleType], isaac_app: Any
+) -> Any:
+    """
+    Isaac Sim's simulation of the whole avocado, a cuttable fruit, standing on its base
+    5 cm above a level plate, a led tool touching nothing but the fruit, its top at the
+    world's origin and the floor half a metre down.
+    """
+    studio = demo_modules["demos.studio"]
+    cutting = demo_modules["fruit.cutting"]
+    plate = studio.LedTool(
+        name="plate",
+        position=(0.0, 0.0, -0.01),
+        shapes=[
+            studio.StudioMesh(
+                name="plate_box",
+                surface=trimesh.creation.box(extents=[0.3, 0.3, 0.02]),
+                material=studio.StudioMaterial.STEEL,
+                collides=False,
+                touches_fruit=True,
+            )
+        ],
+    )
+    scene = studio.StudioScene(
+        avocado_pose=cutting.BodyPose(
+            position=np.array([0.0, 0.0, 0.05]),
+            quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+            velocity=np.zeros(6),
+        ),
+        shapes=[],
+        tools=[plate],
+        pit_seed=1,
+        random_pit=None,
+        floor_height=-0.5,
+    )
+    simulation = (
+        demo_modules["integrations.isaac_studio"]
+        .IsaacStudio(app=isaac_app)
+        .build(scene=scene)
+    )
+    cutting.CuttableFruit(simulation=simulation, body_name="avocado", holders=[])
+    return simulation
+
+
+def avocado_base_after_a_second_in_isaac(*, simulation: Any) -> float:
+    """
+    :param simulation: :func:`avocado_over_a_plate_in_isaac`.
+    :return: How high the whole avocado's base is after a second's fall, in metres.
+    """
+    for _ in range(round(1.0 / simulation.time_step)):
+        simulation.step()
+    return float(simulation.body_pose(body_name="avocado").position[2])
+
+
+def test_avocado_comes_to_rest_on_a_tool_that_touches_the_fruit_in_isaac_sim(
+    avocado_over_a_plate_in_isaac,
+):
+    """
+    In Isaac Sim, a led tool's shape that touches the fruit holds up a piece falling
+    onto it.
+    """
+    assert avocado_base_after_a_second_in_isaac(
+        simulation=avocado_over_a_plate_in_isaac
+    ) == pytest.approx(0.0, abs=0.003)
+
+
+def test_avocado_falls_through_a_tool_isaac_sim_lets_pass_through_it(
+    avocado_over_a_plate_in_isaac,
+):
+    """
+    In Isaac Sim, a led tool the simulation lets pass through a piece does not hold it
+    up.
+    """
+    avocado_over_a_plate_in_isaac.let_bodies_pass(
+        passing={"plate": frozenset({"avocado"})}
+    )
+    assert (
+        avocado_base_after_a_second_in_isaac(simulation=avocado_over_a_plate_in_isaac)
+        < -0.1
+    )
+
+
+def test_avocado_falls_through_a_tool_once_isaac_sim_lets_it_pass_at_rest(
+    avocado_over_a_plate_in_isaac,
+):
+    """
+    In Isaac Sim, letting a led tool pass through a piece resting on it, while the
+    simulation runs, lets the piece fall.
+    """
+    simulation = avocado_over_a_plate_in_isaac
+    resting = avocado_base_after_a_second_in_isaac(simulation=simulation)
+    simulation.let_bodies_pass(passing={"plate": frozenset({"avocado"})})
+    assert (
+        resting,
+        avocado_base_after_a_second_in_isaac(simulation=simulation) < -0.1,
+    ) == (pytest.approx(0.0, abs=0.003), True)
+
+
+def test_avocado_touches_a_tool_again_once_isaac_sim_no_longer_lets_it_through(
+    avocado_over_a_plate_in_isaac,
+):
+    """
+    In Isaac Sim, letting a led tool pass through no piece any more, while the piece is
+    still falling towards it, makes them touch again.
+    """
+    simulation = avocado_over_a_plate_in_isaac
+    simulation.let_bodies_pass(passing={"plate": frozenset({"avocado"})})
+    for _ in range(round(0.05 / simulation.time_step)):
+        simulation.step()
+    simulation.let_bodies_pass(passing={})
+    assert avocado_base_after_a_second_in_isaac(simulation=simulation) == pytest.approx(
+        0.0, abs=0.003
+    )
+
+
+def test_a_led_tool_tells_the_pieces_it_reaches_into_in_isaac_sim(
+    avocado_over_a_plate_in_isaac,
+):
+    """
+    In Isaac Sim, a led tool reaches into the pieces its shapes touching the fruit
+    overlap, and into none it keeps clear of.
+    """
+    names = frozenset({"avocado"})
+    simulation = avocado_over_a_plate_in_isaac
+    clear = simulation.bodies_reached_into(body_name="plate", body_names=names)
+    simulation.move_led_body(
+        body_name="plate",
+        position=np.array([0.0, 0.0, 0.06]),
+        quaternion=np.array([1.0, 0.0, 0.0, 0.0]),
+    )
+    simulation.step()
+    assert (
+        clear,
+        simulation.bodies_reached_into(body_name="plate", body_names=names),
+    ) == (frozenset(), names)
 
 
 # %% cutting

@@ -104,6 +104,7 @@ class MuJoCoStudio(Studio):
         avocado = spec.body(SceneName.AVOCADO)
         avocado.pos = scene.avocado_pose.position
         avocado.quat = scene.avocado_pose.quaternion
+        fruit_touching_geoms = {}
         for tool in scene.tools:
             body = spec.worldbody.add_body(
                 name=tool.name,
@@ -114,17 +115,28 @@ class MuJoCoStudio(Studio):
             for site_name in tool.site_names:
                 body.add_site(name=site_name, group=self.site_group)
             for shape in tool.shapes:
-                self.add_shape(spec=spec, body=body, shape=shape)
+                geom = self.add_shape(spec=spec, body=body, shape=shape)
+                if shape.touches_fruit and not shape.collides:
+                    geom.name = geom.name or f"{tool.name}_{len(body.geoms)}"
+                    fruit_touching_geoms.setdefault(tool.name, []).append(geom.name)
         model = spec.compile()
-        return MuJoCoFruitSimulation(spec=spec, model=model, data=mujoco.MjData(model))
+        simulation = MuJoCoFruitSimulation(
+            spec=spec,
+            model=model,
+            data=mujoco.MjData(model),
+            fruit_touching_geoms=fruit_touching_geoms,
+        )
+        simulation.let_bodies_pass(passing={})
+        return simulation
 
     def add_shape(
         self, *, spec: mujoco.MjSpec, body: mujoco.MjsBody, shape: StudioShape
-    ) -> None:
+    ) -> mujoco.MjsGeom:
         """
         :param spec: The specification the body belongs to, which a mesh is added to.
         :param body: The body to give a geom.
         :param shape: The shape of the geom, in the body's frame.
+        :return: The geom.
         :raises StudioShapeNotBuilt: For a kind of shape MuJoCo has no geom for here.
         """
         options = {"material": shape.material}
@@ -138,21 +150,21 @@ class MuJoCoStudio(Studio):
             options["friction"] = list(shape.friction)
         match shape:
             case StudioBox():
-                body.add_geom(
+                return body.add_geom(
                     type=mujoco.mjtGeom.mjGEOM_BOX,
                     size=list(shape.half_size),
                     pos=list(shape.centre),
                     **options,
                 )
             case StudioEllipsoid():
-                body.add_geom(
+                return body.add_geom(
                     type=mujoco.mjtGeom.mjGEOM_ELLIPSOID,
                     size=list(shape.half_size),
                     pos=list(shape.centre),
                     **options,
                 )
             case StudioCapsule():
-                body.add_geom(
+                return body.add_geom(
                     type=mujoco.mjtGeom.mjGEOM_CAPSULE,
                     fromto=[*shape.start, *shape.end],
                     size=[shape.radius, 0, 0],
@@ -165,7 +177,7 @@ class MuJoCoStudio(Studio):
                     userface=np.asarray(shape.surface.faces, dtype=int).ravel(),
                     inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL,
                 )
-                body.add_geom(
+                return body.add_geom(
                     type=mujoco.mjtGeom.mjGEOM_MESH, meshname=mesh.name, **options
                 )
             case _:

@@ -149,7 +149,7 @@ class TracyCuttingDemonstration(TracyDemonstration):
         world_T_scene = np.linalg.inv(self.robot.placement)
         planner = self.planner
         tracy = planner.robot
-        avocado = planner.world.get_body_by_name(name=SceneName.AVOCADO)
+        avocado = self.planner_pieces[piece.body_name]
         top = pose.to_world(points=piece.outline.vertices)[:, 2].max()
         self.pressing_point = np.array(
             [*circuit.centre[:2], top + self.fingertip_reach()]
@@ -167,7 +167,7 @@ class TracyCuttingDemonstration(TracyDemonstration):
         )
         above[-1] = self.holding_arm_park[-1] - wrist_turn / 2
         self.hand_onto_avocado = planner.move_to_joint_positions(
-            arm=tracy.left_arm, joint_positions=above, touched=[avocado]
+            arm=tracy.left_arm, joint_positions=above, touched=[]
         )
         start = circuit.blade_pose(
             direction=circuit.first_direction,
@@ -182,7 +182,7 @@ class TracyCuttingDemonstration(TracyDemonstration):
                 @ self.knife_arm.held.tip_in_body,
                 start=self.knife_arm.joint_positions,
             ),
-            touched=[avocado, planner.world.get_body_by_name(name=SceneName.BOARD)],
+            touched=[planner.world.get_body_by_name(name=SceneName.BOARD)],
         )
         planner.set_joint_positions(
             arm=tracy.right_arm, joint_positions=self.knife_to_stroke.positions[0]
@@ -200,7 +200,8 @@ class TracyCuttingDemonstration(TracyDemonstration):
         """
         Glide the knife in to the circled outline from the stroke's side, turn the
         avocado once round under it about the pressing hand's tip, the knife's edge
-        following the outline, and glide the knife back out by
+        following the outline and passing through what it cuts, and glide the knife back
+        out by
         :attr:`knife_staging_distance` past where it came in.
 
         :param stroke: The stroke, which gives the knife's side and the outline.
@@ -227,6 +228,9 @@ class TracyCuttingDemonstration(TracyDemonstration):
         )
         step_length = self.step_length()
         edge = circuit.edge_distance(direction=circuit.first_direction)
+        self.pieces_cut = frozenset(
+            piece.body_name for piece in stroke.pieces_to_cut(fruit=self.fruit)
+        )
         for distance in np.arange(start - step_length, edge, -step_length):
             turn.advance_knife(angle=0.0, distance=distance)
         angle, distance = 0.0, edge
@@ -237,6 +241,7 @@ class TracyCuttingDemonstration(TracyDemonstration):
             turn.advance_knife(angle=angle, distance=distance)
         for distance in np.arange(distance + step_length, start, step_length):
             turn.advance_knife(angle=angle, distance=distance)
+        self.pieces_cut = frozenset()
         staging = turn.blade_pose(
             angle=angle, distance=start + self.knife_staging_distance
         )

@@ -15,6 +15,7 @@ from fruit.knife_strokes import BladePose
 
 from demos.robot_in_scene import HeldBody
 from demos.studio import SceneName
+from demos.tracy_demonstration import BoardArea
 from demos.tracy_opening_demo import TracyOpeningDemonstration
 
 # %% the demonstration
@@ -65,12 +66,29 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
             self.take_pit_out()
             self.simulate(duration=self.rest_duration)
 
+    def areas_kept_free(self) -> list[BoardArea]:
+        """
+        Also the area round :attr:`pit_place` as wide as the pit, where it is laid; see
+        :meth:`TracyDemonstration.areas_kept_free`.
+        """
+        pit = self.fruit.piece_with(material=FruitMaterial.PIT).part_of(
+            material=FruitMaterial.PIT
+        )
+        low, high = FruitPart.triangle_mesh_of(solid=pit.solid).bounds
+        radius = float(np.max(high - low)) / 2
+        return [
+            *super().areas_kept_free(),
+            BoardArea(
+                low=self.pit_place[:2] - radius, high=self.pit_place[:2] + radius
+            ),
+        ]
+
     def take_pit_out(self) -> FruitPiece:
         """
-        Hold the lower half in place, strike the knife's edge into its pit, twist the
-        knife until the pit comes free, lift it out on the blade, lower it to
-        :attr:`drop_height` above :attr:`pit_place` level and then straight down, let it
-        go and bring the knife back.
+        Hold the lower half in place, bring the knife above the pit, the motion ending
+        gliding straight to where it was meant to, strike its edge into the pit, twist
+        it until the pit comes free, glide it back up, carry the pit over
+        :attr:`pit_place`, lower it, let it go and bring the knife back.
 
         :return: The lower half, without its pit.
         """
@@ -93,12 +111,20 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
         self.move_knife_to(blade_pose=above)
         self.glide(
             body_name=SceneName.KNIFE,
+            position=above.edge,
+            quaternion=above.quaternion(),
+            speed=self.strike_speed,
+        )
+        self.pieces_cut = frozenset({lower.body_name})
+        self.glide(
+            body_name=SceneName.KNIFE,
             position=np.array([*middle[:2], top - self.pit_bite]),
             quaternion=above.quaternion(),
             speed=self.strike_speed,
         )
         before = set(fruit.pieces)
         pit = fruit.separate(piece=lower, material=FruitMaterial.PIT)
+        self.pieces_cut = frozenset()
         emptied = next(
             piece for piece in fruit.pieces if piece not in before and piece is not pit
         )
@@ -116,7 +142,12 @@ class TracyPitRemovalDemonstration(TracyOpeningDemonstration):
             )
         ]
         self.twist_pit_loose(pit=pit, along_edge=above.along_edge)
-        self.move_knife_to(blade_pose=above)
+        self.glide(
+            body_name=SceneName.KNIFE,
+            position=above.edge,
+            quaternion=above.quaternion(),
+            speed=self.strike_speed,
+        )
         lowest = (
             fruit.pose_of(piece=pit).to_world(points=pit.outline.vertices)[:, 2].min()
         )

@@ -134,6 +134,13 @@ class StudioShape(ABC):
     Whether other shapes touch it.
     """
 
+    touches_fruit: bool = False
+    """
+    Whether the avocado's pieces touch it, though nothing else does, as they do a
+    tool's: but for the pieces the simulation lets the tool pass through. It counts only
+    for a shape that does not collide.
+    """
+
     shown: bool = True
     """
     Whether it is seen; a shape there only to be touched, where something seen already
@@ -221,7 +228,8 @@ class StudioMesh(StudioShape):
 @dataclass(kw_only=True)
 class LedTool:
     """
-    A tool led by hand, such as the knife or the spoon, that touches nothing.
+    A tool led by hand, such as the knife or the spoon, that touches nothing but the
+    avocado's pieces, through its shapes that touch the fruit.
     """
 
     name: str

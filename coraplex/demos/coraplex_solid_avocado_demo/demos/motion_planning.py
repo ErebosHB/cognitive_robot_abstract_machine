@@ -280,34 +280,45 @@ class MotionPlanner:
         :return: The box's body, which touches but is never seen.
         """
         box = self.box_body(name=name, size=size)
-        with self.world.modify_world():
-            self.world.add_connection(
-                connection=Connection6DoF.create_with_dofs(
-                    parent=self.world.root, child=box, world=self.world
-                )
-            )
+        self.add_movable_body(body=box)
         self.move_obstacle(obstacle=box, world_T_obstacle=world_T_obstacle)
         return box
 
+    def add_movable_body(self, *, body: Body) -> None:
+        """
+        Add a body the robot's motions keep clear of, which :meth:`move_obstacle` moves,
+        at the world's origin.
+
+        :param body: The body, not yet in the world.
+        """
+        with self.world.modify_world():
+            self.world.add_connection(
+                connection=Connection6DoF.create_with_dofs(
+                    parent=self.world.root, child=body, world=self.world
+                )
+            )
+
     def move_obstacle(self, *, obstacle: Body, world_T_obstacle: np.ndarray) -> None:
         """
-        :param obstacle: A box added by :meth:`add_movable_obstacle`.
-        :param world_T_obstacle: The pose to move its middle to in the world, as a 4x4
+        :param obstacle: A body added by :meth:`add_movable_obstacle` or
+            :meth:`add_movable_body`.
+        :param world_T_obstacle: The pose to move its frame to in the world, as a 4x4
             homogeneous transformation.
         """
         obstacle.parent_connection.origin = HomogeneousTransformationMatrix3Dimensional(
             data=world_T_obstacle, reference_frame=self.world.root
         )
 
-    def reshape_obstacle(self, *, obstacle: Body, shapes: list[Shape]) -> None:
+    def remove_obstacle(self, *, obstacle: Body) -> None:
         """
-        :param obstacle: A body added by :meth:`add_movable_obstacle`.
-        :param shapes: The shapes it is to touch with from now on, in its own frame.
+        Take a body out of :attr:`world` and out of the collision checks the next motion
+        starts with.
+
+        :param obstacle: A body added by :meth:`add_movable_body` or
+            :meth:`attach_to_hand`.
         """
-        with self.world.modify_world():
-            obstacle.update_shapes(
-                visual=ShapeCollection(), collision=ShapeCollection(shapes=shapes)
-            )
+        self.world.remove_branch_from_world(root=obstacle)
+        self.world.collision_manager.update_collision_matrix()
 
     def box_body(self, *, name: str, size: tuple[float, float, float]) -> Body:
         """
@@ -425,10 +436,10 @@ class MotionPlanner:
 
     def contacts_reaching_in(self, *, checks: CollisionMatrix) -> list[ClosestPoints]:
         """
-        :param checks: Checks of :meth:`arm_clearance_checks`.
-        :return: The contacts where, as the robot stands in :attr:`world`, a link of one
-            of its arms or what its hand holds reaches into one of the checks'
-            obstacles.
+        :param checks: Checks between bodies of :attr:`world`, such as those of
+            :meth:`arm_clearance_checks`.
+        :return: The contacts where, as the robot stands in :attr:`world`, the two
+            bodies of a check reach into each other.
         """
         return [
             contact
@@ -437,6 +448,32 @@ class MotionPlanner:
             ).contacts
             if contact.distance < 0.0
         ]
+
+    def bodies_reached_into(self, *, arm: Arm, bodies: list[Body]) -> list[Body]:
+        """
+        :param arm: An arm of the robot.
+        :param bodies: Bodies of :attr:`world`.
+        :return: Those of the bodies :meth:`touching_bodies` reach into, as the robot
+            stands in :attr:`world`.
+        """
+        if not bodies:
+            return []
+        reached = {
+            body
+            for contact in self.contacts_reaching_in(
+                checks=CollisionMatrix(
+                    collision_checks={
+                        CollisionCheck.create_and_validate(
+                            body_a=touching, body_b=body, distance=0.0
+                        )
+                        for touching in self.touching_bodies(arm=arm)
+                        for body in bodies
+                    }
+                )
+            )
+            for body in (contact.body_a, contact.body_b)
+        }
+        return [body for body in bodies if body in reached]
 
     def check_arms_clear(self, *, checks: CollisionMatrix) -> None:
         """
@@ -461,13 +498,20 @@ class MotionPlanner:
     # %% motions
 
     def move_to_pose(
-        self, *, arm: Arm, pose: np.ndarray, touched: list[Body]
+        self,
+        *,
+        arm: Arm,
+        pose: np.ndarray,
+        touched: list[Body],
+        touched_by_still_arms: tuple[Body, ...] = (),
     ) -> JointTrajectory:
         """
         :param arm: The arm to move.
         :param pose: The pose its hand's tool frame is to reach in the world, as a 4x4
             homogeneous transformation.
         :param touched: Bodies :meth:`touching_bodies` may touch on the way.
+        :param touched_by_still_arms: Bodies :meth:`touching_bodies` of the arms kept
+            still may touch, such as what their hands hold.
         :return: The motion, after which the robot stands where it ends.
         """
         root = self.world.root
@@ -484,16 +528,24 @@ class MotionPlanner:
                 )
             ],
             touched=touched,
+            touched_by_still_arms=touched_by_still_arms,
         )
 
     def move_to_joint_positions(
-        self, *, arm: Arm, joint_positions: np.ndarray, touched: list[Body]
+        self,
+        *,
+        arm: Arm,
+        joint_positions: np.ndarray,
+        touched: list[Body],
+        touched_by_still_arms: tuple[Body, ...] = (),
     ) -> JointTrajectory:
         """
         :param arm: The arm to move.
         :param joint_positions: The positions its joints are to reach, from its root to
             its tip.
         :param touched: Bodies :meth:`touching_bodies` may touch on the way.
+        :param touched_by_still_arms: Bodies :meth:`touching_bodies` of the arms kept
+            still may touch, such as what their hands hold.
         :return: The motion, after which the robot stands where it ends.
         """
         return self.plan(
@@ -508,18 +560,27 @@ class MotionPlanner:
                 )
             ],
             touched=touched,
+            touched_by_still_arms=touched_by_still_arms,
         )
 
     def plan(
-        self, *, arm: Arm, goals: list[Task], touched: list[Body]
+        self,
+        *,
+        arm: Arm,
+        goals: list[Task],
+        touched: list[Body],
+        touched_by_still_arms: tuple[Body, ...] = (),
     ) -> JointTrajectory:
         """
         :param arm: The arm to move.
         :param goals: The tasks the motion fulfils.
         :param touched: Bodies :meth:`touching_bodies` may touch on the way.
+        :param touched_by_still_arms: Bodies :meth:`touching_bodies` of the arms kept
+            still may touch, such as what their hands hold.
         :return: The motion fulfilling the tasks as far as the robot gets without
             touching anything else, keeping its other arms still and at least
-            :attr:`arm_clearance` from them, after which the robot stands where it ends.
+            :attr:`arm_clearance` from them, after which the robot stands where it ends
+            and the motion's collision rules are out of force.
         """
         moved = self.arm_bodies(arm=arm)
         still = [other for other in self.arms if other != arm]
@@ -537,6 +598,14 @@ class MotionPlanner:
                 AllowCollisionBetweenGroups(
                     body_group_a=self.touching_bodies(arm=arm), body_group_b=touched
                 )
+            )
+        if touched_by_still_arms:
+            rules.extend(
+                AllowCollisionBetweenGroups(
+                    body_group_a=self.touching_bodies(arm=other),
+                    body_group_b=list(touched_by_still_arms),
+                )
+                for other in still
             )
         recorder = JointTrajectoryRecorder(arm=arm)
         executor = StatechartExecutor(
@@ -568,4 +637,5 @@ class MotionPlanner:
         statechart.add_node(node=EndMotion.when_true(node=local_minimum))
         executor.compile(statechart=statechart)
         executor.tick_until_end(timeout=self.tick_limit)
+        self.world.collision_manager.take_temporary_rules_out_of_force(rules=rules)
         return recorder.trajectory()

@@ -21,10 +21,14 @@ from fruit.cutting import (
 from fruit.fruit_material import FruitMaterial
 from fruit.knife_strokes import FleshScoringStroke, KnifeStroke
 from semantic_digital_twin.adapters.package_resolver import CompositePathResolver
+from semantic_digital_twin.world_description.geometry import Mesh
+from semantic_digital_twin.world_description.world_entity import Body
 
 from demos.robot_in_scene import HeldBody
+from demos.exceptions import NoRoomOnBoard
 from demos.scooping_demo import SpoonName
 from demos.studio import LedTool, StudioMaterial, StudioMesh, StudioShape
+from demos.tracy_demonstration import BoardArea
 from demos.tracy_dicing_demo import TracyDicingDemonstration
 from demos.tracy_pit_removal_demo import TracyPitRemovalDemonstration
 
@@ -65,6 +69,18 @@ class MeshSpoon:
     How wide the handle is where the gripper holds it, in metres, measured off the mesh.
     """
 
+    touching_parts_along: int = 8
+    """
+    Into how many parts of equal length the spoon is divided along its length for
+    :meth:`touching_parts`.
+    """
+
+    touching_parts_across: int = 3
+    """
+    Into how many parts of equal width the spoon is divided across its width for
+    :meth:`touching_parts`.
+    """
+
     def mesh_rotation(self) -> np.ndarray:
         """
         :return: The rotation from the mesh's frame, whose x axis points to the bowl's
@@ -80,14 +96,61 @@ class MeshSpoon:
         mesh.vertices = (mesh.vertices - self.bowl_middle) @ self.mesh_rotation().T
         return mesh
 
+    def touching_parts(self) -> list[trimesh.Trimesh]:
+        """
+        :return: Convex parts that together follow the spoon's surface, in its frame:
+            the convex hulls of its surface in a grid of :attr:`touching_parts_along`
+            by :attr:`touching_parts_across` cells along and across it.
+        """
+        surface = self.surface()
+        corners = surface.vertices[surface.faces]
+        parts = []
+        for axis, count in (
+            (0, self.touching_parts_along),
+            (1, self.touching_parts_across),
+        ):
+            edges = np.linspace(
+                surface.vertices[:, axis].min(),
+                surface.vertices[:, axis].max(),
+                count + 1,
+            )
+            parts.append(
+                [
+                    ((corners[:, :, axis] >= low) & (corners[:, :, axis] <= high)).any(
+                        axis=1
+                    )
+                    for low, high in zip(edges[:-1], edges[1:])
+                ]
+            )
+        hulls = []
+        for along in parts[0]:
+            for across in parts[1]:
+                points = surface.vertices[np.unique(surface.faces[along & across])]
+                if len(points) > 3 and np.linalg.matrix_rank(points - points[0]) == 3:
+                    hulls.append(trimesh.Trimesh(vertices=points).convex_hull)
+        return hulls
+
     def shapes(self) -> list[StudioShape]:
         """
-        :return: The spoon in its frame, touching nothing.
+        :return: The spoon in its frame, shown as its mesh and touching nothing but the
+            avocado's pieces, with :meth:`touching_parts`.
         """
         return [
             StudioMesh(
-                surface=self.surface(), material=StudioMaterial.STEEL, collides=False
-            )
+                surface=self.surface(),
+                material=StudioMaterial.STEEL,
+                collides=False,
+            ),
+            *(
+                StudioMesh(
+                    surface=part,
+                    material=StudioMaterial.STEEL,
+                    collides=False,
+                    touches_fruit=True,
+                    shown=False,
+                )
+                for part in self.touching_parts()
+            ),
         ]
 
     def bowl(self) -> SpoonBowl:
@@ -202,12 +265,10 @@ class TracyScoopingDemonstration(
     The spoon Tracy scoops with.
     """
 
-    upper_half_set_aside: np.ndarray = field(
-        default_factory=lambda: np.array([0.115, 0.0, 0.0])
-    )
+    pit_place: np.ndarray = field(default_factory=lambda: np.array([0.05, -0.1, 0.0]))
     """
-    How far the upper half is laid aside, in metres: away from Tracy, out of the way of
-    the spoon; see :attr:`SolidAvocadoDemonstration.upper_half_set_aside`.
+    Where on the board the pit is laid, in metres, clear of where the left hand comes
+    down with the spoon; see :attr:`TracyPitRemovalDemonstration.pit_place`.
     """
 
     spoon_place: np.ndarray = field(
@@ -220,8 +281,10 @@ class TracyScoopingDemonstration(
 
     dice_place: np.ndarray = field(default_factory=lambda: np.array([0.1, 0.1, 0.0]))
     """
-    Where on the board Tracy lets the dice it scoops out fall, in metres; only the
-    horizontal part counts.
+    Where on the board Tracy lets the dice it scoops out fall if nothing lies there, in
+    metres; only the horizontal part counts.
+
+    See :meth:`dice_offset`.
     """
 
     scoop_direction: np.ndarray = field(
@@ -289,6 +352,18 @@ class TracyScoopingDemonstration(
     The space the spoon's bowl has held on its ways through the half, in the scene.
     """
 
+    pieces_scooped: frozenset[str] = field(init=False, default_factory=frozenset)
+    """
+    The names of the bodies of the dice the spoon's bowl is scooping through now, which
+    it passes through.
+    """
+
+    planner_spoon: Body | None = field(init=False, default=None)
+    """
+    The spoon in :attr:`planner`'s world while Tracy's left hand holds it, which the
+    planned motions keep clear of what the hand may not touch.
+    """
+
     def run(self) -> None:
         """
         Plan Tracy's motions, halve the avocado with both hands, open it, take the pit
@@ -324,6 +399,22 @@ class TracyScoopingDemonstration(
                 shapes=self.spoon.shapes(),
             ),
             *super().led_tools(),
+        ]
+
+    def areas_kept_free(self) -> list[BoardArea]:
+        """
+        Also the area under the spoon where it lies, and the area round
+        :attr:`dice_place` as long as the spoon's bowl, where the dice are tipped out;
+        see :meth:`TracyPitRemovalDemonstration.areas_kept_free`.
+        """
+        spoon = self.spoon_lying().to_world(points=self.spoon.surface().vertices)
+        reach = self.spoon.bowl_size[0]
+        return [
+            *super().areas_kept_free(),
+            BoardArea(low=spoon.min(axis=0)[:2], high=spoon.max(axis=0)[:2]),
+            BoardArea(
+                low=self.dice_place[:2] - reach, high=self.dice_place[:2] + reach
+            ),
         ]
 
     def spoon_lying(self) -> BodyPose:
@@ -389,7 +480,7 @@ class TracyScoopingDemonstration(
     def pick_up_spoon(self) -> None:
         """
         Open the left gripper, bring it down onto the spoon's handle from above, close
-        it round the handle and hold the spoon.
+        it round the handle and hold the spoon, in :attr:`planner`'s world too.
         """
         arm = self.holding_arm
         grip = (
@@ -409,30 +500,40 @@ class TracyScoopingDemonstration(
         arm.held = HeldBody(
             body_name=SpoonName.SPOON, tip_in_body=self.spoon.grip_pose()
         )
+        self.planner_spoon = self.planner.attach_to_hand(
+            arm=self.planner_arm(arm=arm),
+            name=SpoonName.SPOON,
+            tool_T_held=np.linalg.inv(arm.held.tip_in_body),
+            shapes=[
+                Mesh.from_trimesh(mesh=part) for part in self.spoon.touching_parts()
+            ],
+        )
 
     def lay_spoon_down(self) -> None:
         """
-        Carry the spoon back above where it lay, lay it down there, let go of it and
-        lift the hand away.
+        Carry the spoon back above where it lay, slide it straight down there, let go of
+        it, in :attr:`planner`'s world too, and slide the hand straight up again.
         """
         arm = self.holding_arm
         grip = self.spoon_lying().transformation() @ self.spoon.grip_pose()
         above = grip.copy()
         above[2, 3] += self.lift_height
         self.move_tip_to(arm=arm, tip_pose=above)
-        self.move_hand_to(point=grip[:3, 3])
+        self.slide_hand_to(point=grip[:3, 3])
         arm.held = None
+        self.planner.remove_obstacle(obstacle=self.planner_spoon)
+        self.planner_spoon = None
         self.turn_gripper(closure=0.0)
-        self.move_hand_to(point=above[:3, 3])
+        self.slide_hand_to(point=above[:3, 3])
 
     # %% scooping
 
     def scoop(self, *, skin: FruitPiece, offset: float) -> list[FruitPiece]:
         """
-        Run the spoon's tip along the inside of the skin of a scored half, along its
-        length at an offset across it, its handle trailing; the dice its bowl has passed
-        under on this and earlier ways come loose as it reaches the far end, and ride on
-        it up out of the half.
+        Bring the spoon above the start of a way along the inside of a scored half's
+        skin, at an offset across it, lower it in through the dice and run its tip along
+        the way, handle trailing; the dice its bowl passed under on this and earlier
+        ways come loose at the far end and ride on it out of the half.
 
         :param skin: The half's skin.
         :param offset: How far from the half's middle across it the way runs, in metres.
@@ -459,24 +560,34 @@ class TracyScoopingDemonstration(
         arm = self.holding_arm
         bowl = self.spoon.bowl()
         poses = self.slid_off_skin(way=way.poses, bowl=bowl)
+        above = poses[0].copy()
+        above[2, 3] += max(
+            0.0,
+            corners[:, 2].max()
+            + self.room_gap
+            - (self.spoon.surface().vertices @ poses[0][:3, :3].T)[:, 2].min()
+            - poses[0][2, 3],
+        )
         self.plan_and_move_arm(
             arm=arm,
             joint_positions=arm.kinematics.unwind(
                 joint_positions=arm.kinematics.joint_positions_reaching(
                     tip_pose=self.in_tracys_world(
-                        transformation=poses[0] @ arm.held.tip_in_body
+                        transformation=above @ arm.held.tip_in_body
                     ),
                     start=arm.joint_positions,
                 )
             ),
         )
-        first = BodyPose.from_transformation(transformation=poses[0])
-        self.glide(
-            body_name=SpoonName.SPOON,
-            position=first.position,
-            quaternion=first.quaternion,
-            speed=self.tool_speed,
-        )
+        self.pieces_scooped = frozenset(piece.body_name for piece in stuck)
+        for staging in (above, poses[0]):
+            pose = BodyPose.from_transformation(transformation=staging)
+            self.glide(
+                body_name=SpoonName.SPOON,
+                position=pose.position,
+                quaternion=pose.quaternion,
+                speed=self.tool_speed,
+            )
         last_space, last_centre = None, None
         loose = []
         for index, transformation in enumerate(poses):
@@ -504,7 +615,19 @@ class TracyScoopingDemonstration(
                 else manifold3d.Manifold.batch_hull([last_space, space])
             )
             last_space, last_centre = space, centre
+        self.pieces_scooped = frozenset()
         return loose
+
+    def pieces_let_through(self) -> dict[str, frozenset[str]]:
+        """
+        The spoon also passes through the dice it scoops through and those it carries;
+        see :meth:`TracyDemonstration.pieces_let_through`.
+        """
+        return {
+            **super().pieces_let_through(),
+            SpoonName.SPOON: self.pieces_scooped
+            | {carried.body_name for carried in self.holding_arm.carried},
+        }
 
     def carry_on_spoon(self, *, dice: list[FruitPiece]) -> None:
         """
@@ -697,10 +820,10 @@ class TracyScoopingDemonstration(
 
     def tip_out(self, *, dice: list[FruitPiece]) -> None:
         """
-        Lift the spoon by :attr:`lift_height`, carry it until its bowl is above
-        :attr:`dice_place`, lower it until it or a die on it is :attr:`drop_height`
-        above the board, each motion ending gliding straight to where it was meant to,
-        let the dice fall onto the board and lift the spoon away.
+        Lift the spoon by :attr:`lift_height`, carry it by :meth:`dice_offset`, lower it
+        until it or a die on it is :attr:`drop_height` above the board, each motion
+        ending gliding straight to where it was meant to, let the dice fall and glide
+        the spoon straight up by :attr:`lift_height`.
 
         :param dice: The dice on the spoon's bowl.
         """
@@ -709,18 +832,20 @@ class TracyScoopingDemonstration(
         arm = self.holding_arm
         tip = self.robot.tip_pose(arm=arm)[:3, 3]
         spoon = self.simulation.led_body_pose(body_name=SpoonName.SPOON)
-        lowest = min(
-            spoon.to_world(points=self.spoon.surface().vertices)[:, 2].min(),
-            *(
-                self.fruit.pose_of(piece=die)
-                .to_world(points=die.outline.vertices)[:, 2]
-                .min()
-                for die in dice
-            ),
+        carried = np.vstack(
+            [
+                spoon.to_world(points=self.spoon.surface().vertices),
+                *(
+                    self.fruit.pose_of(piece=die).to_world(points=die.outline.vertices)
+                    for die in dice
+                ),
+            ]
         )
         up = np.array([0.0, 0.0, self.lift_height])
-        across = np.array([*(self.dice_place[:2] - spoon.position[:2]), 0.0])
-        down = np.array([0.0, 0.0, self.board_size[2] + self.drop_height - lowest])
+        across = self.dice_offset(dice=dice, carried=carried, tip=tip + up)
+        down = np.array(
+            [0.0, 0.0, self.board_size[2] + self.drop_height - carried[:, 2].min()]
+        )
         for point in (tip + up, tip + up + across, tip + across + down):
             self.move_hand_to(point=point)
             carried = self.simulation.led_body_pose(body_name=SpoonName.SPOON)
@@ -733,8 +858,67 @@ class TracyScoopingDemonstration(
         self.fruit.release(pieces=dice)
         self.show_changes()
         arm.carried = []
-        self.move_hand_to(point=tip + across + down + up)
+        spoon = self.simulation.led_body_pose(body_name=SpoonName.SPOON)
+        self.glide(
+            body_name=SpoonName.SPOON,
+            position=spoon.position + up,
+            quaternion=spoon.quaternion,
+            speed=self.tool_speed,
+        )
         self.simulate(duration=self.rest_duration)
+
+    def dice_offset(
+        self, *, dice: list[FruitPiece], carried: np.ndarray, tip: np.ndarray
+    ) -> np.ndarray:
+        """
+        :param dice: The dice on the spoon's bowl.
+        :param carried: Points of the spoon and the dice where they are, in the scene.
+        :param tip: Where the left hand's tool frame is lifted to, in the scene.
+        :return: How far Tracy carries the dice, level, to let them fall: to the place
+            nearest :attr:`dice_place` of :meth:`board_places` where they lie
+            :attr:`room_gap` clear of every other piece, the spoon over none, and the
+            left arm reaches to carry them and lower them onto the board.
+        :raises NoRoomOnBoard: If there is no such place.
+        """
+        corners = np.vstack(
+            [
+                self.fruit.pose_of(piece=die).to_world(points=die.outline.vertices)
+                for die in dice
+            ]
+        )
+        footprint = BoardArea(
+            low=corners[:, :2].min(axis=0), high=corners[:, :2].max(axis=0)
+        )
+        spoon = BoardArea(
+            low=carried[:, :2].min(axis=0), high=carried[:, :2].max(axis=0)
+        )
+        others = [
+            self.footprint(piece=piece)
+            for piece in self.fruit.pieces
+            if piece not in dice
+        ]
+        places = self.board_places(footprint=footprint)
+        lowest = self.board_size[2] + self.drop_height - carried[:, 2].min()
+        for place in places[
+            np.argsort(
+                np.linalg.norm(places - self.dice_place[:2], axis=1), kind="stable"
+            )
+        ]:
+            offset = place - (footprint.low + footprint.high) / 2
+            if all(
+                footprint.moved(offset=offset).is_apart_from(
+                    other=other, gap=self.room_gap
+                )
+                and spoon.moved(offset=offset).is_apart_from(other=other, gap=0.0)
+                for other in others
+            ) and self.hand_reaches_points(
+                points=[
+                    tip + [*offset, 0.0],
+                    tip + [*offset, lowest - self.lift_height],
+                ]
+            ):
+                return np.array([*offset, 0.0])
+        raise NoRoomOnBoard(piece_name=dice[0].body_name)
 
 
 # %% entry point

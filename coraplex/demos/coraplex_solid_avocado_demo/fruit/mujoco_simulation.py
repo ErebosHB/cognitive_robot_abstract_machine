@@ -19,7 +19,11 @@ import trimesh
 from typing_extensions import TYPE_CHECKING
 
 from fruit.cutting import BodyPose, ContactPatch, FruitPart
-from fruit.exceptions import FruitPartNotFound, UnstableSimulation
+from fruit.exceptions import (
+    FruitPartNotFound,
+    TooManyWaysOfPassing,
+    UnstableSimulation,
+)
 from fruit.fruit_material import FruitMaterial
 from fruit.simulation import (
     Frame,
@@ -126,6 +130,24 @@ class MuJoCoFruitSimulation(FruitSimulation):
     Whether :attr:`spec` has changed since :attr:`model` was compiled from it.
     """
 
+    fruit_touching_geoms: dict[str, list[str]] = field(default_factory=dict)
+    """
+    The names of the geoms of each led body that touch the fruit's pieces though nothing
+    else, by the body's name.
+    """
+
+    passing: dict[str, frozenset[str]] = field(init=False, default_factory=dict)
+    """
+    The names of the pieces' bodies each led body passes through, by its name, as
+    :meth:`let_bodies_pass` last gave them.
+    """
+
+    passing_bit_count: int = 30
+    """
+    How many bits of a geom's contact type and affinity tell apart the sets of pieces
+    led bodies pass through; the lowest bit, below them, is for every other contact.
+    """
+
     def __post_init__(self) -> None:
         """
         Bring the state's positions in line with the scene.
@@ -202,6 +224,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
             raise FruitPartNotFound(part_name=f"{body_name}_{FruitMaterial.FLESH}")
         self.collision_class = collision_classes[0]
         self.meshes[body_name] = sorted(mesh_names)
+        self.set_passing_contacts()
         return parts
 
     def paint_fruit(
@@ -236,6 +259,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
             painted = surfaces[geom.name].add_mesh(spec=self.spec, name=geom.meshname)
             painted.inertia = inertia
         self.model, self.data = self.spec.recompile(self.model, self.data)
+        self.set_passing_contacts()
         mujoco.mj_forward(self.model, self.data)
 
     def bruise_material_name(self, *, parts: list[PaintedPart]) -> str:
@@ -276,6 +300,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
                 texture.texture.press_depth,
             ]
         self.model, self.data = self.spec.recompile(self.model, self.data)
+        self.set_passing_contacts()
         mujoco.mj_forward(self.model, self.data)
 
     def contact_time_constant(self, *, mass: float, texture: FruitTexture) -> float:
@@ -519,6 +544,90 @@ class MuJoCoFruitSimulation(FruitSimulation):
             patches[geoms].add_contact(force=float(force[0]), position=contact.pos)
         return list(patches.values())
 
+    # %% tools passing through pieces
+
+    @property
+    def fruit_touching_bodies(self) -> frozenset[str]:
+        return frozenset(self.fruit_touching_geoms)
+
+    def let_bodies_pass(self, *, passing: dict[str, frozenset[str]]) -> None:
+        self.passing = dict(passing)
+        self.set_passing_contacts()
+
+    def set_passing_contacts(self) -> None:
+        """
+        Set the contacts in :attr:`model` so each led body touching the fruit passes
+        through the pieces :attr:`passing` gives it and touches every other piece, its
+        geoms and the pieces' contact bits set as MuJoCo filters contacts by them.
+
+        :raises TooManyWaysOfPassing: If more sets are passed through than
+            :attr:`passing_bit_count` tells apart.
+        """
+        if not self.fruit_touching_geoms:
+            return
+        passed = sorted(
+            {
+                self.passing.get(body_name, frozenset())
+                for body_name in self.fruit_touching_geoms
+            },
+            key=sorted,
+        )
+        if len(passed) > self.passing_bit_count:
+            raise TooManyWaysOfPassing(
+                set_count=len(passed), limit=self.passing_bit_count
+            )
+        bits = {pieces: 2 << number for number, pieces in enumerate(passed)}
+        model = self.model
+        for body_name, geom_names in self.fruit_touching_geoms.items():
+            bit = bits[self.passing.get(body_name, frozenset())]
+            for geom_name in geom_names:
+                geom = model.geom(geom_name).id
+                model.geom_contype[geom] = bit
+                model.geom_conaffinity[geom] = 0
+                model.body_contype[model.geom_bodyid[geom]] = bit
+        for body_name in self.meshes:
+            affinity = 1 + sum(
+                bit for pieces, bit in bits.items() if body_name not in pieces
+            )
+            for geom in self.colliding_geoms(body_name=body_name):
+                model.geom_conaffinity[geom] = affinity
+                model.body_conaffinity[model.geom_bodyid[geom]] = affinity
+
+    def colliding_geoms(self, *, body_name: str) -> list[int]:
+        """
+        :param body_name: The name of a body.
+        :return: The ids of its geoms that touch other geoms; none if it is gone.
+        """
+        body = self.body_id(body_name=body_name)
+        if body < 0:
+            return []
+        first = self.model.body_geomadr[body]
+        return [
+            geom
+            for geom in range(first, first + self.model.body_geomnum[body])
+            if self.model.geom_contype[geom]
+        ]
+
+    def bodies_reached_into(
+        self, *, body_name: str, body_names: frozenset[str]
+    ) -> frozenset[str]:
+        model, data = self.model, self.data
+        tool_geoms = [
+            model.geom(geom_name).id
+            for geom_name in self.fruit_touching_geoms.get(body_name, [])
+        ]
+        return frozenset(
+            name
+            for name in body_names
+            if any(
+                np.linalg.norm(data.geom_xpos[tool] - data.geom_xpos[geom])
+                < model.geom_rbound[tool] + model.geom_rbound[geom]
+                and mujoco.mj_geomDistance(model, data, tool, geom, 0.0, None) < 0.0
+                for tool in tool_geoms
+                for geom in self.colliding_geoms(body_name=name)
+            )
+        )
+
     # %% changing the bodies
 
     def add_piece_body(self, *, body: PieceBody) -> None:
@@ -725,6 +834,7 @@ class MuJoCoFruitSimulation(FruitSimulation):
         """
         if self.structure_changed:
             self.model, self.data = self.spec.recompile(self.model, self.data)
+            self.set_passing_contacts()
             self.data.eq_active[:] = self.model.eq_active0
             self.structure_changed = False
         self.put_kept_bodies()

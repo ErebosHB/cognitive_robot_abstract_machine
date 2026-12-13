@@ -323,6 +323,37 @@ class FruitSimulation(ABC):
         :param body_name: The name of the body.
         """
 
+    # %% tools passing through pieces
+
+    @property
+    @abstractmethod
+    def fruit_touching_bodies(self) -> frozenset[str]:
+        """
+        The names of the led bodies with shapes that touch the fruit's pieces, though
+        nothing else.
+        """
+
+    @abstractmethod
+    def let_bodies_pass(self, *, passing: dict[str, frozenset[str]]) -> None:
+        """
+        Let each of :attr:`fruit_touching_bodies` pass through the pieces' bodies given
+        for it, and touch every other piece's body, until the next call.
+
+        :param passing: The names of the pieces' bodies each led body passes through,
+            by the led body's name; a led body left out passes through none.
+        """
+
+    @abstractmethod
+    def bodies_reached_into(
+        self, *, body_name: str, body_names: frozenset[str]
+    ) -> frozenset[str]:
+        """
+        :param body_name: The name of one of :attr:`fruit_touching_bodies`.
+        :param body_names: The names of pieces' bodies.
+        :return: The names of those its shapes that touch the fruit reach into, as the
+            bodies stand after the last step.
+        """
+
     @abstractmethod
     def contact_patches(self, *, ignored_bodies: frozenset[str]) -> list[ContactPatch]:
         """

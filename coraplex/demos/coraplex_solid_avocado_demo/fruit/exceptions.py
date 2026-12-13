@@ -130,3 +130,30 @@ class UnstableSimulation(DataclassException):
 
     def suggest_correction(self) -> str:
         return "Lower the time step, or move tools and pieces in smaller steps."
+
+
+@dataclass(kw_only=True)
+class TooManyWaysOfPassing(DataclassException):
+    """
+    Raised when the led bodies of a simulation pass through more different sets of
+    pieces at once than it can tell apart.
+    """
+
+    set_count: int
+    """
+    How many different sets of pieces the led bodies pass through.
+    """
+
+    limit: int
+    """
+    How many the simulation tells apart.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The led bodies pass through {self.set_count} different sets of pieces, "
+            f"but the simulation tells only {self.limit} apart."
+        )
+
+    def suggest_correction(self) -> str:
+        return "Let led bodies that work together pass through the same pieces."

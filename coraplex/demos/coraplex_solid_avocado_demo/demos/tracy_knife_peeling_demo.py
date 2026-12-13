@@ -155,12 +155,8 @@ class TracyKnifePeelingDemonstration(TracyCuttingDemonstration):
         before[:3, 3] -= self.grip_approach * grip[:3, 2]
         self.move_tip_to(arm=self.holding_arm, tip_pose=before)
         grip = self.lengthwise_grip(piece=piece)
-        self.move_tip_to(arm=self.holding_arm, tip_pose=grip)
-        gap = self.pad_gap_at_touch(
-            piece=piece, tool_pose=self.robot.tip_pose(arm=self.holding_arm)
-        )
-        self.turn_gripper(closure=self.closure_for_width(width=gap - self.grip_squeeze))
-        self.hold_in_hand(piece=piece)
+        self.move_tip_to(arm=self.holding_arm, tip_pose=grip, pieces_touched=(piece,))
+        self.close_gripper_on(piece=piece)
         self.move_hand_to(point=grip[:3, 3] + self.peeling_offset)
 
     def withdraw_hand(self) -> None:
