@@ -149,14 +149,17 @@ and a sofa recording for every guest, in the order they arrive:
 
 | Recording | Shows | When it plays |
 |---|---|---|
-| door | the guest the robot talks to at the door, face visible | from the robot's first look at the guest until it reaches the sofa |
+| door | the guest the robot talks to at the door, standing, face visible, with the robot's `/tf` and `/tf_static` | from the robot's first look at the guest until it reaches the sofa |
 | sofa | the sofa as the robot finds it when it arrives with that guest, from about 2.15 m in front, as in the [milestone 0 recordings](../../milestone_0/hsr_door_to_sofa/README.md#simulation-from-a-recording) | from the arrival at the sofa until the next guest is at the door |
 
-The camera of a recording is put where the robot's head camera is when the recording
-starts and stays there, so the face and the seats keep their place in the world while
-the head turns to them. At the sofa the robot first lowers its torso and looks at the
-middle of the seats, as the sofa recordings were taken. The guests are not drawn in
-MuJoCo: they are the people in the recordings.
+The camera of a recording stays where it is put when the recording starts, so the face
+and the seats keep their place in the world while the head turns to them. A door
+recording's camera is put where the recording's own tf placed it on the real robot's
+base, so the guest stands around the simulated robot as they stood around the real one,
+wherever the simulated head looks. A sofa recording's camera is put where the head
+camera is, after the robot lowered its torso and looked at the middle of the seats, as
+the sofa recordings were taken. The guests are not drawn in MuJoCo: they are the people
+in the recordings.
 
 1. Start RoboKudo with the pipeline answering face and seat queries:
 
@@ -164,25 +167,26 @@ MuJoCo: they are the people in the recordings.
    python -m robokudo.scripts.main _ae guest_guiding
    ```
 
-2. Run the demo from this folder, for example with the recordings in
-   `~/workspace/src/kinect`, where `02` and `04` show a person on a chair, `05` the empty
-   sofa and `07` a person on its left seat:
+2. Run the demo from this folder, for example with the door recordings in
+   `~/workspace/src/bags`, where `13` shows a person standing 1.5 m in front of the robot
+   and `19` one standing 3 m in front, and the sofa recordings in `~/workspace/src/kinect`,
+   where `05` shows the empty sofa and `07` a person on its left seat:
 
    ```bash
    python guide_guests_in_recordings.py \
-       --guest ~/workspace/src/kinect/02 ~/workspace/src/kinect/05 \
-       --guest ~/workspace/src/kinect/04 ~/workspace/src/kinect/07
+       --guest ~/workspace/src/bags/13_face_1p_stand_1.5m_front ~/workspace/src/kinect/05 \
+       --guest ~/workspace/src/bags/19_face_1p_stand_3m_front ~/workspace/src/kinect/07
    ```
 
    The first guest is offered the left seat, the second the right one, since the left
    one is taken in `07`.
 
-The guests' answers come from the script, as in `guide_guests_in_mujoco.py`. No
-recording of a guest standing at the door exists yet; `02` and `04` stand in for one.
-Their camera looked straight ahead at a seated person, but the robot looks up to where
-it expects a standing guest's face, so their face lands high above the door and the
-head stops at its tilt limit a few degrees below it. A recording the real robot takes
-while it looks at a guest at the door, as `follow_guest_face_on_hsr.py` does, lines up.
+The guests' answers come from the script, as in `guide_guests_in_mujoco.py`. The
+recordings in `~/workspace/src/bags` are named for how many people they show, whether
+they sit or stand, how far away and in which direction from the robot; take one of a
+standing person for the door, since a guest waits there standing. The recordings in
+`~/workspace/src/kinect` hold no tf of the robot, so they can only be sofa recordings: as
+a door recording, the demo stops with `RecordedCameraNotOnBase`.
 
 The replay publishes the recorded images stamped with `head_rgbd_sensor_rgb_frame`, the
 frame RoboKudo takes the camera pose from, whatever frame they were recorded with. RoboKudo keeps the faces it remembered in

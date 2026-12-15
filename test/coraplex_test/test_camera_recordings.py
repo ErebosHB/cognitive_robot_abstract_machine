@@ -6,11 +6,16 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
 import numpy as np
 import pytest
+import rosbag2_py
+from rclpy.serialization import serialize_message
+from sensor_msgs.msg import CompressedImage
+from tf2_msgs.msg import TFMessage
 
 from coraplex.camera_recordings import (
     CameraRecordingReplay,
@@ -18,12 +23,20 @@ from coraplex.camera_recordings import (
     RecordedFrame,
     RecordedTopic,
     RecordingLoop,
+    TransformTopic,
 )
+from coraplex.exceptions import RecordedCameraNotOnBase
 from coraplex.guest_guiding_recordings import (
     GuestRecordings,
     RecordedGuestGuidingDemonstration,
 )
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
+from semantic_digital_twin.adapters.ros.ros2_to_semdt_converters import (
+    TransformToSemDTConverter,
+)
+from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
+    HomogeneousTransformationMatrixToRos2Converter,
+)
 
 from .test_guest_guiding import requires_hsr
 
@@ -36,10 +49,6 @@ def recording_stamped_with_optical_frame(tmp_path: Path) -> Path:
     :return: The folder of a short recording whose color images are stamped with the
         optical frame of the head camera, as older recordings are.
     """
-    import rosbag2_py
-    from rclpy.serialization import serialize_message
-    from sensor_msgs.msg import CompressedImage
-
     recording = tmp_path / "recording"
     writer = rosbag2_py.SequentialWriter()
     writer.open(
@@ -62,6 +71,77 @@ def recording_stamped_with_optical_frame(tmp_path: Path) -> Path:
     return recording
 
 
+@dataclass(kw_only=True)
+class RecordingOfTheCameraOnTheBase:
+    """
+    A recording whose own tf places the head camera on the base of the robot that took
+    it, through a moving joint and a fixed mount.
+    """
+
+    folder: Path
+    """
+    The folder of the recording.
+    """
+
+    base_T_camera: HomogeneousTransformationMatrix
+    """
+    Where its tf places the camera on the base.
+    """
+
+
+@pytest.fixture
+def recording_of_the_camera_on_the_base(
+    tmp_path: Path,
+) -> RecordingOfTheCameraOnTheBase:
+    """
+    :return: A short recording of color images, with the robot's frames from the base
+        to the head camera on the dynamic and the static tf topic.
+    """
+    base_T_torso = HomogeneousTransformationMatrix.from_xyz_rpy(x=-0.08, z=0.75)
+    torso_T_camera = HomogeneousTransformationMatrix.from_xyz_rpy(
+        y=0.02, z=0.21, roll=-np.pi / 2, yaw=-np.pi / 2 - 0.09
+    )
+    torso_frame = "torso_lift_link"
+    folder = tmp_path / "recording_on_the_base"
+    writer = rosbag2_py.SequentialWriter()
+    writer.open(
+        rosbag2_py.StorageOptions(uri=str(folder)),
+        rosbag2_py.ConverterOptions("", ""),
+    )
+    for topic_id, (topic, message_type) in enumerate(
+        [
+            (RecordedTopic.COLOR, "sensor_msgs/msg/CompressedImage"),
+            (TransformTopic.DYNAMIC, "tf2_msgs/msg/TFMessage"),
+            (TransformTopic.STATIC, "tf2_msgs/msg/TFMessage"),
+        ]
+    ):
+        writer.create_topic(
+            rosbag2_py.TopicMetadata(
+                id=topic_id, name=topic, type=message_type, serialization_format="cdr"
+            )
+        )
+    for topic, parent, child, parent_T_child in [
+        (TransformTopic.DYNAMIC, RecordedFrame.BASE, torso_frame, base_T_torso),
+        (TransformTopic.STATIC, torso_frame, RecordedFrame.CAMERA, torso_T_camera),
+    ]:
+        transform = HomogeneousTransformationMatrixToRos2Converter.convert(
+            parent_T_child
+        )
+        transform.header.frame_id = parent
+        transform.child_frame_id = child
+        writer.write(topic, serialize_message(TFMessage(transforms=[transform])), 0)
+    for index in range(5):
+        writer.write(
+            RecordedTopic.COLOR,
+            serialize_message(CompressedImage()),
+            index * 10_000_000,
+        )
+    del writer
+    return RecordingOfTheCameraOnTheBase(
+        folder=folder, base_T_camera=base_T_torso @ torso_T_camera
+    )
+
+
 # %% replaying it
 
 
@@ -72,8 +152,6 @@ def test_replayed_images_are_stamped_with_the_frame_robokudo_looks_up(
     Whatever frame a recording's images were stamped with, they are published with the
     camera frame RoboKudo takes the camera pose from.
     """
-    from sensor_msgs.msg import CompressedImage
-
     received_frames = []
     received = threading.Event()
 
@@ -162,3 +240,70 @@ def test_a_later_recording_is_seen_from_where_the_camera_is_then(
     assert [position.x, position.y, position.z] == pytest.approx(
         camera_position, abs=1e-3
     )
+
+
+@requires_hsr
+def test_a_recording_is_seen_from_where_its_camera_was_on_the_base(
+    rclpy_node, recording_of_the_camera_on_the_base
+):
+    """
+    Played as recorded, a recording is seen from where its own tf placed the camera on
+    the base, with the simulated robot's base where it stands.
+    """
+    demonstration = RecordedGuestGuidingDemonstration(
+        guest_recordings=[
+            GuestRecordings(
+                door=recording_of_the_camera_on_the_base.folder,
+                sofa=recording_of_the_camera_on_the_base.folder,
+            )
+        ]
+    )
+    world = demonstration.build_simulated_world()
+    [robot] = world.get_semantic_annotations_by_type(demonstration.used_robot)
+    robot.drive.origin = HomogeneousTransformationMatrix.from_xyz_rpy(
+        x=2.0, y=1.0, yaw=0.5, reference_frame=world.root
+    )
+    replay = CameraRecordingReplay(node=rclpy_node, world=world, robot=robot)
+    replay.start()
+    placement = replay.recorded_camera_transform(
+        mount=RecordedCameraMount.RECORDED_VIEW,
+        recording=recording_of_the_camera_on_the_base.folder,
+    )
+    world_frame = replay.tf_publisher.frame_names.assign(world.root)
+    replay.stop()
+
+    assert placement.child_frame_id == RecordedFrame.CAMERA
+    assert placement.header.frame_id == world_frame
+    assert TransformToSemDTConverter.convert(
+        placement.transform, world
+    ).to_np() == pytest.approx(
+        (
+            robot.root.global_transform
+            @ recording_of_the_camera_on_the_base.base_T_camera
+        ).to_np(),
+        abs=1e-6,
+    )
+
+
+@requires_hsr
+def test_a_recording_without_the_robots_frames_cannot_be_seen_as_recorded(
+    rclpy_node, recording_stamped_with_optical_frame
+):
+    """
+    A recording whose tf does not connect the camera to the base cannot be played as
+    recorded.
+    """
+    demonstration = RecordedGuestGuidingDemonstration(
+        guest_recordings=[
+            GuestRecordings(
+                door=recording_stamped_with_optical_frame,
+                sofa=recording_stamped_with_optical_frame,
+            )
+        ]
+    )
+    world = demonstration.build_simulated_world()
+    [robot] = world.get_semantic_annotations_by_type(demonstration.used_robot)
+    replay = CameraRecordingReplay(node=rclpy_node, world=world, robot=robot)
+
+    with pytest.raises(RecordedCameraNotOnBase):
+        replay.recorded_base_T_camera(recording=recording_stamped_with_optical_frame)
