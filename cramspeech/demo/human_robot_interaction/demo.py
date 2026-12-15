@@ -19,6 +19,7 @@ from pathlib import Path
 from types import FrameType
 
 import rclpy
+from action_msgs.msg import GoalStatus
 from krrood.exceptions import DataclassException
 from krrood.patterns.called_positionally import called_positionally
 from krrood.patterns.classproperty import classproperty
@@ -28,6 +29,7 @@ from rclpy.event_handler import PublisherEventCallbacks
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.publisher import Publisher
+from rclpy.signals import install_signal_handlers
 from rclpy.task import Future
 from rosidl_runtime_py.utilities import get_action, get_message
 from std_msgs.msg import String
@@ -267,6 +269,18 @@ class RobotVoice(PublishingVoice):
     instead.
     """
 
+    goal_response_timeout: float = 5.0
+    """
+    Seconds to wait for the speech engine to accept a sentence before going on without
+    knowing whether it is spoken.
+    """
+
+    result_timeout_margin: float = 10.0
+    """
+    Seconds beyond :meth:`speaking_duration` to wait for the speech engine to finish a
+    sentence before cancelling it and going on.
+    """
+
     speech_action: ActionClient = field(init=False)
     """
     Asks the speech engine to speak a sentence to its end.
@@ -332,20 +346,49 @@ class RobotVoice(PublishingVoice):
     def speak(self, *, sentence: str) -> None:
         """
         Speak *sentence* to its end where the speech engine offers its action, otherwise
-        as :meth:`PublishingVoice.speak` does.
+        as :meth:`PublishingVoice.speak` does. When the engine does not accept the
+        sentence within :attr:`goal_response_timeout`, wait :meth:`speaking_duration`;
+        when it does not finish in time, cancel the sentence. Either is logged.
         """
         if not self.speaks_to_the_end:
             super().speak(sentence=sentence)
             return
+        logger = self.node.get_logger()
+        speaking_duration = self.speaking_duration(sentence=sentence)
         sending = self.speech_action.send_goal_async(
             self.action_type.Goal(data=self.message(sentence=sentence))
         )
-        self.executor.spin_until_future_complete(sending)
+        self.executor.spin_until_future_complete(
+            sending, timeout_sec=self.goal_response_timeout
+        )
+        if not sending.done():
+            logger.warning(
+                f"The speech engine did not answer within {self.goal_response_timeout}"
+                f" s; waiting the expected speaking time instead: {sentence}"
+            )
+            time.sleep(speaking_duration)
+            return
         goal = sending.result()
         if not goal.accepted:
-            self.node.get_logger().warning(f"The speech engine refused: {sentence}")
+            logger.warning(f"The speech engine refused: {sentence}")
             return
-        self.executor.spin_until_future_complete(goal.get_result_async())
+        result_timeout = speaking_duration + self.result_timeout_margin
+        getting_result = goal.get_result_async()
+        self.executor.spin_until_future_complete(
+            getting_result, timeout_sec=result_timeout
+        )
+        if not getting_result.done():
+            logger.warning(
+                f"The speech engine did not finish within {result_timeout:.1f} s; "
+                f"cancelling: {sentence}"
+            )
+            goal.cancel_goal_async()
+            return
+        response = getting_result.result()
+        if response is not None and response.status != GoalStatus.STATUS_SUCCEEDED:
+            logger.warning(
+                f"The speech engine ended with goal status {response.status}: {sentence}"
+            )
 
 
 @dataclass(kw_only=True)
@@ -367,8 +410,8 @@ class RobotVoiceMessagesUnavailable(DataclassException):
 
     def suggest_correction(self) -> str:
         return (
-            "Source the robot's ROS workspace, e.g. ~/hsr_core/install/setup.bash, or "
-            "choose another voice."
+            "Source the robot's message types without its cyclone_ws RMW, e.g. "
+            "~/ros_clean_env.sh on the SUTURO laptop, or choose another voice."
         )
 
 
@@ -671,12 +714,14 @@ def main() -> None:
     """
     Welcome the guests with the settings of the command line, until all are welcomed or
     the process is stopped by Ctrl+C or SIGTERM, which releases the microphone and shuts
-    down ROS.
+    down ROS, also while the voice waits for ROS.
     """
     settings = HumanRobotInteractionDemo.from_arguments(arguments=sys.argv[1:])
     for stop_signal in (signal.SIGINT, signal.SIGTERM):
         signal.signal(stop_signal, HumanRobotInteractionDemo.stop)
     with Context() as context:
+        # rclpy's handlers wake waiting executors, then call the handlers set above.
+        install_signal_handlers()
         settings.human_robot_interaction(context=context).welcome_guests()
 
 

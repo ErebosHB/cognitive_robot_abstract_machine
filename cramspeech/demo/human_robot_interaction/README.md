@@ -25,8 +25,11 @@ while it speaks, so the robot never hears itself.
   the action `/talk_request_action`, the microphone is muted until the sentence has been
   spoken. Otherwise the sentence is published on `/talk_request` and the microphone stays muted
   for the expected speaking time: `speech_delay` (1 s) plus `seconds_per_word` (0.45 s) per
-  word. The message types come from the robot's ROS workspace
-  (`source ~/hsr_core/install/setup.bash`).
+  word. When the engine does not accept a sentence within `goal_response_timeout` (5 s),
+  the microphone stays muted for the expected speaking time; when it does not finish within
+  the expected speaking time plus `result_timeout_margin` (10 s), the sentence is cancelled.
+  Both are logged, and the conversation goes on. The message types come from the robot's
+  ROS workspace; on the SUTURO laptop, `source ~/ros_clean_env.sh` brings them.
 - `tts-text` (`TextTopicVoice`) publishes plain `std_msgs/String` on `/tts_text`, for a
   text-to-speech node on a laptop, muted for the expected speaking time like above.
 - `loudspeaker` (`LoudspeakerVoice`) speaks on this computer with
@@ -34,7 +37,8 @@ while it speaks, so the robot never hears itself.
 
 ## Before the first run
 
-From the repository root, in the Python environment the demo runs in:
+From the repository root, in the Python environment the demo runs in (on the SUTURO
+laptop the repository's `.venv`; `~/envs/cram-suturo` has no `cramspeech`):
 
 ```bash
 sudo apt install libportaudio2
@@ -49,10 +53,14 @@ downloaded into `~/.cache/huggingface/hub`.
 1. PyCharm has to see ROS. Start it from a terminal in which ROS is sourced:
 
    ```bash
-   source /opt/ros/jazzy/setup.bash
-   source ~/hsr_core/install/setup.bash    # on the robot's computer: the HSR's message types
-   pycharm &                               # or however PyCharm is started on this computer
+   source ~/ros_clean_env.sh    # on the SUTURO laptop: Jazzy, domain 5 and the HSR's message types
+   pycharm &                    # or however PyCharm is started on this computer
    ```
+
+   Do not source `~/hsr_core/install/setup.bash` on top: it brings back the
+   `rmw_cyclonedds` of `~/cyclone_ws`, which cannot read the robot's messages
+   (`invalid data size`, `string data is not null-terminated`) and crashes the demo
+   when it speaks.
 
 2. Choose the Python environment of the step above as the project interpreter.
 3. Open `demo.py` and press Run (the green triangle next to `if __name__ == "__main__":`).
@@ -60,6 +68,10 @@ downloaded into `~/.cache/huggingface/hub`.
    for example `--device 4` or `--voice loudspeaker`.
 
 From a terminal, the same is `python cramspeech/demo/human_robot_interaction/demo.py`.
+
+Stop the demo with Ctrl+C, never with Ctrl+Z: a suspended demo keeps its microphone
+stream open, which can stall PipeWire, so no program, a new demo included, hears
+anything until the suspended one is killed.
 
 ## Options
 
