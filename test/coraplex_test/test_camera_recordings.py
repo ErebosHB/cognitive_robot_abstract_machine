@@ -71,6 +71,34 @@ def recording_stamped_with_optical_frame(tmp_path: Path) -> Path:
     return recording
 
 
+@pytest.fixture
+def recording_written_at_once(tmp_path: Path) -> Path:
+    """
+    :return: The folder of a recording whose color images were taken 0.1 s apart, by
+        their header stamps, but all written to it at the same time.
+    """
+    recording = tmp_path / "recording_written_at_once"
+    writer = rosbag2_py.SequentialWriter()
+    writer.open(
+        rosbag2_py.StorageOptions(uri=str(recording)),
+        rosbag2_py.ConverterOptions("", ""),
+    )
+    writer.create_topic(
+        rosbag2_py.TopicMetadata(
+            id=0,
+            name=RecordedTopic.COLOR,
+            type="sensor_msgs/msg/CompressedImage",
+            serialization_format="cdr",
+        )
+    )
+    for index in range(6):
+        image = CompressedImage()
+        image.header.stamp.nanosec = index * 100_000_000
+        writer.write(RecordedTopic.COLOR, serialize_message(image), 0)
+    del writer
+    return recording
+
+
 @dataclass(kw_only=True)
 class RecordingOfTheCameraOnTheBase:
     """
@@ -182,6 +210,26 @@ def test_replayed_images_are_stamped_with_the_frame_robokudo_looks_up(
 
     assert played
     assert set(received_frames) == {RecordedFrame.CAMERA}
+
+
+def test_a_recording_plays_as_fast_as_its_images_were_taken(
+    rclpy_node, recording_written_at_once
+):
+    """
+    A recording plays at the pace its images were taken, also when they were all written
+    to it at the same time.
+    """
+    publishers = {
+        topic: rclpy_node.create_publisher(topic.message_type, topic, 10)
+        for topic in RecordedTopic
+    }
+    loop = RecordingLoop(
+        recording=recording_written_at_once, node=rclpy_node, publishers=publishers
+    )
+    started = time.monotonic()
+    loop.publish_recording_once()
+
+    assert time.monotonic() - started >= 0.5
 
 
 @requires_hsr
