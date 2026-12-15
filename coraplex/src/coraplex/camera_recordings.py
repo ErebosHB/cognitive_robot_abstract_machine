@@ -154,8 +154,8 @@ class RecordedCameraMount(Enum):
 @dataclass(kw_only=True)
 class RecordingLoop:
     """
-    Publishes the camera topics of one recording again and again, at the pace they were
-    recorded, each message stamped now and with :attr:`RecordedFrame.CAMERA`.
+    Publishes the camera topics of one recording again and again, at the pace the
+    camera took them, each message stamped now and with :attr:`RecordedFrame.CAMERA`.
     """
 
     recording: Path
@@ -211,8 +211,9 @@ class RecordingLoop:
 
     def publish_recording_once(self) -> None:
         """
-        Publish every message of the recorded topics once, as far apart in time as they
-        were recorded.
+        Publish every message of the recorded topics once, as far apart in time as the
+        camera took them, by their header stamps, whenever they were written to the
+        recording.
         """
         reader = rosbag2_py.SequentialReader()
         reader.open(
@@ -220,18 +221,18 @@ class RecordingLoop:
             rosbag2_py.ConverterOptions("", ""),
         )
         reader.set_filter(rosbag2_py.StorageFilter(topics=list(RecordedTopic)))
-        first_recorded_at: int | None = None
+        first_taken_at: int | None = None
         started_at = time.monotonic()
         while reader.has_next() and not self.stopped.is_set():
-            topic_name, data, recorded_at = reader.read_next()
-            if first_recorded_at is None:
-                first_recorded_at = recorded_at
-            self.stopped.wait(
-                (recorded_at - first_recorded_at) / 1e9
-                - (time.monotonic() - started_at)
-            )
+            topic_name, data, _ = reader.read_next()
             topic = RecordedTopic(topic_name)
             message = deserialize_message(data, topic.message_type)
+            taken_at = Time.from_msg(message.header.stamp).nanoseconds
+            if first_taken_at is None:
+                first_taken_at = taken_at
+            self.stopped.wait(
+                (taken_at - first_taken_at) / 1e9 - (time.monotonic() - started_at)
+            )
             message.header.frame_id = RecordedFrame.CAMERA
             message.header.stamp = self.node.get_clock().now().to_msg()
             self.publishers[topic].publish(message)
