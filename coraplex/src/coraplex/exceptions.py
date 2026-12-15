@@ -632,6 +632,31 @@ class TooFewGuestLooks(DataclassException):
 
 
 @dataclass(kw_only=True)
+class RecordedCameraNotOnBase(DataclassException):
+    """
+    A recording's own tf does not connect the head camera to the base of the robot that
+    took it, so the recorded camera cannot be placed on the simulated robot.
+    """
+
+    recording: Path
+    """
+    The folder of the recording that was to be replayed.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"The tf of the recording {self.recording} does not connect the head camera "
+            "to the robot's base."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Record the robot's /tf and /tf_static along with the camera topics, or "
+            "replay the recording from the simulated head camera's current view."
+        )
+
+
+@dataclass(kw_only=True)
 class RecordingNotPlaying(DataclassException):
     """
     A recording of the HSR's head camera did not deliver its images in time.

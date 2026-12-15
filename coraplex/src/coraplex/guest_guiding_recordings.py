@@ -95,14 +95,17 @@ class RecordedGuestGuidingDemonstration(
         self, *, world: World, view: GuestGuidingView, guest_number: int
     ) -> None:
         """
-        Play the guest's recording of ``view``, its camera where the head camera is
-        then; at the sofa, first lower the torso and look at the middle of the seat
-        places, as the recordings of the sofa do.
+        Play the guest's recording of ``view``: at the door from where the camera was on
+        the robot that took it, so the guest stands where they stood around it; at the
+        sofa from where the head camera is after lowering the torso and looking at the
+        middle of the seat places, as the recordings of the sofa do.
         """
         recordings = self.guest_recordings[guest_number - 1]
         match view:
             case GuestGuidingView.GUEST_AT_DOOR:
-                recording = recordings.door
+                self.recording_player.play(
+                    recording=recordings.door, mount=RecordedCameraMount.RECORDED_VIEW
+                )
             case GuestGuidingView.SOFA:
                 self.execute_sequence(
                     world=world,
@@ -113,7 +116,6 @@ class RecordedGuestGuidingDemonstration(
                         ),
                     ],
                 )
-                recording = recordings.sofa
-        self.recording_player.play(
-            recording=recording, mount=RecordedCameraMount.CURRENT_VIEW
-        )
+                self.recording_player.play(
+                    recording=recordings.sofa, mount=RecordedCameraMount.CURRENT_VIEW
+                )

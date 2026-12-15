@@ -108,16 +108,20 @@ def test_each_guest_is_seen_in_their_door_and_sofa_recordings(two_guests_recordi
 
 
 @requires_hsr
-def test_the_recorded_camera_stays_where_the_head_camera_was(two_guests_recordings):
+def test_the_guest_at_the_door_is_seen_as_recorded_and_the_sofa_from_the_head_camera(
+    two_guests_recordings,
+):
     """
-    Every recording is seen from where the head camera was when it started, so the robot
-    looks at what it shows instead of chasing it.
+    The guest at the door stands where they stood around the robot that recorded them,
+    and the sofa is seen from where the head camera is when its recording starts; both
+    stay in place in the world, so the robot looks at what they show.
     """
     demonstration = guide_in_recordings(guest_recordings=two_guests_recordings)
 
-    assert set(demonstration.recording_player.mounts) == {
-        RecordedCameraMount.CURRENT_VIEW
-    }
+    assert demonstration.recording_player.mounts == [
+        RecordedCameraMount.RECORDED_VIEW,
+        RecordedCameraMount.CURRENT_VIEW,
+    ] * len(two_guests_recordings)
 
 
 @requires_hsr
