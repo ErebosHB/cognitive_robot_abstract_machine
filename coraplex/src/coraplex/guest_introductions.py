@@ -122,6 +122,68 @@ class ScriptedHost(IntroducingHost):
         return guest
 
 
+# %% guests nobody asks
+
+
+class AnnouncementSentence(StrEnum):
+    """
+    What the robot says to guests it asks nothing.
+    """
+
+    WELCOME = (
+        "Hi, I'm {robot_name}, nice to meet you. Please look at me, so I can remember "
+        "your face."
+    )
+    """
+    Welcomes the guest at the door.
+    """
+
+    INTRODUCTION = "Guest {listener_number}, this is guest {introduced_number}."
+    """
+    Introduces a guest to another by the order they arrived in.
+    """
+
+
+@dataclass(kw_only=True)
+class AnnouncingHost(GuestHost):
+    """
+    Welcomes the guests without asking them anything, so it needs no microphone, and
+    introduces them to each other by the order they arrived in.
+    """
+
+    robot_name: str = HumanRobotInteraction.robot_name
+    """
+    The name the robot introduces itself with.
+    """
+
+    welcomed_guest_count: int = 0
+    """
+    How many guests were welcomed so far.
+    """
+
+    def welcome_guest(self, *, voice: RobotVoice) -> None:
+        voice.say(
+            sentence=AnnouncementSentence.WELCOME.format(robot_name=self.robot_name)
+        )
+        self.welcomed_guest_count += 1
+
+    def compose_introductions(self) -> list[SpokenIntroduction]:
+        seated_number = self.welcomed_guest_count
+        return [
+            SpokenIntroduction(
+                sentence=AnnouncementSentence.INTRODUCTION.format(
+                    listener_number=listener_number, introduced_number=introduced_number
+                ),
+                introduced_guest_number=introduced_number,
+            )
+            for earlier_number in range(1, seated_number)
+            for introduced_number, listener_number in (
+                (earlier_number, seated_number),
+                (seated_number, earlier_number),
+            )
+        ]
+
+
 # %% guests heard through the microphone
 
 

@@ -10,6 +10,7 @@ import time
 
 import pytest
 import rclpy
+from action_msgs.msg import GoalStatus
 
 from cramspeech.microphone import Microphone
 from rclpy.node import Node
@@ -23,6 +24,7 @@ from .dataset.robot_speech_stand_ins import (
     SleepNotingMutes,
     SpeechEngine,
     TalkRequestAction,
+    TalkRequestResult,
     VoiceMessage,
 )
 
@@ -149,6 +151,30 @@ def test_robot_voice_speaks_to_the_end_with_the_microphone_muted(
     assert not is_muted(microphone)
     assert robots_speech_engine.published == []
     assert waits_while_muted.muted_waits == [voice.echo_duration]
+
+
+def test_robot_voice_waits_out_a_sentence_reported_as_failed(
+    robots_speech_engine: SpeechEngine,
+    waits_while_muted: SleepNotingMutes,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """
+    When the action fails at once, another speech node may still be speaking, so the
+    voice waits as long as the sentence is expected to take.
+    """
+    monkeypatch.setattr(time, "monotonic", lambda: 0.0)
+    robots_speech_engine.result = TalkRequestResult(status=GoalStatus.STATUS_ABORTED)
+    voice = RobotVoice(
+        node=robots_speech_engine.node(), microphone=robots_speech_engine.microphone
+    )
+    sentence = "Please follow me to the sofa."
+
+    voice.say(sentence=sentence)
+
+    assert waits_while_muted.muted_waits == [
+        voice.speaking_duration(sentence=sentence),
+        voice.echo_duration,
+    ]
 
 
 def test_robot_voice_publishes_where_the_engine_offers_no_action(

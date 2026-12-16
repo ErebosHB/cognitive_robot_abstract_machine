@@ -138,8 +138,8 @@ seat places of the map.
 
 Never run so far. The base is driven by the lab's Pumas navigation, which plans its path
 on the laser map, so the robot goes around the kitchen island by itself. Follow the
-*Pumas HSR Übergabe* handover, with the map `apartment_master1` (the kitchen lab) instead
-of `apartment3`, in the start scripts' `map_name:=` and as the robot's `MAP_PATH`.
+*Pumas HSR Übergabe* handover, with the map `apartment_master1_e57` (the kitchen lab)
+instead of `apartment3`, in the start scripts' `map_name:=` and as the robot's `MAP_PATH`.
 
 1. Sync the robot clock, stop the TMC localization, start AMCL, set the start pose in
    RViz and start Pumas (`~/start_pumas_live.sh`), as the handover describes.
@@ -163,7 +163,7 @@ The run is one Giskard run of three parts:
 At the end, the sentence is printed.
 
 The scanning pose comes from the sofa in `KitchenEnvironment`, whose frame does not line
-up with the `map` frame of `apartment_master1`: the kitchen is placed in it at
+up with the `map` frame of `apartment_master1_e57`: the kitchen is placed in it at
 `SofaDemonstration.laser_map_T_scene` in `sofa_demonstrations.py`.
 
 ## File layout
@@ -216,7 +216,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `recorded_scanning_distance = 1.8` | `sofa_demonstrations.py` | Puts the camera about 2.15 m from the seat cushions, the distance measured in the depth images of the original recordings. |
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
 | `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; Pumas reports no outcome, so arriving is judged by the distance of the base to the goal position. |
-| `map_T_scene = (0.44, 0.14, yaw -0.058)` | `laser_map_T_scene` in `sofa_demonstrations.py` | Fitted to three room corners clicked on the laser map: the far wall at the bedroom end, the kitchen wall at the fridge end and the window wall at the oven end, taking the window wall at its cable channel. The corners still differ by 7 to 15 cm after the fit, since the room is 4.72 m by 9.05 m in the laser map and 4.86 m by 8.79 m in the model. |
+| `map_T_scene = (0.0, -0.16, yaw -0.006)` | `laser_map_T_scene` in `sofa_demonstrations.py` | Fitted by matching the occupied cells of the laser map `apartment_master1_e57` to the outlines of the kitchen model 0.25 m above the floor. Half of the cells lie within 6 cm of the model, two thirds within 10 cm. The walls at the sofa and the kitchen end fit best; the far end at the bedroom is off by up to about 25 cm, since the room is shorter in the model. |
 | `images_before_start = 30` | `coraplex/src/coraplex/camera_recordings.py` | About one second of images at 30 Hz before the plan starts. |
 | `chair_seat_place_size = 0.5 × 0.5 × 0.5` | `SeatPerceptionTask` | The seat place of a chair added to the world. Estimated, not measured. |
 | `chair_matching_distance = 0.5` | `SeatPerceptionTask` | How close a detected chair must be to a chair of the world to be that chair. Estimated. |

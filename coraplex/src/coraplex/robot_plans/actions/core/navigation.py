@@ -15,6 +15,7 @@ from coraplex.robot_plans.actions.core.exceptions import NavigationGoalOutsideFr
 from cramph.node import StatechartNode
 from coraplex.robot_plans.actions.base import (
     Action,
+    FollowsMovingTarget,
     GoalAction,
     ParallelAction,
     SequentialAction,
@@ -159,7 +160,7 @@ class LookAtAction(ParallelAction, HasLookTargetParameter, HasCameraParameter):
 
 
 @dataclass(eq=False, repr=False, kw_only=True)
-class LookAtWhileDrivingAction(LookAtAction):
+class LookAtWhileDrivingAction(FollowsMovingTarget, LookAtAction):
     """
     Lets the robot look at a position and keep looking at it while its base drives, until
     its owner ends the look.

@@ -218,18 +218,19 @@ with the milestone 0 demos and the look-at-sofa demo, in
 
 ## On the real robot
 
-Never run so far. `guide_guests_on_hsr.py` runs the same plan with `PumasPlanExecutor`
+Ran through with two guests on 2026-12-16, with `--without-microphone`; asking the guests
+for their name and drink has not been tried in the whole demo yet. `guide_guests_on_hsr.py` runs the same plan with `PumasPlanExecutor`
 from `coraplex/src/coraplex/pumas_navigation.py`: Pumas drives every path-planned drive
 to its target, planning the path on its laser map, while Giskard keeps the head camera
 on the sofa or on the guest. Giskard then turns the base on the spot. See the
 [Pumas navigation demo](../../../coraplex_hsr_pumas_navigation_demo/README.md).
 
-The kitchen is placed on the laser map `apartment_master1` at the same `map_T_scene` as
+The kitchen is placed on the laser map `apartment_master1_e57` at the same `map_T_scene` as
 in the [milestone 0 demo](../../milestone_0/hsr_door_to_sofa/README.md). The door, the
 waiting guest and the spot beside the robot are given in the kitchen's frame, so they
 follow it onto the map.
 
-1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1`,
+1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1_e57`,
    set the start pose in RViz and start Pumas (`~/start_pumas_live.sh`), as the
    *Pumas HSR Übergabe* handover describes.
 2. In every further terminal, `source ~/ros_clean_env.sh` first, so all processes use the
@@ -239,10 +240,21 @@ follow it onto the map.
    queries: `$PY -m robokudo.scripts.main _ae guest_guiding`. The `seat_place_occupancy`
    and `face_tracking` pipelines each answer only one of them, and only one pipeline can
    serve RoboKudo's query action at a time.
-4. Put the robot at the door, 0.4 m inside the room, facing out of the door, with the
-   first guest waiting outside. Connect a microphone and a loudspeaker to the computer
-   running the demo.
-5. Run `$PY guide_guests_on_hsr.py`.
+4. Put the robot 1 m inside the room, facing out of the door, with the first guest waiting
+   outside, about 0.6 m in front of the door. Closer than that, the head cannot tilt up to
+   the face of a tall guest. Connect a microphone to the computer running the demo.
+5. Run `guide_guests_on_hsr.py` with the repository's `.venv`, which holds `cramspeech`:
+   `../../../../../.venv/bin/python guide_guests_on_hsr.py`. It takes the options of the
+   [human-robot interaction demo](../../../../../cramspeech/demo/human_robot_interaction/README.md),
+   such as `--list-devices`, `--device`, `--guest-count` and `--voice loudspeaker`.
+
+Without a microphone, add `--without-microphone`: the robot then asks the guests nothing,
+says before each step what it does and what the guest should do, and introduces the guests
+to each other as guest 1 and guest 2. No speech model is loaded.
+
+Before the first sentence, the demo waits until RoboKudo has fetched the world with the
+kitchen from Giskard, which takes about 20 seconds after a fresh start. Restart RoboKudo
+whenever Giskard was restarted, since it keeps the world it fetched.
 
 ### One step at a time
 
@@ -269,8 +281,15 @@ of these. Each does exactly what the whole demo does in that step:
 `SofaScanningStep` and `FaceFollowingStep` are in
 `coraplex/src/coraplex/guest_guiding_steps.py`.
 
-Differences from the simulation:
+Differences from the simulation, most of them in `RealGuestGuidingDemonstration` in
+`coraplex/src/coraplex/guest_guiding_on_robot.py`:
 
+- Before it greets a guest, the robot raises its torso and looks for their face at 1.7 m and
+  1.3 m above the floor in turn (`searched_face_heights`), up to 5 times, until RoboKudo sees
+  one. It greets the guest anyway if it sees none.
+- The robot introduces the guests to each other once RoboKudo sees the second one sitting, or
+  after scanning the sofa 4 times for them (`seating_check_count`).
+- It looks with the RGB-D camera, the one RoboKudo sees with.
 - The guests are people; the demo puts no boxes into the world and moves none.
 - Two guests are guided. When the robot finds no free seat it says so to the guest.
 - The robot cannot tell what a guest wears: RoboKudo has no perception of clothing, so
@@ -278,9 +297,9 @@ Differences from the simulation:
   each guest.
 - The guests answer into the microphone, as in the
   [introduce seated guests demo](../hsr_introduce_seated_guests/README.md), and the
-  robot speaks with Piper on the computer's loudspeaker, not with the HSR's speaker.
-- The robot looks for the face of a standing guest at `face_height = 1.55` m (assumed, not measured) above
-  the floor, not at the top of a box. When it first follows the guest's face at the
+  robot speaks with the HSR's own speaker, the microphone muted meanwhile.
+- The robot looks for the face of a standing guest at a height above the floor, not at the
+  top of a box. When it first follows the guest's face at the
   door, it has RoboKudo remember the largest face in view under the guest's name and
   then follows the face RoboKudo identifies by that name, at the door and on the sofa.
   The name is `guest_<number>_<run_label>`, as RoboKudo keeps the faces of earlier runs

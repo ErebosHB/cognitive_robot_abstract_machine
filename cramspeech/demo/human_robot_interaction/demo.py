@@ -348,13 +348,17 @@ class RobotVoice(PublishingVoice):
         Speak *sentence* to its end where the speech engine offers its action, otherwise
         as :meth:`PublishingVoice.speak` does. When the engine does not accept the
         sentence within :attr:`goal_response_timeout`, wait :meth:`speaking_duration`;
-        when it does not finish in time, cancel the sentence. Either is logged.
+        when it does not finish in time, cancel the sentence. When it reports a failure,
+        wait for the rest of :meth:`speaking_duration`: on the HSR two speech nodes
+        offer the action, and the one that cannot speak fails at once while the other
+        speaks. All of these are logged.
         """
         if not self.speaks_to_the_end:
             super().speak(sentence=sentence)
             return
         logger = self.node.get_logger()
         speaking_duration = self.speaking_duration(sentence=sentence)
+        started_at = time.monotonic()
         sending = self.speech_action.send_goal_async(
             self.action_type.Goal(data=self.message(sentence=sentence))
         )
@@ -387,8 +391,11 @@ class RobotVoice(PublishingVoice):
         response = getting_result.result()
         if response is not None and response.status != GoalStatus.STATUS_SUCCEEDED:
             logger.warning(
-                f"The speech engine ended with goal status {response.status}: {sentence}"
+                f"The speech engine ended with goal status {response.status}; waiting "
+                f"the expected speaking time, as another may be speaking: {sentence}"
             )
+            elapsed = time.monotonic() - started_at
+            time.sleep(max(0.0, speaking_duration - elapsed))
 
 
 @dataclass(kw_only=True)

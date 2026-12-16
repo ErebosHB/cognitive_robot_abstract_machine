@@ -571,7 +571,11 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         )
         self.execute_sequence(
             world=world,
-            build_nodes=lambda context: [LookAtAction(look_target=look_target)],
+            build_nodes=lambda context: [
+                LookAtAction(
+                    look_target=look_target, camera=self.looking_camera(world=world)
+                )
+            ],
         )
         self.begin_viewing(
             world=world, view=GuestGuidingView.GUEST_AT_DOOR, guest_number=guest_number
@@ -747,7 +751,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             self.execute_sequence(
                 world=world,
                 build_nodes=lambda context: [
-                    LookAtAction(look_target=look_target),
+                    LookAtAction(
+                        look_target=look_target, camera=self.looking_camera(world=world)
+                    ),
                     self.follow_guest_face(
                         world=world,
                         guest_number=guest_number,

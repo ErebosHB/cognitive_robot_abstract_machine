@@ -7,7 +7,7 @@ the base. The plan of this demo is made of ordinary `NavigateAction`s, which
 | Script | Where it runs | Who drives the base |
 |---|---|---|
 | `demo.py` | kinematic simulation of `KitchenEnvironment` | Giskard |
-| `real_demo.py` | real HSR on the laser map `apartment_master1` | the lab's Pumas navigation |
+| `real_demo.py` | real HSR on the laser map `apartment_master1_e57` | the lab's Pumas navigation |
 
 ## The navigation action
 
@@ -38,10 +38,10 @@ Giskard run.
 ## On the real robot
 
 `real_demo.py` drives the HSR to the single goal `map_goal = (4.24, -0.858)` in the map
-frame of `apartment_master1`, facing north. Pumas avoids the obstacles on its own laser
+frame of `apartment_master1_e57`, facing north. Pumas avoids the obstacles on its own laser
 map.
 
-1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1`,
+1. Sync the robot clock, stop the TMC localization, start AMCL on `apartment_master1_e57`,
    set the start pose in RViz and start Pumas (`~/start_pumas_live.sh`).
 2. In every further terminal, `source ~/ros_clean_env.sh` first, so all processes use the
    robot's RMW, then start Giskard:

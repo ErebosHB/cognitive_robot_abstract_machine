@@ -6,8 +6,11 @@ Tests for the seat places of the shared world as seats of the free seat detectio
 
 from __future__ import annotations
 
+import threading
+
 import pytest
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Point2
+from py_trees.common import Status
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel
 from semantic_digital_twin.datastructures.camera_resolution import CameraResolution
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -29,6 +32,7 @@ from semantic_digital_twin.world_description.geometry import Scale
 from semantic_digital_twin.world_description.world_entity import Body, Region
 
 from robokudo.annotators.gpsr.sitting import HumanPosture
+from robokudo.annotators import world_seat_regions
 from robokudo.annotators.seat_detection import SeatFurniture, WorldSeatRegion
 from robokudo.annotators.seat_occupancy import SeatOccupancyAnnotator
 from robokudo.annotators.world_seat_regions import WorldSeatRegionAnnotator
@@ -136,7 +140,7 @@ def regions_seen_by(
     pipeline.cas.pointcloud_camera_model = camera_model
     pipeline.cas.color_to_depth_ratio = ColorToDepthRatio()
     pipeline.cas.set(CASViews.COLOR_IMAGE, MarkedRegionImage().color_image())
-    annotator.update()
+    annotator.compute()
     return pipeline.cas.filter_annotations_by_type(WorldSeatRegion)
 
 
@@ -231,6 +235,34 @@ def test_a_seat_region_names_the_furniture_of_its_seat_place(
     [seat_region_of_place] = regions_seen_by(world, camera_model)
 
     assert seat_region_of_place.furniture == furniture
+
+
+def test_fetching_the_world_does_not_block_the_pipeline(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """
+    While the world is being fetched, the annotator returns at once as running, so the
+    windows of RoboKudo are still refreshed.
+    """
+    world_is_served = threading.Event()
+
+    def fetch_slowly(*_, **__) -> World:
+        world_is_served.wait()
+        raise TimeoutError
+
+    monkeypatch.setattr(
+        world_seat_regions.ROSNodeRegistry, "get", lambda *_, **__: None
+    )
+    monkeypatch.setattr(world_seat_regions, "fetch_world_from_service", fetch_slowly)
+    annotator = WorldSeatRegionAnnotator()
+    annotator.initialise()
+
+    statuses = [annotator.update() for _ in range(3)]
+    world_is_served.set()
+
+    assert statuses == [Status.RUNNING] * 3
+    with pytest.raises(TimeoutError):
+        annotator.compute_worker.future.result(timeout=5.0)
 
 
 # %% world seat regions among the detected seats

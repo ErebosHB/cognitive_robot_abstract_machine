@@ -1,8 +1,8 @@
 """
-The real HSR drives to one point on the laser map ``apartment_master1`` with the Pumas
-navigation of the lab.
+The real HSR drives to one point on the laser map ``apartment_master1_e57`` with the
+Pumas navigation of the lab.
 
-Start AMCL and Pumas on ``apartment_master1``, then a fresh Giskard, so it holds no
+Start AMCL and Pumas on ``apartment_master1_e57``, then a fresh Giskard, so it holds no
 kitchen from an earlier run, then run it from this folder::
 
     source ~/ros_clean_env.sh
@@ -37,7 +37,8 @@ class MapPointDemonstration(IslandCornerDemonstration):
         default_factory=lambda: Pose2D.from_xy_yaw(x=4.24, y=-0.858, yaw=np.pi / 2)
     )
     """
-    Where the base drives to, in the map frame of ``apartment_master1``, facing north.
+    Where the base drives to, in the map frame of ``apartment_master1_e57``, facing
+    north.
     """
 
     @called_positionally

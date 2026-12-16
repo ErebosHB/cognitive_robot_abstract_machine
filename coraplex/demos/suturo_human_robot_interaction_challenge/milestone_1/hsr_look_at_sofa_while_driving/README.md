@@ -35,4 +35,9 @@ The scene, the drive and the physics settings are shared with the milestone 0 de
 | Camera off the sofa's origin | at most 0.005 rad |
 | Driving direction off the front of the base | at most 0.02 rad |
 
-Never run on the real robot so far.
+On the real robot, on the laser map `apartment_master1_e57`, it ran through once, on
+2026-12-16: 53 s from the accepted goal to the end, the base 0.13 m from its goal and
+facing the sofa. That run aimed the wide-angle camera in the middle of the head, as the
+simulation does; `look_at_sofa_while_driving_on_hsr.py` now aims the RGB-D camera, which
+RoboKudo sees with, and has not run on the robot since. Restart Giskard after changing where
+the kitchen lies on the map, since Giskard keeps the kitchen between runs.

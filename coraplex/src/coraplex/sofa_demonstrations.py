@@ -51,7 +51,7 @@ from semantic_digital_twin.predefined_maps.kitchen_environment import (
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 from semantic_digital_twin.robots.hsrb import HSRB
 from semantic_digital_twin.datastructures.definitions import TorsoState
-from semantic_digital_twin.robots.robot_parts import AbstractRobot
+from semantic_digital_twin.robots.robot_parts import AbstractRobot, RobotCamera
 from semantic_digital_twin.semantic_annotations.semantic_annotations import (
     Floor,
     Human,
@@ -115,13 +115,19 @@ class SofaDemonstration(RobotDemonstration, ABC):
     the kitchen lab, facing into the room.
     """
 
+    looking_camera_type: type[RobotCamera] | None = None
+    """
+    The type of the camera that looks at the target of a drive; ``None`` stands for the
+    robot's default camera.
+    """
+
     @classproperty
     def laser_map_T_scene(cls) -> HomogeneousTransformationMatrix:
         """
-        :return: Where the kitchen lies on the laser map ``apartment_master1`` of the
-            kitchen lab, which the real HSR localizes in, for :attr:`map_T_scene`.
+        :return: Where the kitchen lies on the laser map ``apartment_master1_e57`` of
+            the kitchen lab, which the real HSR localizes in, for :attr:`map_T_scene`.
         """
-        return HomogeneousTransformationMatrix.from_xyz_rpy(x=0.44, y=0.14, yaw=-0.058)
+        return HomogeneousTransformationMatrix.from_xyz_rpy(x=0.0, y=-0.16, yaw=-0.006)
 
     def scene_specification(self) -> WorldSpecification:
         return WorldSpecification(world_source=KitchenEnvironment())
@@ -216,25 +222,39 @@ class SofaDemonstration(RobotDemonstration, ABC):
             planar_goal_pose=Pose2D.from_pose(goal), obstacle_clearance=self.clearance
         )
 
+    def looking_camera(self, *, world: World) -> RobotCamera | None:
+        """
+        :param world: The world holding the robot.
+        :return: The camera of :attr:`looking_camera_type` in ``world``, or None if the
+            robot's default camera looks.
+        """
+        if self.looking_camera_type is None:
+            return None
+        [camera] = world.get_semantic_annotations_by_type(self.looking_camera_type)
+        return camera
+
     def drive_while_looking_at(
         self, *, context: StatechartContext, goal: Pose, look_target: Pose
     ) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
         :param goal: Where the robot's base is to stand.
-        :param look_target: What the robot's camera looks at.
+        :param look_target: What the camera of :attr:`looking_camera_type` looks at.
         :return: The :meth:`departure_nodes`, turning to ``look_target`` and looking at
             it, then driving to ``goal`` with the camera kept on it.
         """
+        camera = self.looking_camera(world=context.world)
         return [
             *self.departure_nodes(context=context),
             FaceAndLookAtAction(
                 face_at=FaceAtAction(look_target=look_target),
-                look_at=LookAtAction(look_target=look_target),
+                look_at=LookAtAction(look_target=look_target, camera=camera),
             ),
             NavigateAndLookAtAction(
                 navigate=self.drive_to(goal=goal),
-                look_at=LookAtWhileDrivingAction(look_target=look_target),
+                look_at=LookAtWhileDrivingAction(
+                    look_target=look_target, camera=camera
+                ),
             ),
         ]
 

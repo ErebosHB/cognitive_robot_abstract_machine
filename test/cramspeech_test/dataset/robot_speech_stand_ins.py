@@ -64,6 +64,18 @@ class TalkRequestAction:
     """
 
 
+@dataclass(kw_only=True)
+class TalkRequestResult:
+    """
+    Takes the place of the response a goal of the speech engine's action ends with.
+    """
+
+    status: int
+    """
+    The goal status, such as ``GoalStatus.STATUS_ABORTED``.
+    """
+
+
 # %% Speech engine
 @dataclass(kw_only=True)
 class SpeechEngine:
@@ -80,6 +92,11 @@ class SpeechEngine:
     offers_action: bool = True
     """
     Whether the engine offers its action, or only its topic.
+    """
+
+    result: TalkRequestResult | None = None
+    """
+    What the engine reports at the end of every sentence sent to its action.
     """
 
     spoken_through_action: list[VoiceMessage] = field(default_factory=list)
@@ -138,7 +155,7 @@ class SpeechActionClient:
         self.engine.muted_while_speaking.append(is_muted(self.engine.microphone))
         self.engine.spoken_through_action.append(goal.data)
         sending = Future()
-        sending.set_result(AcceptedGoal())
+        sending.set_result(AcceptedGoal(result=self.engine.result))
         return sending
 
 
@@ -153,12 +170,17 @@ class AcceptedGoal:
     Whether the speech engine accepted the goal.
     """
 
+    result: TalkRequestResult | None = None
+    """
+    What the speech engine reports at the end of the sentence.
+    """
+
     def get_result_async(self) -> Future:
         """
         :return: A completed future, since the sentence was spoken at once.
         """
         result = Future()
-        result.set_result(None)
+        result.set_result(self.result)
         return result
 
 

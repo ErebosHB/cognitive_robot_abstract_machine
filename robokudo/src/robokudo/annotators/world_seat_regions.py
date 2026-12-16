@@ -15,7 +15,7 @@ from semantic_digital_twin.semantic_annotations.mixins import HasSeatPlaces
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Chair
 from typing_extensions import TYPE_CHECKING
 
-from robokudo.annotators.core import BaseAnnotator
+from robokudo.annotators.core import ThreadedAnnotator
 from robokudo.annotators.seat_detection import SeatFurniture, WorldSeatRegion
 from robokudo.cas import CASViews
 from robokudo.types.annotation import PositionAnnotation
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 # %% annotator
 
 
-class WorldSeatRegionAnnotator(BaseAnnotator):
+class WorldSeatRegionAnnotator(ThreadedAnnotator):
     """
     Adds a :class:`~robokudo.annotators.seat_detection.WorldSeatRegion` to the CAS for
     every seat place of the shared world that lies in front of the camera and within the
@@ -38,6 +38,9 @@ class WorldSeatRegionAnnotator(BaseAnnotator):
 
     Each is positioned at the center of its seat place in the camera frame and its image
     region frames the seat place in the color image.
+
+    It works in a thread of its own, since fetching the world takes long enough for the
+    desktop to report the windows of RoboKudo as not responding.
     """
 
     def __init__(self, name: str = "WorldSeatRegionAnnotator") -> None:
@@ -47,10 +50,15 @@ class WorldSeatRegionAnnotator(BaseAnnotator):
         super().__init__(name)
         self.world: World | None = None
         """
-        The shared world with the seat places, fetched on the first update.
+        The shared world with the seat places, fetched for the first image.
+        """
+        self.world_fetch_timeout: float = 60.0
+        """
+        Seconds to wait for the shared world. Giskard took 12 seconds to serve the world
+        with the kitchen of the HSR demos.
         """
 
-    def update(self) -> Status:
+    def compute(self) -> Status:
         """
         Add the seat regions of the seat places in view to the CAS.
 
@@ -58,7 +66,9 @@ class WorldSeatRegionAnnotator(BaseAnnotator):
         """
         if self.world is None:
             node = ROSNodeRegistry().get()
-            self.world = fetch_world_from_service(node)
+            self.world = fetch_world_from_service(
+                node, timeout_seconds=self.world_fetch_timeout
+            )
             WorldSynchronizer(_world=self.world, node=node)
 
         cas = self.get_cas()
