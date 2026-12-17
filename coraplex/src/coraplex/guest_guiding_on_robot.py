@@ -51,19 +51,9 @@ class ActionAnnouncement(StrEnum):
     Said after looking at every height without seeing a face.
     """
 
-    DRIVING_TO_SOFA = "I am driving to the sofa now. Please keep some distance."
-    """
-    Said before the robot drives off with the guest following.
-    """
-
     LOOKING_FOR_SEAT = "I am looking for a free seat. Please wait next to me."
     """
     Said at the sofa, before the robot scans it.
-    """
-
-    WAITING_FOR_GUEST_TO_SIT = "Please sit down. I am waiting until you sit."
-    """
-    Said after the robot offered a seat, before it introduces the guests.
     """
 
     RETURNING_TO_DOOR = "I am driving back to the door to receive the next guest."
@@ -273,7 +263,6 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
         As :meth:`GuestGuidingDemonstration.guide_guest`, looking no higher than
         :attr:`nearby_face_height` for the face of the guest beside the robot.
         """
-        self.announce(announcement=ActionAnnouncement.DRIVING_TO_SOFA)
         self.face_height = min(self.face_height, self.nearby_face_height)
         super().guide_guest(world=world, guest_number=guest_number)
 
@@ -291,7 +280,6 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
         Scan the sofa until someone sits on ``seat``, at most :attr:`seating_check_count`
         times.
         """
-        self.announce(announcement=ActionAnnouncement.WAITING_FOR_GUEST_TO_SIT)
         for _ in range(self.seating_check_count):
             if seat not in self.scan_sofa(world=world):
                 return

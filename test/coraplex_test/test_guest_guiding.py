@@ -294,11 +294,11 @@ def test_too_few_looks_for_the_guests_is_refused():
 
 
 @requires_hsr
-def test_one_guest_takes_five_runs():
+def test_one_guest_takes_four_runs():
     """
-    Looking at the guest at the door, talking to them, driving to the sofa, scanning it
-    and offering the guest a seat are a run each. The robot starts at the door, so the
-    first guest needs no drive there.
+    Looking at the guest at the door, talking to them, driving to the sofa and scanning
+    it are a run each; offering the guest a seat is none, so the head stays on the sofa.
+    The robot starts at the door, so the first guest needs no drive there.
 
     The robot drives to the sofa looking at the sofa, turning to it first.
     """
@@ -320,7 +320,6 @@ def test_one_guest_takes_five_runs():
         talking,
         driving_while_looking,
         scanning,
-        talking,
     ]
 
 
@@ -332,8 +331,8 @@ def test_the_second_guest_is_received_after_a_drive_to_the_door():
     """
     run = GuidedRun.from_occupied_seats(occupied_seats=[])
     demonstration, world = run.demonstration, run.world
-    second_guest_runs = demonstration.performed[5:]
-    [*_, face_and_look, navigate_and_look] = demonstration.run_nodes[5]
+    second_guest_runs = demonstration.performed[4:]
+    [*_, face_and_look, navigate_and_look] = demonstration.run_nodes[4]
     at_door = demonstration.guest_look_target(
         world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
     )
@@ -477,7 +476,7 @@ def test_the_robot_looks_at_the_sofa_while_driving_to_it():
 @requires_hsr
 def test_the_robot_follows_the_face_of_the_guest_it_talks_to():
     """
-    The robot follows the face of each guest at the door and at the sofa.
+    The robot follows the face of each guest at the door.
     """
     demonstration = GuidedRun.from_occupied_seats(occupied_seats=[]).demonstration
 
@@ -486,22 +485,20 @@ def test_the_robot_follows_the_face_of_the_guest_it_talks_to():
         for nodes in demonstration.run_nodes
         for node in nodes
         if isinstance(node, FollowFaceAction)
-    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 1, 2, 2)]
+    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 2)]
 
 
 @requires_hsr
 def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
     """
     The robot looks at the guest at the head of the queue at the door, to see what they
-    wear and again before following their face, and at the guest beside it at the sofa.
+    wear and again before following their face, and not at the guest beside it at the
+    sofa, who may already sit down while it offers them the seat.
     """
     run = GuidedRun.from_occupied_seats(occupied_seats=[SofaSeat.RIGHT])
     demonstration, world = run.demonstration, run.world
     at_door = demonstration.guest_look_target(
         world=world, world_T_guest=demonstration.queue_place(world=world, index=0)
-    )
-    at_sofa = demonstration.guest_look_target(
-        world=world, world_T_guest=demonstration.guest_spot_at_sofa(world=world)
     )
 
     assert np.array(
@@ -512,7 +509,7 @@ def test_the_robot_looks_at_the_guest_where_it_talks_to_them():
             if isinstance(node, LookAtAction)
         ]
     ) == pytest.approx(
-        np.array([target.position.to_np() for target in (at_door, at_door, at_sofa)])
+        np.array([target.position.to_np() for target in (at_door, at_door)])
     )
 
 
@@ -770,21 +767,3 @@ def test_the_real_robot_names_the_faces_of_this_run_apart(real_demonstration):
         == f"guest_1_{real_demonstration.run_label}"
     )
     assert GuestGuidingDemonstration().face_name(guest_number=1) == "guest_1"
-
-
-@requires_hsr
-def test_the_robot_remembers_a_guest_face_only_when_it_meets_them():
-    """
-    Only the first face following of the conversation at the door remembers the face of
-    the guest; every later one follows the face remembered there.
-    """
-    demonstration = GuidedRun.from_occupied_seats(
-        occupied_seats=[SofaSeat.RIGHT]
-    ).demonstration
-
-    assert [
-        node.remembers_face
-        for nodes in demonstration.run_nodes
-        for node in nodes
-        if isinstance(node, FollowFaceAction)
-    ] == [True, False]

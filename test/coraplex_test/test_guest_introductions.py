@@ -127,8 +127,8 @@ def test_the_seated_guests_are_introduced_to_each_other():
 @requires_hsr
 def test_the_robot_looks_at_the_guest_it_introduces():
     """
-    After talking to each guest at the door and at the sofa, the robot follows the face
-    of the first guest while introducing them, then that of the second.
+    After talking to each guest at the door, the robot follows the face of the first
+    guest while introducing them, then that of the second.
     """
     demonstration = guided_demonstration(host=ScriptedHost(), occupied_seats=[])
 
@@ -137,7 +137,23 @@ def test_the_robot_looks_at_the_guest_it_introduces():
         for nodes in demonstration.run_nodes
         for node in nodes
         if isinstance(node, FollowFaceAction)
-    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 1, 2, 2, 1, 2)]
+    ] == [GuestName.NUMBERED.format(number=number) for number in (1, 2, 1, 2)]
+
+
+@requires_hsr
+def test_the_robot_remembers_a_guest_face_only_when_it_meets_them():
+    """
+    Only the face following of the conversation at the door remembers the face of the
+    guest; following it while introducing the guest follows the face remembered there.
+    """
+    demonstration = guided_demonstration(host=ScriptedHost(), occupied_seats=[])
+
+    assert [
+        node.remembers_face
+        for nodes in demonstration.run_nodes
+        for node in nodes
+        if isinstance(node, FollowFaceAction)
+    ] == [True, True, False, False]
 
 
 @requires_hsr

@@ -193,8 +193,10 @@ def test_the_robot_greets_a_guest_whose_face_it_never_sees():
 def test_the_guests_are_introduced_once_both_sit():
     """
     The robot raises its torso and asks each guest for their name and favourite drink at
-    the door. It introduces the guests to each other only after the second one sits,
-    which takes a third scan of the sofa here.
+    the door.
+
+    It introduces the guests to each other only after the second one sits, which takes a
+    third scan of the sofa here.
     """
     host = ScriptedHost()
     demonstration, world = demonstration_and_world(
@@ -250,8 +252,8 @@ def test_the_robot_stops_waiting_for_a_guest_who_does_not_sit():
 @requires_hsr
 def test_the_robot_announces_its_actions_instead_of_asking():
     """
-    Without a microphone, the robot asks nothing, says what it does before each step and
-    introduces the guests by the order they arrived in.
+    Without a microphone, the robot asks nothing, says what it does where it has not
+    just said so, and introduces the guests by the order they arrived in.
     """
     host = AnnouncingHost()
     demonstration, world = demonstration_and_world(
@@ -265,7 +267,6 @@ def test_the_robot_announces_its_actions_instead_of_asking():
             ActionAnnouncement.LOOKING_FOR_FACE,
             AnnouncementSentence.WELCOME.format(robot_name=host.robot_name),
             GuidingSentence.FOLLOW_ME,
-            ActionAnnouncement.DRIVING_TO_SOFA,
             ActionAnnouncement.LOOKING_FOR_SEAT,
             GuidingSentence.TAKE_SEAT.format(seat=seat_name(seat)),
         ]
@@ -276,7 +277,6 @@ def test_the_robot_announces_its_actions_instead_of_asking():
         *guiding_sentences(seat=SofaSeat.LEFT),
         ActionAnnouncement.RETURNING_TO_DOOR,
         *guiding_sentences(seat=SofaSeat.RIGHT),
-        ActionAnnouncement.WAITING_FOR_GUEST_TO_SIT,
         "Guest 2, this is guest 1.",
         "Guest 1, this is guest 2.",
     ]
