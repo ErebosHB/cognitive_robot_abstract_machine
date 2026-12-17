@@ -84,6 +84,7 @@ anything until the suspended one is killed.
 | `--guest-count` | 2 | how many guests Toya welcomes |
 | `--introduction-model` | downloaded Qwen 2.5 1.5B | another GGUF file in the chat format of Qwen |
 | `--model-size`, `--compute-type`, `--language` | `small`, `int8`, `en` | Whisper's settings |
+| `--echo-duration` | 1.5 | seconds the microphone stays muted after each sentence of the `robot` and `tts-text` voices; raise it when Toya hears the end of its own question as the guest's answer |
 
 - When a guest leaves out the name or the drink, Toya asks for only that. After
   `question_count` questions without an answer, `GuestNotUnderstood` is raised.

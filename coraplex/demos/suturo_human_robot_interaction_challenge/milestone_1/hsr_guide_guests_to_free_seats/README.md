@@ -247,11 +247,17 @@ follow it onto the map.
 5. Run `guide_guests_on_hsr.py` with the repository's `.venv`, which holds `cramspeech`:
    `../../../../../.venv/bin/python guide_guests_on_hsr.py`. It takes the options of the
    [human-robot interaction demo](../../../../../cramspeech/demo/human_robot_interaction/README.md),
-   such as `--list-devices`, `--device`, `--guest-count` and `--voice loudspeaker`.
+   such as `--list-devices`, `--device`, `--guest-count`, `--voice loudspeaker` and
+   `--echo-duration`, which mutes the microphone longer after each sentence when the robot
+   hears the end of its own question as the guest's name.
 
 Without a microphone, add `--without-microphone`: the robot then asks the guests nothing,
 says what it does and what the guest should do where it has not just said so, and introduces the guests
 to each other as guest 1 and guest 2. No speech model is loaded.
+
+After the conversation at the door, the robot turns only its head to the sofa and drives
+there; Pumas turns the base on the way. Once the last guest is introduced, the head moves
+into its default position.
 
 Before the first sentence, the demo waits until RoboKudo has fetched the world with the
 kitchen from Giskard, which takes about 20 seconds after a fresh start. Restart RoboKudo

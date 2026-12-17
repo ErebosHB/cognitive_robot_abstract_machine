@@ -29,7 +29,9 @@ from rclpy.event_handler import PublisherEventCallbacks
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.publisher import Publisher
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
 from rclpy.signals import install_signal_handlers
+from rclpy.subscription import Subscription
 from rclpy.task import Future
 from rosidl_runtime_py.utilities import get_action, get_message
 from std_msgs.msg import String
@@ -91,6 +93,12 @@ class RobotSpeechInterface(StrEnum):
     ACTION_TYPE = "tmc_voice_msgs/action/TalkRequest"
     """
     Action type of :attr:`ACTION`.
+    """
+
+    TALKING_SENTENCE = "/talking_sentence"
+    """
+    Topic the speech engine publishes a sentence on as ``std_msgs/String`` when it
+    starts to play it, and an empty text once it has played it to its end.
     """
 
 
@@ -255,6 +263,39 @@ class TextTopicVoice(PublishingVoice):
 
 
 @dataclass(kw_only=True)
+class SentencePlayback:
+    """
+    One sentence the speech engine is asked to say, followed on
+    :attr:`RobotSpeechInterface.TALKING_SENTENCE`.
+    """
+
+    sentence: str
+    """
+    The text the speech engine is asked to say.
+    """
+
+    started: Future = field(default_factory=Future)
+    """
+    Completed once the speech engine starts to play :attr:`sentence`.
+    """
+
+    finished: Future = field(default_factory=Future)
+    """
+    Completed once the speech engine has played :attr:`sentence` to its end.
+    """
+
+    def note_talking_sentence(self, *, text: str) -> None:
+        """
+        :param text: What the speech engine published as the sentence it plays, empty
+            once it stopped playing.
+        """
+        if text == self.sentence and not self.started.done():
+            self.started.set_result(True)
+        elif not text and self.started.done() and not self.finished.done():
+            self.finished.set_result(True)
+
+
+@dataclass(kw_only=True)
 class RobotVoice(PublishingVoice):
     """
     Says sentences in English through the HSR's speech engine. Where the engine offers
@@ -281,6 +322,22 @@ class RobotVoice(PublishingVoice):
     sentence before cancelling it and going on.
     """
 
+    playback_start_timeout: float = 10.0
+    """
+    Seconds to wait for the speech engine to start playing an accepted sentence, which it
+    first synthesises, before waiting the expected speaking time instead.
+    """
+
+    talking_sentences: Subscription = field(init=False)
+    """
+    Follows :attr:`RobotSpeechInterface.TALKING_SENTENCE`.
+    """
+
+    playback: SentencePlayback | None = field(init=False, default=None)
+    """
+    The sentence the speech engine was asked to say last.
+    """
+
     speech_action: ActionClient = field(init=False)
     """
     Asks the speech engine to speak a sentence to its end.
@@ -303,6 +360,32 @@ class RobotVoice(PublishingVoice):
         self.speech_action = ActionClient(
             self.node, self.action_type, RobotSpeechInterface.ACTION
         )
+        self.talking_sentences = self.node.create_subscription(
+            String,
+            RobotSpeechInterface.TALKING_SENTENCE,
+            self.note_talking_sentence,
+            QoSProfile(
+                depth=self.message_queue_depth,
+                durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                reliability=ReliabilityPolicy.RELIABLE,
+            ),
+        )
+
+    @called_positionally
+    def note_talking_sentence(self, message: String) -> None:
+        """
+        Pass *message* on to :attr:`playback`, if a sentence was said.
+        """
+        if self.playback is not None:
+            self.playback.note_talking_sentence(text=message.data)
+
+    @property
+    def reports_playback(self) -> bool:
+        """
+        :return: Whether the speech engine publishes on
+            :attr:`RobotSpeechInterface.TALKING_SENTENCE` when it plays a sentence.
+        """
+        return self.node.count_publishers(RobotSpeechInterface.TALKING_SENTENCE) > 0
 
     @property
     def topic(self) -> str:
@@ -346,12 +429,14 @@ class RobotVoice(PublishingVoice):
     def speak(self, *, sentence: str) -> None:
         """
         Speak *sentence* to its end where the speech engine offers its action, otherwise
-        as :meth:`PublishingVoice.speak` does. When the engine does not accept the
-        sentence within :attr:`goal_response_timeout`, wait :meth:`speaking_duration`;
-        when it does not finish in time, cancel the sentence. When it reports a failure,
-        wait for the rest of :meth:`speaking_duration`: on the HSR two speech nodes
-        offer the action, and the one that cannot speak fails at once while the other
-        speaks. All of these are logged.
+        as :meth:`PublishingVoice.speak` does. Where the engine reports its playback,
+        return once it has played the sentence, see :meth:`wait_until_played`; otherwise
+        as the action ends. When the engine does not accept the sentence within
+        :attr:`goal_response_timeout`, wait :meth:`speaking_duration`. All is logged.
+
+        .. note:: On the HSR two speech nodes offer the action, and the one that cannot
+            speak fails at once while the other speaks, so a failure only means waiting
+            for the rest of :meth:`speaking_duration`.
         """
         if not self.speaks_to_the_end:
             super().speak(sentence=sentence)
@@ -359,6 +444,7 @@ class RobotVoice(PublishingVoice):
         logger = self.node.get_logger()
         speaking_duration = self.speaking_duration(sentence=sentence)
         started_at = time.monotonic()
+        self.playback = SentencePlayback(sentence=sentence)
         sending = self.speech_action.send_goal_async(
             self.action_type.Goal(data=self.message(sentence=sentence))
         )
@@ -375,6 +461,9 @@ class RobotVoice(PublishingVoice):
         goal = sending.result()
         if not goal.accepted:
             logger.warning(f"The speech engine refused: {sentence}")
+            return
+        if self.reports_playback:
+            self.wait_until_played(goal=goal, speaking_duration=speaking_duration)
             return
         result_timeout = speaking_duration + self.result_timeout_margin
         getting_result = goal.get_result_async()
@@ -396,6 +485,37 @@ class RobotVoice(PublishingVoice):
             )
             elapsed = time.monotonic() - started_at
             time.sleep(max(0.0, speaking_duration - elapsed))
+
+    def wait_until_played(self, *, goal: Any, speaking_duration: float) -> None:
+        """
+        Wait until the speech engine has played :attr:`playback` to its end. Wait
+        *speaking_duration* when it does not start within
+        :attr:`playback_start_timeout`, and cancel *goal* when it does not finish within
+        *speaking_duration* and :attr:`result_timeout_margin`.
+        """
+        logger = self.node.get_logger()
+        sentence = self.playback.sentence
+        self.executor.spin_until_future_complete(
+            self.playback.started, timeout_sec=self.playback_start_timeout
+        )
+        if not self.playback.started.done():
+            logger.warning(
+                f"The speech engine did not start within {self.playback_start_timeout}"
+                f" s; waiting the expected speaking time instead: {sentence}"
+            )
+            time.sleep(speaking_duration)
+            return
+        finish_timeout = speaking_duration + self.result_timeout_margin
+        self.executor.spin_until_future_complete(
+            self.playback.finished, timeout_sec=finish_timeout
+        )
+        if self.playback.finished.done():
+            return
+        logger.warning(
+            f"The speech engine did not finish within {finish_timeout:.1f} s; "
+            f"cancelling: {sentence}"
+        )
+        goal.cancel_goal_async()
 
 
 @dataclass(kw_only=True)
@@ -495,6 +615,11 @@ class InteractionOption(StrEnum):
     Sets :attr:`HumanRobotInteractionDemo.language`.
     """
 
+    ECHO_DURATION = "--echo-duration"
+    """
+    Sets :attr:`HumanRobotInteractionDemo.echo_duration`.
+    """
+
 
 @dataclass(kw_only=True)
 class HumanRobotInteractionDemo:
@@ -542,6 +667,12 @@ class HumanRobotInteractionDemo:
     language: WhisperLanguage = WhisperLanguage.ENGLISH
     """
     The language the Whisper model expects the speech in.
+    """
+
+    echo_duration: float = PublishingVoice.echo_duration
+    """
+    Seconds the microphone of a voice speaking through ROS stays muted after each
+    sentence, so the robot does not hear the end of its own sentence as the guest.
     """
 
     node_name: str = "human_robot_interaction"
@@ -592,6 +723,7 @@ class HumanRobotInteractionDemo:
             model_size=options.model_size,
             compute_type=options.compute_type,
             language=options.language,
+            echo_duration=options.echo_duration,
         )
 
     @classmethod
@@ -668,6 +800,13 @@ class HumanRobotInteractionDemo:
             default=defaults.language,
             help=f"language of the speech (default: {defaults.language})",
         )
+        parser.add_argument(
+            InteractionOption.ECHO_DURATION,
+            type=float,
+            default=defaults.echo_duration,
+            help="seconds the microphone stays muted after each sentence the robot "
+            f"says through ROS (default: {defaults.echo_duration})",
+        )
         return parser
 
     def human_robot_interaction(self, *, context: Context) -> HumanRobotInteraction:
@@ -712,8 +851,12 @@ class HumanRobotInteractionDemo:
             return LoudspeakerVoice(microphone=microphone)
         node = rclpy.create_node(self.node_name, context=context)
         if self.voice_kind is VoiceKind.TEXT_TOPIC:
-            return TextTopicVoice(node=node, microphone=microphone)
-        return RobotVoice(node=node, microphone=microphone)
+            return TextTopicVoice(
+                node=node, microphone=microphone, echo_duration=self.echo_duration
+            )
+        return RobotVoice(
+            node=node, microphone=microphone, echo_duration=self.echo_duration
+        )
 
 
 # %% Running the demo

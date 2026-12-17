@@ -5,6 +5,7 @@ favourite drink, and tells every later guest about the guests who came before.
 
 from __future__ import annotations
 
+import logging
 from abc import ABC, abstractmethod
 from contextlib import closing
 from dataclasses import dataclass, field
@@ -273,16 +274,27 @@ class HumanRobotInteraction:
             :attr:`question_count` questions.
         :raises MicrophoneStopped: When the microphone stops delivering audio.
         """
+        logger = logging.getLogger(__name__)
         introduction = GuestIntroduction(name=None, favourite_drink=None)
         question = InteractionSentence.GREETING.format(robot_name=self.robot_name)
-        for _ in range(self.question_count):
+        for try_number in range(1, self.question_count + 1):
             self.conversation.say(sentences=[question])
             answer = self.conversation.hear_answer(timeout=self.answer_timeout)
-            if answer is not None:
-                introduction = introduction.merge(
-                    later_introduction=self.introduction_model.read_introduction(
-                        question=question, answer=answer, robot_name=self.robot_name
-                    )
+            if answer is None:
+                logger.info(
+                    f"Try {try_number}/{self.question_count}: nobody answered within "
+                    f"{self.answer_timeout} s."
+                )
+            else:
+                understood = self.introduction_model.read_introduction(
+                    question=question, answer=answer, robot_name=self.robot_name
+                )
+                introduction = introduction.merge(later_introduction=understood)
+                logger.info(
+                    f"Try {try_number}/{self.question_count}: heard {answer!r} -> "
+                    f"name {understood.name!r}, drink {understood.favourite_drink!r}; "
+                    f"so far name {introduction.name!r}, "
+                    f"drink {introduction.favourite_drink!r}"
                 )
             if not introduction.missing_details:
                 return Guest(

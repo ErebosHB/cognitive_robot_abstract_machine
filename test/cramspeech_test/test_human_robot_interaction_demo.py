@@ -115,3 +115,35 @@ def test_loudspeaker_voice_mutes_the_recognizers_microphone(rclpy_node: Node) ->
     voice = interaction.conversation.voice
     assert isinstance(voice, LoudspeakerVoice)
     assert voice.microphone is interaction.conversation.recognizer.microphone
+
+
+# %% Listening after the robot spoke
+def test_command_line_reads_the_echo_duration() -> None:
+    """
+    How long the microphone stays muted after each sentence reaches the settings.
+    """
+    settings = demo.HumanRobotInteractionDemo.from_arguments(
+        arguments=[demo.InteractionOption.ECHO_DURATION.value, "2.5"]
+    )
+
+    assert settings.echo_duration == 2.5
+
+
+def test_published_voice_stays_muted_for_the_echo_duration_of_the_settings(
+    rclpy_node: Node,
+) -> None:
+    """
+    A voice speaking through a text-to-speech node keeps the microphone muted for as
+    long after each sentence as the settings ask for.
+    """
+    settings = demo.HumanRobotInteractionDemo(
+        introduction_model_path=Path("qwen.gguf"),
+        voice_kind=demo.VoiceKind.TEXT_TOPIC,
+        echo_duration=2.5,
+    )
+
+    interaction = settings.human_robot_interaction(context=rclpy_node.context)
+
+    voice = interaction.conversation.voice
+    assert voice.echo_duration == settings.echo_duration
+    voice.node.destroy_node()

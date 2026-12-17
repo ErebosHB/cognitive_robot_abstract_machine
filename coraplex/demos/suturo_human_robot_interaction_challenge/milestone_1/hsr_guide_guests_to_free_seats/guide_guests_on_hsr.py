@@ -17,6 +17,7 @@ what they should do.
 from __future__ import annotations
 
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -25,6 +26,7 @@ from rclpy.context import Context
 from coraplex.guest_guiding_on_robot import RealGuestGuidingDemonstration
 from coraplex.guest_introductions import AnnouncingHost, ListeningHost
 from coraplex.spoken_voice import SpokenVoice
+from cramspeech.human_robot_interaction import HumanRobotInteraction
 from cramspeech.microphone import Microphone
 
 REPOSITORY = Path(__file__).resolve().parents[5]
@@ -75,6 +77,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
     parser.add_argument(WITHOUT_MICROPHONE, action="store_true")
     options, speech_arguments = parser.parse_known_args()
+    # Shows what the robot heard and understood on each try.
+    logging.basicConfig()
+    logging.getLogger(HumanRobotInteraction.__module__).setLevel(logging.INFO)
     settings = HumanRobotInteractionDemo.from_arguments(arguments=speech_arguments)
     with Context() as context:
         demonstration = demonstration_of(

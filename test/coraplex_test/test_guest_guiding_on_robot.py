@@ -24,8 +24,13 @@ from coraplex.perception import (
     SeatPerception,
     SeatReport,
 )
+from coraplex.robot_plans.actions.composite.facing import NavigateAndLookAtAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+    ParkArmsAction,
+)
 from cramspeech.human_robot_interaction import InteractionSentence
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
@@ -230,6 +235,50 @@ def test_the_guests_are_introduced_once_both_sit():
         ben.introduction_sentence(listener=anna),
     ]
     assert demonstration.scans == []
+
+
+@requires_hsr
+def test_the_robot_looks_at_the_sofa_and_drives_without_turning_first():
+    """
+    After the conversation at the door, the head turns straight to the sofa and the
+    robot drives, without turning its base on the spot or centering its head first.
+    """
+    demonstration, world = demonstration_and_world(
+        host=AnnouncingHost(),
+        maximum_guest_count=1,
+        scans=[[SofaSeat.LEFT, SofaSeat.RIGHT]],
+    )
+
+    demonstration.perform_plan(world=world)
+
+    [drive_to_sofa] = [
+        nodes
+        for nodes in demonstration.run_nodes
+        if any(isinstance(node, NavigateAndLookAtAction) for node in nodes)
+    ]
+    [park_arms, lower_torso, look_at_sofa, drive] = drive_to_sofa
+    sofa = demonstration.sofa_look_target(world=world).position.to_np()
+    assert isinstance(park_arms, ParkArmsAction)
+    assert isinstance(lower_torso, MoveTorsoAction)
+    assert lower_torso.torso_state == TorsoState.LOW
+    assert isinstance(look_at_sofa, LookAtAction)
+    assert look_at_sofa.look_target.position.to_np() == pytest.approx(sofa)
+    assert drive.look_at.look_target.position.to_np() == pytest.approx(sofa)
+
+
+@requires_hsr
+def test_the_robot_moves_its_head_into_its_default_position_at_the_end():
+    """
+    Once the last guest was seated and introduced, the head no longer looks at a guest.
+    """
+    demonstration, world = demonstration_and_world(
+        host=AnnouncingHost(),
+        scans=[[SofaSeat.LEFT, SofaSeat.RIGHT], [SofaSeat.RIGHT], []],
+    )
+
+    demonstration.perform_plan(world=world)
+
+    assert demonstration.performed[-1] == [CenterHeadAction]
 
 
 @requires_hsr

@@ -21,7 +21,10 @@ from coraplex.perception import (
 from coraplex.plans.executors import PlanExecutor
 from coraplex.pumas_navigation import PumasPlanExecutor
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
+from coraplex.robot_plans.actions.core.robot_body import (
+    CenterHeadAction,
+    MoveTorsoAction,
+)
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
@@ -104,6 +107,12 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
     guest in front of the door, so its head can tilt up to the face of a tall guest.
     """
 
+    turns_before_guiding: bool = False
+    """
+    As :attr:`GuestGuidingDemonstration.turns_before_guiding`: the head turns to the sofa
+    right after the conversation, and Pumas turns the base as it drives.
+    """
+
     greeting_torso_state: TorsoState = TorsoState.HIGH
     """
     The torso height the robot receives a guest with. With a low torso the head cannot
@@ -169,12 +178,16 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
     def perform_plan(self, *, world: World) -> None:
         """
         As :meth:`GuestGuidingDemonstration.perform_plan`, after RoboKudo answered a first
-        query for seats. Otherwise it would fetch the world during the first scan of the
-        sofa, which takes longer than the scan waits for an answer.
+        query for seats, and moving the head into its default position at the end.
+        Otherwise RoboKudo would fetch the world during the first scan of the sofa, which
+        takes longer than the scan waits for an answer.
         """
         [robot] = world.get_semantic_annotations_by_type(self.used_robot)
         self.create_seat_perception().report_seats(robot)
         super().perform_plan(world=world)
+        self.execute_sequence(
+            world=world, build_nodes=lambda context: [CenterHeadAction()]
+        )
 
     def create_seat_perception(self) -> SeatPerception:
         """

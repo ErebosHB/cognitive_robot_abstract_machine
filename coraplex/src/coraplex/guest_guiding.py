@@ -478,6 +478,12 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     How long the robot follows the face of the guest it talks to, at least.
     """
 
+    turns_before_guiding: bool = True
+    """
+    Whether the robot turns its base to the sofa on the spot before it guides a guest
+    there; otherwise only its head turns to the sofa before it drives.
+    """
+
     face_following_camera_type: type[RobotCamera] = HSRBHeadRGBDCamera
     """
     The camera the robot points at the face it follows: the one whose images the faces
@@ -656,6 +662,7 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 context=context,
                 goal=self.scanning_pose(world=world),
                 look_target=self.sofa_look_target(world=world),
+                turns_first=self.turns_before_guiding,
             ),
         )
         self.begin_viewing(

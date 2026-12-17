@@ -234,45 +234,62 @@ class SofaDemonstration(RobotDemonstration, ABC):
         return camera
 
     def drive_while_looking_at(
-        self, *, context: StatechartContext, goal: Pose, look_target: Pose
+        self,
+        *,
+        context: StatechartContext,
+        goal: Pose,
+        look_target: Pose,
+        turns_first: bool = True,
     ) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
         :param goal: Where the robot's base is to stand.
         :param look_target: What the camera of :attr:`looking_camera_type` looks at.
-        :return: The :meth:`departure_nodes`, turning to ``look_target`` and looking at
-            it, then driving to ``goal`` with the camera kept on it.
+        :param turns_first: Whether the base turns to ``look_target`` on the spot before
+            the camera looks at it; otherwise only the head turns to it.
+        :return: The :meth:`departure_nodes`, looking at ``look_target``, then driving
+            to ``goal`` with the camera kept on it.
         """
         camera = self.looking_camera(world=context.world)
+        look_at = LookAtAction(look_target=look_target, camera=camera)
+        drive = NavigateAndLookAtAction(
+            navigate=self.drive_to(goal=goal),
+            look_at=LookAtWhileDrivingAction(look_target=look_target, camera=camera),
+        )
+        if not turns_first:
+            return [
+                *self.departure_nodes(context=context, centers_head=False),
+                look_at,
+                drive,
+            ]
         return [
             *self.departure_nodes(context=context),
             FaceAndLookAtAction(
-                face_at=FaceAtAction(look_target=look_target),
-                look_at=LookAtAction(look_target=look_target, camera=camera),
+                face_at=FaceAtAction(look_target=look_target), look_at=look_at
             ),
-            NavigateAndLookAtAction(
-                navigate=self.drive_to(goal=goal),
-                look_at=LookAtWhileDrivingAction(
-                    look_target=look_target, camera=camera
-                ),
-            ),
+            drive,
         ]
 
-    def departure_nodes(self, *, context: StatechartContext) -> list[StatechartNode]:
+    def departure_nodes(
+        self, *, context: StatechartContext, centers_head: bool = True
+    ) -> list[StatechartNode]:
         """
         :param context: The context the nodes run in.
+        :param centers_head: Whether the head moves into its default position.
         :return: What the robot does before it turns or drives: park the arm, lower the
-            torso and move the head into its default position.
+            torso and, if ``centers_head``, move the head into its default position.
         """
-        return [
+        parking = [
             ParkArmsAction(
                 arms=context.require_extension(
                     extension_type=RobotAccess
                 ).robot.all_arms
             ),
             MoveTorsoAction(torso_state=TorsoState.LOW),
-            CenterHeadAction(),
         ]
+        if not centers_head:
+            return parking
+        return [*parking, CenterHeadAction()]
 
     @staticmethod
     def build_sequence(
