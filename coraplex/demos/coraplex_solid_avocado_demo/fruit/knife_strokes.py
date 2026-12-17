@@ -228,9 +228,9 @@ class DownwardStroke(KnifeStroke):
                 + (reach.max() + overshoot - (plane.point + tip) @ level) * level
             )
             edge[2] = fruit_top + demonstration.stroke_clearance - tip[2]
-        step_length = demonstration.step_length()
         while edge[2] + tip[2] > bottom - overshoot:
             yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
+            step_length = demonstration.step_length()
             room = demonstration.blade.room_ahead(
                 simulation=fruit.simulation,
                 points=fruit.section_outline(
@@ -250,7 +250,7 @@ class DownwardStroke(KnifeStroke):
             return
         while (edge + tip) @ level > reach.min() - overshoot:
             yield BladePose(edge=edge, along_edge=along_edge, into_blade=into_blade)
-            edge = edge - step_length * level
+            edge = edge - demonstration.step_length() * level
 
 
 @dataclass(kw_only=True)
@@ -446,22 +446,22 @@ class CircuitStroke(KnifeStroke, ABC):
     ) -> Iterator[BladePose]:
         circuit = self.circuit(demonstration=demonstration, fruit_pose=fruit_pose)
         start = self.start_distance(demonstration=demonstration, circuit=circuit)
-        step_length = demonstration.step_length()
         direction = circuit.first_direction
         distance = start
         while distance > circuit.edge_distance(direction=direction):
             yield circuit.blade_pose(direction=direction, distance=distance)
             distance = max(
-                distance - step_length, circuit.edge_distance(direction=direction)
+                distance - demonstration.step_length(),
+                circuit.edge_distance(direction=direction),
             )
         angle = 0.0
         while angle < 2 * np.pi + demonstration.overturn:
             direction = circuit.direction(angle=angle)
             distance = circuit.edge_distance(direction=direction)
             yield circuit.blade_pose(direction=direction, distance=distance)
-            angle += step_length / distance
+            angle += demonstration.step_length() / distance
         while distance < start:
-            distance += step_length
+            distance += demonstration.step_length()
             yield circuit.blade_pose(direction=direction, distance=distance)
 
 
@@ -601,7 +601,8 @@ class FleshScoringStroke(KnifeStroke):
         travelled = np.concatenate(
             [[0.0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))]
         )
-        for distance in np.arange(0.0, travelled[-1], demonstration.step_length()):
+        distance = 0.0
+        while distance < travelled[-1]:
             tip = np.array(
                 [np.interp(distance, travelled, way[:, axis]) for axis in range(3)]
             )
@@ -610,3 +611,4 @@ class FleshScoringStroke(KnifeStroke):
                 along_edge=along_edge,
                 into_blade=into_blade,
             )
+            distance += demonstration.step_length()

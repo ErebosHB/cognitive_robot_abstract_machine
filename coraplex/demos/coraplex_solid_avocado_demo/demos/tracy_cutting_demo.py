@@ -226,21 +226,24 @@ class TracyCuttingDemonstration(TracyDemonstration):
             quaternion=entry.quaternion(),
             speed=self.tool_speed,
         )
-        step_length = self.step_length()
         edge = circuit.edge_distance(direction=circuit.first_direction)
         self.pieces_cut = frozenset(
             piece.body_name for piece in stroke.pieces_to_cut(fruit=self.fruit)
         )
-        for distance in np.arange(start - step_length, edge, -step_length):
+        distance = start - self.step_length()
+        while distance > edge:
             turn.advance_knife(angle=0.0, distance=distance)
+            distance -= self.step_length()
         angle, distance = 0.0, edge
         while turn.uncut and angle < 2 * np.pi + self.overturn:
-            angle += step_length / distance
+            angle += self.step_length() / distance
             distance = circuit.edge_distance(direction=circuit.direction(angle=angle))
             turn.turn_avocado(angle=angle)
             turn.advance_knife(angle=angle, distance=distance)
-        for distance in np.arange(distance + step_length, start, step_length):
+        distance += self.step_length()
+        while distance < start:
             turn.advance_knife(angle=angle, distance=distance)
+            distance += self.step_length()
         self.pieces_cut = frozenset()
         staging = turn.blade_pose(
             angle=angle, distance=start + self.knife_staging_distance

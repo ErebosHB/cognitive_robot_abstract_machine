@@ -490,6 +490,13 @@ The pit is never cut: it stops the blade, and the strokes go round it. In
 `cutting_demo.py --seed 9 --firmness 15`, the skin and flesh put up at most 60.5 N
 against the knife.
 
+The knife's speed follows the force it meets, as a cutting robot's feed follows its
+load. It puts at most `cutting_power`, 2 W, into cutting, so it goes through the fruit
+at `cutting_power / force`, never faster than `stroke_speed`, 5 cm/s, nor slower than
+`slowest_stroke_speed`, 5 mm/s, and changes its speed by at most
+`stroke_acceleration`, 0.5 m/s². Halving the avocado of seed 7 takes the knife 2.7 s
+in its material when it is 150 N firm, 1.6 s at 40 N and 1.5 s at 12 N.
+
 ### The spoon
 
 The flesh resists the bowl of a spoon pushing through it:

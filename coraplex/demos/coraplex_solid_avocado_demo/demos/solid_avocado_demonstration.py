@@ -122,7 +122,24 @@ class SolidAvocadoDemonstration(ABC):
 
     stroke_speed: float = 0.05
     """
-    Speed of the knife through the fruit, in metres per second.
+    Fastest speed of the knife through the fruit, in metres per second.
+    """
+
+    cutting_power: float = 2.0
+    """
+    The most power the knife puts into cutting, in watts: it goes through the fruit no
+    faster than this over the force the fruit's material puts up against it.
+    """
+
+    slowest_stroke_speed: float = 0.005
+    """
+    Slowest speed of the knife through the fruit, however hard it is, in metres per
+    second.
+    """
+
+    stroke_acceleration: float = 0.5
+    """
+    How fast the knife's speed through the fruit changes, in metres per second squared.
     """
 
     stroke_clearance: float = 0.03
@@ -286,6 +303,12 @@ class SolidAvocadoDemonstration(ABC):
     The largest force each of :attr:`resistances` has put up so far, in newtons.
     """
 
+    cutting_speed: float = field(init=False, default=0.0)
+    """
+    How fast the knife goes through the fruit now, in metres per second, as
+    :meth:`adjust_cutting_speed` leaves it.
+    """
+
     viewer: SimulationViewer | None = field(init=False, default=None)
     """
     The viewer, if one is open.
@@ -366,6 +389,7 @@ class SolidAvocadoDemonstration(ABC):
         )
         self.resistances = self.material_resistances()
         self.largest_tool_forces = [0.0 for _ in self.resistances]
+        self.cutting_speed = self.stroke_speed
 
     @classmethod
     def from_command_line(
@@ -643,9 +667,10 @@ class SolidAvocadoDemonstration(ABC):
     def step(self) -> None:
         """
         Advance the simulation by one step, the tools passing through the pieces of
-        :meth:`update_passing` against the avocado's forces, let go of pulled-apart
-        pieces, record bruises, update :attr:`fruit_world` and draw the viewer at their
-        intervals, and keep to the playback, going on at its speed after falling behind.
+        :meth:`update_passing` against the avocado's forces, which the knife's speed
+        follows, let go of pulled-apart pieces, record bruises, update
+        :attr:`fruit_world` and draw the viewer at their intervals, and keep to the
+        playback, going on at its speed after falling behind.
 
         :raises UnstableSimulation: If the simulation reports diverging accelerations.
         """
@@ -655,6 +680,7 @@ class SolidAvocadoDemonstration(ABC):
             self.largest_tool_forces[number] = max(
                 self.largest_tool_forces[number], force
             )
+        self.adjust_cutting_speed()
         self.simulation.step()
         if self.fruit.break_adhesions():
             self.show_changes()
@@ -728,11 +754,37 @@ class SolidAvocadoDemonstration(ABC):
 
     # %% cutting
 
+    def adjust_cutting_speed(self) -> None:
+        """
+        Bring :attr:`cutting_speed` by up to :attr:`stroke_acceleration` closer to the
+        speed :attr:`cutting_power` allows against the force the knife met in the last
+        step, between :attr:`slowest_stroke_speed` and :attr:`stroke_speed`.
+        """
+        force = sum(
+            float(np.linalg.norm(resistance.force))
+            for resistance in self.resistances
+            if resistance.tool_body == SceneName.KNIFE
+        )
+        allowed = self.stroke_speed
+        if force > 0.0:
+            allowed = float(
+                np.clip(
+                    self.cutting_power / force,
+                    self.slowest_stroke_speed,
+                    self.stroke_speed,
+                )
+            )
+        change = self.stroke_acceleration * self.simulation.time_step
+        self.cutting_speed = float(
+            np.clip(allowed, self.cutting_speed - change, self.cutting_speed + change)
+        )
+
     def step_length(self) -> float:
         """
-        :return: How far in metres the knife moves in one simulation step.
+        :return: How far in metres the knife moves in the next simulation step, at
+            :attr:`cutting_speed`.
         """
-        return self.stroke_speed * self.simulation.time_step
+        return self.cutting_speed * self.simulation.time_step
 
     def cut_along(
         self, *, stroke: KnifeStroke, holds_cut_pieces: bool = False

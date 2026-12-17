@@ -5014,6 +5014,113 @@ def test_paced_demo_goes_on_at_its_playback_speed_after_a_pause(cutting):
     assert time.time() - started >= played - demonstration.drawing_interval
 
 
+# %% the knife's speed through the fruit
+
+
+@pytest.fixture
+def knife_under_load(cutting: ModuleType) -> tuple[Any, Any]:
+    """
+    A headless cutting demonstration of seed 7 and the resistance its knife meets.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    demonstration = demo.AvocadoCuttingDemonstration(
+        headless=True, pit_seed=7, fruit_world=None
+    )
+    knife = importlib.import_module("demos.studio").SceneName.KNIFE
+    resistance = next(
+        resistance
+        for resistance in demonstration.resistances
+        if resistance.tool_body == knife
+    )
+    return demonstration, resistance
+
+
+def cutting_speed_against(
+    *, demonstration: Any, resistance: Any, force: float
+) -> float:
+    """
+    :param force: The force in newtons the knife meets, held for a second.
+    :return: The knife's speed through the fruit after that second, in metres per
+        second.
+    """
+    resistance.force = np.array([0.0, 0.0, force])
+    for _ in range(round(1.0 / demonstration.simulation.time_step)):
+        demonstration.adjust_cutting_speed()
+    return demonstration.cutting_speed
+
+
+def test_knife_cuts_with_no_more_than_its_cutting_power(knife_under_load):
+    """
+    Against a force, the knife goes through the fruit as fast as its cutting power
+    allows, never faster than its stroke speed nor slower than its slowest.
+    """
+    demonstration, resistance = knife_under_load
+    power = demonstration.cutting_power
+    allowed = cutting_speed_against(
+        demonstration=demonstration,
+        resistance=resistance,
+        force=2.0 * power / demonstration.stroke_speed,
+    )
+    assert allowed == pytest.approx(demonstration.stroke_speed / 2.0)
+    unhindered = cutting_speed_against(
+        demonstration=demonstration, resistance=resistance, force=0.0
+    )
+    assert unhindered == pytest.approx(demonstration.stroke_speed)
+    slowest = cutting_speed_against(
+        demonstration=demonstration,
+        resistance=resistance,
+        force=2.0 * power / demonstration.slowest_stroke_speed,
+    )
+    assert slowest == pytest.approx(demonstration.slowest_stroke_speed)
+
+
+def test_knife_changes_its_speed_gradually(knife_under_load):
+    """
+    Meeting a force all at once, the knife slows down by no more than its stroke
+    acceleration allows in a step.
+    """
+    demonstration, resistance = knife_under_load
+    before = demonstration.cutting_speed
+    resistance.force = np.array([0.0, 0.0, 1e6])
+    demonstration.adjust_cutting_speed()
+    change = demonstration.stroke_acceleration * demonstration.simulation.time_step
+    assert demonstration.cutting_speed == pytest.approx(before - change)
+
+
+def test_knife_moves_at_its_cutting_speed(knife_under_load):
+    """
+    Each step of a stroke takes the knife as far as its cutting speed goes in a step.
+    """
+    demonstration, resistance = knife_under_load
+    speed = cutting_speed_against(
+        demonstration=demonstration,
+        resistance=resistance,
+        force=2.0 * demonstration.cutting_power / demonstration.stroke_speed,
+    )
+    assert demonstration.step_length() == pytest.approx(
+        speed * demonstration.simulation.time_step
+    )
+
+
+def test_knife_takes_longer_through_a_hard_avocado(cutting):
+    """
+    Halving a hard avocado takes the knife longer than halving a ripe one, as the hard
+    flesh puts up more force against it.
+    """
+    demo = importlib.import_module("demos.cutting_demo")
+    durations = []
+    for firmness in (150.0, 12.0):
+        demonstration = demo.AvocadoCuttingDemonstration(
+            headless=True, pit_seed=7, firmness=firmness, fruit_world=None
+        )
+        with demonstration.shown():
+            demonstration.fruit.hold(pieces=list(demonstration.fruit.pieces))
+            started = demonstration.simulated_time
+            demonstration.cut_along(stroke=demonstration.halving)
+            durations.append(demonstration.simulated_time - started)
+    assert durations[0] > durations[1]
+
+
 # %% the demos' command line
 
 
