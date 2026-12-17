@@ -145,12 +145,16 @@ before Ctrl+C, which leaves without saving.
 `guide_guests_in_recordings.py` runs the same plan in MuJoCo, but RoboKudo perceives the
 guests and the sofa in `ros2 bag` recordings of the real HSR's head camera, as on the
 real robot: it remembers the face it sees at the door, the robot looks at where that
-face is and follows it, and RoboKudo checks the seats in the sofa recording. Give a door
-and a sofa recording for every guest, in the order they arrive:
+face is and follows it, and RoboKudo checks the seats in the sofa recording. The robot
+receives and guides the guests as the real HSR does: it raises its torso and looks for
+the face at 1.7 m and 1.3 m above the floor, turns only its head to the sofa before it
+drives there, and moves its head into its default position at the end. It neither waits
+for a guest to sit down, since the sofa recording does not change, nor drives with
+Pumas. Give a door and a sofa recording for every guest, in the order they arrive:
 
 | Recording | Shows | When it plays |
 |---|---|---|
-| door | the guest the robot talks to at the door, standing, face visible, with the robot's `/tf` and `/tf_static` | from the robot's first look at the guest until it reaches the sofa |
+| door | the guest the robot talks to at the door, standing, face visible, with the robot's `/tf` and `/tf_static` | from when the robot is about to look for the guest's face until it reaches the sofa |
 | sofa | the sofa as the robot finds it when it arrives with that guest, from about 2.15 m in front, as in the [milestone 0 recordings](../../milestone_0/hsr_door_to_sofa/README.md#simulation-from-a-recording) | from the arrival at the sofa until the next guest is at the door |
 
 The camera of a recording stays where it is put when the recording starts, so the face
@@ -292,8 +296,11 @@ of these. Each does exactly what the whole demo does in that step:
 `SofaScanningStep` and `FaceFollowingStep` are in
 `coraplex/src/coraplex/guest_guiding_steps.py`.
 
-Differences from the simulation, most of them in `RealGuestGuidingDemonstration` in
-`coraplex/src/coraplex/guest_guiding_on_robot.py`:
+Differences from the simulation with boxes, most of them in
+`coraplex/src/coraplex/guest_guiding_on_robot.py`: `PerceivedGuestGuidingDemonstration`
+holds what the simulation with recordings shares, receiving and guiding guests who are
+people, and `RealGuestGuidingDemonstration` adds Pumas, the map and the wait for a guest
+to sit down:
 
 - Before it greets a guest, the robot raises its torso and looks for their face at 1.7 m and
   1.3 m above the floor in turn (`searched_face_heights`), up to 5 times, until RoboKudo sees
