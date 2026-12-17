@@ -643,9 +643,10 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
 
     def guide_guest(self, *, world: World, guest_number: int) -> None:
         """
-        Drive to the sofa while looking at it, with the guest following, scan the sofa and offer the guest the first free seat place. Once the guest sat
-        down, introduce them and the guests seated before to each other. Without a free
-        seat place, tell the guest that none is left.
+        Drive to the sofa while looking at it, with the guest following, scan the sofa
+        and offer the guest the first free seat place, without turning away from the
+        sofa. Once the guest sat down, introduce them and the guests seated before to
+        each other. Without a free seat place, tell the guest that none is left.
 
         :param guest_number: Which guest follows the robot, counted from one.
         """
@@ -661,9 +662,6 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             world=world, view=GuestGuidingView.SOFA, guest_number=guest_number
         )
         world_T_guest = self.guest_spot_at_sofa(world=world)
-        look_target = self.standing_guest_look_target(
-            world=world, world_T_guest=world_T_guest
-        )
         if self.simulates_guests:
             self.guests_by_name(world=world)[
                 GuestName.NUMBERED.format(number=guest_number)
@@ -673,20 +671,18 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             self.talk_to_guest(
                 world=world,
                 guest_number=guest_number,
-                look_target=look_target,
+                look_target=self.standing_guest_look_target(
+                    world=world, world_T_guest=world_T_guest
+                ),
                 conversation=lambda: self.voice.say(
                     sentence=GuidingSentence.NO_SEAT_LEFT
                 ),
             )
             return
         seat = free_seats[0]
-        self.talk_to_guest(
-            world=world,
-            guest_number=guest_number,
-            look_target=look_target,
-            conversation=lambda: self.voice.say(
-                sentence=GuidingSentence.TAKE_SEAT.format(seat=seat.name.lower())
-            ),
+        # The guest may already sit down while the head would still turn to them.
+        self.voice.say(
+            sentence=GuidingSentence.TAKE_SEAT.format(seat=seat.name.lower())
         )
         self.report.record_seating(guest_number=guest_number, seat=seat)
         if self.simulates_guests:

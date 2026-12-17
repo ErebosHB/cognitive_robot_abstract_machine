@@ -13,14 +13,15 @@ for every seat free at the start:
    again only for what it did not catch, never to confirm what it understood.
 3. It drives to the sofa, its head camera looking at the sofa the whole way, scans the
    two seat places for people sitting on them and offers the guest, now standing beside
-   it, the first free one.
+   it, the first free one, without turning its head away from the sofa: the guest may
+   already sit down before the head would reach them.
 4. Once the guest sat down, it introduces the guest and every guest it seated before to
    each other by name and favourite drink, looking at the guest it introduces.
 5. It returns to the door for the next guest.
 
-Whenever the robot talks to a guest, it first looks to where the guest stands and then
-follows the guest's face with its head camera, for at least 3 seconds and until the
-conversation ended. The guests' names and drinks come from a script here: Anna likes
+Whenever the robot talks to a guest, except when it offers a seat, it first looks to
+where the guest stands and then follows the guest's face with its head camera, for at
+least 3 seconds and until the conversation ended. The guests' names and drinks come from a script here: Anna likes
 iced tea, Ben likes milk. The
 [introduce seated guests demo](../hsr_introduce_seated_guests/README.md) also lets you
 answer for them into the microphone.
@@ -203,7 +204,7 @@ see the guest:       LookAtAction(guest)
 talk to the guest:   LookAtAction(guest), FollowFaceAction(guest, 3 s), repeated while the conversation goes on
 guide the guest:     ParkArmsAction, MoveTorsoAction(low), CenterHeadAction, FaceAndLookAtAction(sofa), NavigateAndLookAtAction(drive 1.5 m in front of the sofa, look at the sofa)
 scan:                MoveTorsoAction(low), DetectSeatsAction(each seat), MoveTorsoAction(low)
-offer the seat:      LookAtAction(guest), FollowFaceAction(guest, 3 s), while the robot speaks
+offer the seat:      no run; the robot only speaks, its camera still on the sofa
 ```
 
 The robot scans with its torso low: a higher torso lifts the parked arm into the view
@@ -249,7 +250,7 @@ follow it onto the map.
    such as `--list-devices`, `--device`, `--guest-count` and `--voice loudspeaker`.
 
 Without a microphone, add `--without-microphone`: the robot then asks the guests nothing,
-says before each step what it does and what the guest should do, and introduces the guests
+says what it does and what the guest should do where it has not just said so, and introduces the guests
 to each other as guest 1 and guest 2. No speech model is loaded.
 
 Before the first sentence, the demo waits until RoboKudo has fetched the world with the
