@@ -1,6 +1,7 @@
 """
-The guest guiding demonstration on the real HSR, where the guests are people of any
-height who need time to arrive and to sit down.
+The guest guiding demonstration with guests who are people of any height, perceived by
+RoboKudo: on the real HSR, where they need time to arrive and to sit down, or in the
+recordings of its head camera.
 """
 
 from __future__ import annotations
@@ -65,31 +66,17 @@ class ActionAnnouncement(StrEnum):
     """
 
 
-# %% the demonstration
+# %% guests who are people
 
 
 @dataclass(kw_only=True)
-class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
+class PerceivedGuestGuidingDemonstration(GuestGuidingDemonstration):
     """
-    The real HSR receives the guests at the door and guides them to the sofa with Pumas.
-
-    Before it talks to a guest at the door, it raises its torso and looks for their face,
-    so it also finds the faces of tall guests. Before it introduces the guests to each
-    other, it waits until the guest it offered a seat to sits there.
+    The HSR guides guests who are people, whose faces RoboKudo perceives: it raises its
+    torso to look for each face, turns only its head to the sofa before it drives, and
+    centres its head once every guest is guided.
 
     .. warning:: Needs RoboKudo running the ``guest_guiding`` pipeline, see the README.
-    """
-
-    executor_type: type[PlanExecutor] = PumasPlanExecutor
-    """
-    The executor running the plan, with Pumas driving the base.
-    """
-
-    map_T_scene: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: GuestGuidingDemonstration.laser_map_T_scene
-    )
-    """
-    Where the kitchen lies in the map frame the robot localizes in.
     """
 
     looking_camera_type: type[RobotCamera] | None = HSRBHeadRGBDCamera
@@ -97,20 +84,10 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
     The type of the camera the robot looks with: the one RoboKudo sees with.
     """
 
-    robot_start: HomogeneousTransformationMatrix = field(
-        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
-            x=1.0, yaw=np.pi
-        )
-    )
-    """
-    Where the robot receives the guests, in the frame of the kitchen: 1.6 m from the
-    guest in front of the door, so its head can tilt up to the face of a tall guest.
-    """
-
     turns_before_guiding: bool = False
     """
     As :attr:`GuestGuidingDemonstration.turns_before_guiding`: the head turns to the sofa
-    right after the conversation, and Pumas turns the base as it drives.
+    right after the conversation, and the base turns as it drives.
     """
 
     greeting_torso_state: TorsoState = TorsoState.HIGH
@@ -145,56 +122,19 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
     taller guest's face is in the upper half of the image.
     """
 
-    seating_check_count: int = 4
-    """
-    How often the robot scans the sofa for the guest sitting down before it introduces
-    the guests without having seen them sit.
-    """
-
     announces_actions: bool = False
     """
     Whether the robot says what it does next and what the guest should do meanwhile.
     """
 
-    perception_start_timeout: timedelta = timedelta(seconds=90)
-    """
-    How long RoboKudo may take to answer the first query for seats, for which it fetches
-    the world with the kitchen from Giskard.
-    """
-
-    maximum_guest_count: int = len(SofaSeat)
-    """
-    How many guests the robot receives at most, also if more seats are free.
-    """
-
-    @property
-    def guest_count(self) -> int:
-        """
-        :return: As :attr:`GuestGuidingDemonstration.guest_count`, at most
-            :attr:`maximum_guest_count`.
-        """
-        return min(super().guest_count, self.maximum_guest_count)
-
     def perform_plan(self, *, world: World) -> None:
         """
-        As :meth:`GuestGuidingDemonstration.perform_plan`, after RoboKudo answered a first
-        query for seats, and moving the head into its default position at the end.
-        Otherwise RoboKudo would fetch the world during the first scan of the sofa, which
-        takes longer than the scan waits for an answer.
+        As :meth:`GuestGuidingDemonstration.perform_plan`, moving the head into its
+        default position at the end.
         """
-        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
-        self.create_seat_perception().report_seats(robot)
         super().perform_plan(world=world)
         self.execute_sequence(
             world=world, build_nodes=lambda context: [CenterHeadAction()]
-        )
-
-    def create_seat_perception(self) -> SeatPerception:
-        """
-        :return: What is asked for the seats in view before the first guest is received.
-        """
-        return RoboKudoSeatPerception(
-            ros_node=self.ros_node, answer_timeout=self.perception_start_timeout
         )
 
     def announce(self, *, announcement: ActionAnnouncement) -> None:
@@ -278,6 +218,85 @@ class RealGuestGuidingDemonstration(GuestGuidingDemonstration):
         """
         self.face_height = min(self.face_height, self.nearby_face_height)
         super().guide_guest(world=world, guest_number=guest_number)
+
+
+# %% on the real robot
+
+
+@dataclass(kw_only=True)
+class RealGuestGuidingDemonstration(PerceivedGuestGuidingDemonstration):
+    """
+    The real HSR receives the guests at the door and guides them to the sofa with Pumas,
+    as :class:`PerceivedGuestGuidingDemonstration` does. Before it introduces the guests
+    to each other, it waits until the guest it offered a seat to sits there.
+
+    .. warning:: Needs RoboKudo running the ``guest_guiding`` pipeline, see the README.
+    """
+
+    executor_type: type[PlanExecutor] = PumasPlanExecutor
+    """
+    The executor running the plan, with Pumas driving the base.
+    """
+
+    map_T_scene: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: GuestGuidingDemonstration.laser_map_T_scene
+    )
+    """
+    Where the kitchen lies in the map frame the robot localizes in.
+    """
+
+    robot_start: HomogeneousTransformationMatrix = field(
+        default_factory=lambda: HomogeneousTransformationMatrix.from_xyz_rpy(
+            x=1.0, yaw=np.pi
+        )
+    )
+    """
+    Where the robot receives the guests, in the frame of the kitchen: 1.6 m from the
+    guest in front of the door, so its head can tilt up to the face of a tall guest.
+    """
+
+    seating_check_count: int = 4
+    """
+    How often the robot scans the sofa for the guest sitting down before it introduces
+    the guests without having seen them sit.
+    """
+
+    perception_start_timeout: timedelta = timedelta(seconds=90)
+    """
+    How long RoboKudo may take to answer the first query for seats, for which it fetches
+    the world with the kitchen from Giskard.
+    """
+
+    maximum_guest_count: int = len(SofaSeat)
+    """
+    How many guests the robot receives at most, also if more seats are free.
+    """
+
+    @property
+    def guest_count(self) -> int:
+        """
+        :return: As :attr:`GuestGuidingDemonstration.guest_count`, at most
+            :attr:`maximum_guest_count`.
+        """
+        return min(super().guest_count, self.maximum_guest_count)
+
+    def perform_plan(self, *, world: World) -> None:
+        """
+        As :meth:`PerceivedGuestGuidingDemonstration.perform_plan`, after RoboKudo
+        answered a first query for seats. Otherwise RoboKudo would fetch the world during
+        the first scan of the sofa, which takes longer than the scan waits for an answer.
+        """
+        [robot] = world.get_semantic_annotations_by_type(self.used_robot)
+        self.create_seat_perception().report_seats(robot)
+        super().perform_plan(world=world)
+
+    def create_seat_perception(self) -> SeatPerception:
+        """
+        :return: What is asked for the seats in view before the first guest is received.
+        """
+        return RoboKudoSeatPerception(
+            ros_node=self.ros_node, answer_timeout=self.perception_start_timeout
+        )
 
     def introduce_guests(self, *, world: World) -> None:
         """

@@ -19,14 +19,19 @@ from rclpy.node import Node
 from rclpy.publisher import Publisher
 from rclpy.qos import DurabilityPolicy, HistoryPolicy, QoSProfile
 from rclpy.serialization import deserialize_message
+from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_msgs.msg import TFMessage
+from tf2_ros import Buffer
 
-from coraplex.exceptions import RecordingNotPlaying
+from coraplex.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.plan_transformations import DetectWithRoboKudo
 from coraplex.sofa_demonstrations import SofaDemonstration
 from cramph.context import ContextExtension
+from semantic_digital_twin.adapters.ros.ros2_to_semdt_converters import (
+    TransformToSemDTConverter,
+)
 from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
     HomogeneousTransformationMatrixToRos2Converter,
 )
@@ -35,6 +40,7 @@ from semantic_digital_twin.adapters.ros.world_fetcher import FetchWorldServer
 from semantic_digital_twin.robots.robot_parts import AbstractRobot
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
+from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 
 # %% what the recordings hold
 
@@ -74,10 +80,11 @@ class RecordedTopic(StrEnum):
 
 class RecordedFrame(StrEnum):
     """
-    The tf frames RoboKudo's HSR camera configuration looks the camera pose up between.
+    The tf frames RoboKudo's HSR camera configuration looks the camera pose up between,
+    and the base of the robot that took a recording.
 
-    The recordings place the camera at a made-up pose in ``map``, so their own tf is
-    not replayed.
+    A recording's own tf is not replayed: it places the camera in the map of the real
+    robot, not in the simulated world.
     """
 
     MAP = "map"
@@ -92,15 +99,27 @@ class RecordedFrame(StrEnum):
     the recorded images are stamped with.
     """
 
+    BASE = "base_footprint"
+    """
+    The base of the robot that took a recording, which the recording's own tf connects
+    the camera to, if it holds the robot's frames.
+    """
+
 
 class TransformTopic(StrEnum):
     """
-    The tf topics the replay places the recorded camera frame on.
+    The tf topics a recording holds the robot's frames on and the replay places the
+    recorded camera frame on.
     """
 
     STATIC = "/tf_static"
     """
     The latched transforms, of which a listener keeps the last per frame.
+    """
+
+    DYNAMIC = "/tf"
+    """
+    The transforms that change over time, such as those of the robot's joints.
     """
 
 
@@ -121,6 +140,13 @@ class RecordedCameraMount(Enum):
     what the recording shows keeps its place in the world while the head moves.
     """
 
+    RECORDED_VIEW = auto()
+    """
+    Fixed in the world where the camera was on the base of the robot that took the
+    recording, with the simulated robot's base where it is when the replay starts, so
+    what the recording shows stands where it stood around the real robot.
+    """
+
 
 # %% replaying a recording
 
@@ -128,8 +154,8 @@ class RecordedCameraMount(Enum):
 @dataclass(kw_only=True)
 class RecordingLoop:
     """
-    Publishes the camera topics of one recording again and again, at the pace they were
-    recorded, each message stamped now and with :attr:`RecordedFrame.CAMERA`.
+    Publishes the camera topics of one recording again and again, at the pace the
+    camera took them, each message stamped now and with :attr:`RecordedFrame.CAMERA`.
     """
 
     recording: Path
@@ -185,8 +211,9 @@ class RecordingLoop:
 
     def publish_recording_once(self) -> None:
         """
-        Publish every message of the recorded topics once, as far apart in time as they
-        were recorded.
+        Publish every message of the recorded topics once, as far apart in time as the
+        camera took them, by their header stamps, whenever they were written to the
+        recording.
         """
         reader = rosbag2_py.SequentialReader()
         reader.open(
@@ -194,18 +221,18 @@ class RecordingLoop:
             rosbag2_py.ConverterOptions("", ""),
         )
         reader.set_filter(rosbag2_py.StorageFilter(topics=list(RecordedTopic)))
-        first_recorded_at: int | None = None
+        first_taken_at: int | None = None
         started_at = time.monotonic()
         while reader.has_next() and not self.stopped.is_set():
-            topic_name, data, recorded_at = reader.read_next()
-            if first_recorded_at is None:
-                first_recorded_at = recorded_at
-            self.stopped.wait(
-                (recorded_at - first_recorded_at) / 1e9
-                - (time.monotonic() - started_at)
-            )
+            topic_name, data, _ = reader.read_next()
             topic = RecordedTopic(topic_name)
             message = deserialize_message(data, topic.message_type)
+            taken_at = Time.from_msg(message.header.stamp).nanoseconds
+            if first_taken_at is None:
+                first_taken_at = taken_at
+            self.stopped.wait(
+                (taken_at - first_taken_at) / 1e9 - (time.monotonic() - started_at)
+            )
             message.header.frame_id = RecordedFrame.CAMERA
             message.header.stamp = self.node.get_clock().now().to_msg()
             self.publishers[topic].publish(message)
@@ -344,7 +371,11 @@ class CameraRecordingReplay(CameraRecordingPlayer):
         """
         self.stop_playing()
         self.recorded_camera_placement.publish(
-            TFMessage(transforms=[self.recorded_camera_transform(mount=mount)])
+            TFMessage(
+                transforms=[
+                    self.recorded_camera_transform(mount=mount, recording=recording)
+                ]
+            )
         )
         self.playing = RecordingLoop(
             recording=recording, node=self.node, publishers=self.publishers
@@ -356,13 +387,14 @@ class CameraRecordingReplay(CameraRecordingPlayer):
             raise RecordingNotPlaying(recording=recording, timeout=self.image_timeout)
 
     def recorded_camera_transform(
-        self, *, mount: RecordedCameraMount
+        self, *, mount: RecordedCameraMount, recording: Path
     ) -> TransformStamped:
         """
         :param mount: Where the camera that took the recording is.
+        :param recording: The folder of the ``ros2 bag`` recording.
         :return: The static transform placing the recorded camera frame there: at the
             default camera of :attr:`robot`, or in the root of :attr:`world` where that
-            camera is now.
+            camera is now or where the recorded camera is on the base of :attr:`robot`.
         """
         camera = self.robot.get_default_camera().root
         match mount:
@@ -377,9 +409,53 @@ class CameraRecordingReplay(CameraRecordingPlayer):
                 transform.header.frame_id = self.tf_publisher.frame_names.assign(
                     self.world.root
                 )
+            case RecordedCameraMount.RECORDED_VIEW:
+                transform = HomogeneousTransformationMatrixToRos2Converter.convert(
+                    self.robot.root.global_transform
+                    @ self.recorded_base_T_camera(recording=recording)
+                )
+                transform.header.frame_id = self.tf_publisher.frame_names.assign(
+                    self.world.root
+                )
         transform.header.stamp = self.node.get_clock().now().to_msg()
         transform.child_frame_id = RecordedFrame.CAMERA
         return transform
+
+    def recorded_base_T_camera(
+        self, *, recording: Path
+    ) -> HomogeneousTransformationMatrix:
+        """
+        :param recording: The folder of the ``ros2 bag`` recording.
+        :return: Where the camera was on the base of the robot that took ``recording``,
+            as last stated by the recording's own tf.
+        :raises RecordedCameraNotOnBase: If that tf does not connect the camera to the
+            base.
+        """
+        recorded_tf = Buffer()
+        reader = rosbag2_py.SequentialReader()
+        reader.open(
+            rosbag2_py.StorageOptions(uri=str(recording)),
+            rosbag2_py.ConverterOptions("", ""),
+        )
+        reader.set_filter(rosbag2_py.StorageFilter(topics=list(TransformTopic)))
+        while reader.has_next():
+            topic_name, data, _ = reader.read_next()
+            for transform in deserialize_message(data, TFMessage).transforms:
+                match TransformTopic(topic_name):
+                    case TransformTopic.STATIC:
+                        recorded_tf.set_transform_static(transform, str(recording))
+                    case TransformTopic.DYNAMIC:
+                        recorded_tf.set_transform(transform, str(recording))
+        if not recorded_tf.can_transform(
+            RecordedFrame.BASE, RecordedFrame.CAMERA, Time()
+        ):
+            raise RecordedCameraNotOnBase(recording=recording)
+        return TransformToSemDTConverter.convert(
+            recorded_tf.lookup_transform(
+                RecordedFrame.BASE, RecordedFrame.CAMERA, Time()
+            ).transform,
+            self.world,
+        )
 
     def stop_playing(self) -> None:
         """
