@@ -1,0 +1,5 @@
+# Commits that only move or restructure code; GitHub and `git blame --ignore-revs-file` skip them.
+# Move the guest guiding, camera and voice modules into subpackages
+bd8dcb32de513fb403e8713c0076aeeae9fa9466
+# Inline the methods called only once and drop the comments of the guest guiding code
+52272372bbab1109b713ac7799f41ce753a6dd75
