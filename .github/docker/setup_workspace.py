@@ -1,3 +1,10 @@
+"""
+Sets up the ROS workspace of the CI docker image: installs system packages, clones and
+builds the ROS repositories the tests need.
+"""
+
+from __future__ import annotations
+
 import subprocess
 import os
 import shutil
@@ -335,6 +342,26 @@ def main():
             "https://gitlab.informatik.uni-bremen.de/robokudo/robokudo_msgs.git",
             "ros2_jazzy",
             "robokudo_msgs",
+        ),
+        Repository(
+            "https://github.com/ry0hei-kobayashi/pumas_nav2.git",
+            "ry0hei/jazzy/rc26",
+            "pumas_nav2",
+            # Only pumas_interfaces, whose action coraplex sends its navigation goals to.
+            [
+                "augment_gridmap_online",
+                "hardware_controller",
+                "human_follower",
+                "map_augmenter",
+                "motion_synth",
+                "mvn_pln",
+                "navigation_start",
+                "navigation_tools",
+                "path_planner",
+                "potential_fields",
+                "pumas_nav2",
+                "simple_move",
+            ],
         ),
         Repository(
             "https://github.com/cram2/cram_ros2_packages.git",

@@ -215,7 +215,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `person_size = 0.4 × 0.4 × 0.8` | `sofa_demonstrations.py` | The box a simulated person is shaped as. |
 | `recorded_scanning_distance = 1.8` | `sofa_demonstrations.py` | Puts the camera about 2.15 m from the seat cushions, the distance measured in the depth images of the original recordings. |
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
-| `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; Pumas reports no outcome, so arriving is judged by the distance of the base to the goal position. |
+| `arrival_tolerance = 0.03`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; the base has arrived once Pumas reports it. |
 | `map_T_scene = (0.0, -0.16, yaw -0.006)` | `laser_map_T_scene` in `sofa_demonstrations.py` | Fitted by matching the occupied cells of the laser map `apartment_master1_e57` to the outlines of the kitchen model 0.25 m above the floor. Half of the cells lie within 6 cm of the model, two thirds within 10 cm. The walls at the sofa and the kitchen end fit best; the far end at the bedroom is off by up to about 25 cm, since the room is shorter in the model. |
 | `images_before_start = 30` | `coraplex/src/coraplex/camera_recordings.py` | About one second of images at 30 Hz before the plan starts. |
 | `chair_seat_place_size = 0.5 × 0.5 × 0.5` | `SeatPerceptionTask` | The seat place of a chair added to the world. Estimated, not measured. |
