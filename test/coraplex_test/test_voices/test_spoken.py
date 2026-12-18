@@ -6,9 +6,9 @@ from __future__ import annotations
 
 import pytest
 
-from coraplex.spoken_voice import SpokenVoice
+from coraplex.voices.spoken import SpokenVoice
 
-from ..cramspeech_test.dataset.conversation_stand_ins import VoiceWritingDownSentences
+from ...cramspeech_test.dataset.conversation_stand_ins import VoiceWritingDownSentences
 
 # %% speaking
 

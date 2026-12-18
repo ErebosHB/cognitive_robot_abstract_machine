@@ -24,8 +24,8 @@ from coraplex.plans.executors import (
 )
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
-from coraplex.voice import PrintedVoice, RobotVoice
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
+from coraplex.voices.printed import PrintedVoice, RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix, Pose
 from semantic_digital_twin.adapters.multi_sim import ContactCategories, MujocoGeom
 from semantic_digital_twin.datastructures.definitions import TorsoState

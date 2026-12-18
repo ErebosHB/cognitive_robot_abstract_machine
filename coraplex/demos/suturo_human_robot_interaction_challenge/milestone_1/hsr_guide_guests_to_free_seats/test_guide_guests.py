@@ -15,8 +15,8 @@ def main() -> None:
     welcomed and guided to the left seat place and the sofa is full afterwards.
     """
     try:
-        from coraplex.guest_guiding import GuestGuidingDemonstration
-        from coraplex.guest_introductions import ScriptedHost
+        from coraplex.guest_guiding.demonstration import GuestGuidingDemonstration
+        from coraplex.guest_guiding.introductions import ScriptedHost
         from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 
         host = ScriptedHost()

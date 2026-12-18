@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from coraplex.voice import PrintedVoice
+from coraplex.voices.printed import PrintedVoice
 from cramspeech.human_robot_interaction import LoudspeakerVoice, Voice
 from cramspeech.microphone import Microphone
 

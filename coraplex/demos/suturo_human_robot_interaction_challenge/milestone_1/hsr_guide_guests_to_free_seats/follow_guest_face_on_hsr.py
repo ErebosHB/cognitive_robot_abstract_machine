@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from coraplex.guest_guiding_steps import FaceFollowingStep
+from coraplex.guest_guiding.steps import FaceFollowingStep
 from coraplex.plans.executors import RealRobotPlanExecutor
 
 # %% running it

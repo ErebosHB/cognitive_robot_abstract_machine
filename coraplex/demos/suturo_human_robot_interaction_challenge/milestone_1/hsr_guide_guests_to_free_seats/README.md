@@ -197,8 +197,8 @@ The replay publishes the recorded images stamped with `head_rgbd_sensor_rgb_fram
 frame RoboKudo takes the camera pose from, whatever frame they were recorded with. RoboKudo keeps the faces it remembered in
 `~/.local/share/robokudo/known_faces`: when the same person appears in several
 recordings, it may name them as an earlier guest. The demonstration is
-`RecordedGuestGuidingDemonstration` in `coraplex/src/coraplex/guest_guiding_recordings.py`,
-the replay `CameraRecordingReplay` in `coraplex/src/coraplex/camera_recordings.py`.
+`RecordedGuestGuidingDemonstration` in `coraplex/src/coraplex/guest_guiding/recordings.py`,
+the replay `CameraRecordingReplay` in `coraplex/src/coraplex/cameras/recordings.py`.
 
 ## The plan
 
@@ -221,9 +221,9 @@ where its box is; following it is `FollowFaceAction` in
 `coraplex/src/coraplex/robot_plans/actions/core/misc.py`.
 
 The demonstration is `GuestGuidingDemonstration` in
-`coraplex/src/coraplex/guest_guiding.py`; the scene, the drives and the scan are shared
+`coraplex/src/coraplex/guest_guiding/demonstration.py`; the scene, the drives and the scan are shared
 with the milestone 0 demos and the look-at-sofa demo, in
-`coraplex/src/coraplex/sofa_demonstrations.py`.
+`coraplex/src/coraplex/guest_guiding/sofa.py`.
 
 ## On the real robot
 
@@ -294,10 +294,10 @@ of these. Each does exactly what the whole demo does in that step:
   microphone options. `--voice robot` speaks with the HSR's speaker instead.
 
 `SofaScanningStep` and `FaceFollowingStep` are in
-`coraplex/src/coraplex/guest_guiding_steps.py`.
+`coraplex/src/coraplex/guest_guiding/steps.py`.
 
 Differences from the simulation with boxes, most of them in
-`coraplex/src/coraplex/guest_guiding_on_robot.py`: `PerceivedGuestGuidingDemonstration`
+`coraplex/src/coraplex/guest_guiding/real_robot.py`: `PerceivedGuestGuidingDemonstration`
 holds what the simulation with recordings shares, receiving and guiding guests who are
 people, and `RealGuestGuidingDemonstration` adds Pumas, the map and the wait for a guest
 to sit down:

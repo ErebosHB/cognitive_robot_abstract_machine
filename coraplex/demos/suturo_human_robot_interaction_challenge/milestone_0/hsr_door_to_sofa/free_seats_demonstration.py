@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration, FreeSeatSentence
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration, FreeSeatSentence
 from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat

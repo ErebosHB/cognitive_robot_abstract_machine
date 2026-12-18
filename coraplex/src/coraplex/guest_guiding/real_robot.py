@@ -12,7 +12,10 @@ from enum import StrEnum
 
 import numpy as np
 
-from coraplex.guest_guiding import GuestGuidingDemonstration, GuestGuidingView
+from coraplex.guest_guiding.demonstration import (
+    GuestGuidingDemonstration,
+    GuestGuidingView,
+)
 from coraplex.perception import (
     FacePerception,
     RoboKudoFacePerception,

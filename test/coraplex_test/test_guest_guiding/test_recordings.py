@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from coraplex.camera_recordings import CameraRecordingPlayer, RecordedCameraMount
-from coraplex.guest_guiding import GuestGuidingDemonstration
-from coraplex.guest_guiding_recordings import (
+from coraplex.cameras.recordings import CameraRecordingPlayer, RecordedCameraMount
+from coraplex.guest_guiding.demonstration import GuestGuidingDemonstration
+from coraplex.guest_guiding.recordings import (
     GuestRecordings,
     RecordedGuestGuidingDemonstration,
 )
@@ -32,8 +32,8 @@ from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Human
 
 from .sofa_run_recording import RunRecording
-from .test_guest_guiding import RecordingVoice, requires_hsr
-from .test_guest_guiding_on_robot import FaceSeenOnLook
+from .test_demonstration import RecordingVoice, requires_hsr
+from .test_real_robot import FaceSeenOnLook
 
 # %% mimics
 

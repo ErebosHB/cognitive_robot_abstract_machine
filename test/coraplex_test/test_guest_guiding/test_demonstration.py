@@ -14,7 +14,7 @@ import numpy as np
 import pytest
 
 from coraplex.exceptions import NoScriptedGuestLeft, TooFewGuestLooks
-from coraplex.guest_guiding import (
+from coraplex.guest_guiding.demonstration import (
     GuestGuidingDemonstration,
     GuestName,
     GuidingReport,
@@ -35,7 +35,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveTorsoAction,
     ParkArmsAction,
 )
-from coraplex.voice import RobotVoice
+from coraplex.voices.printed import RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName

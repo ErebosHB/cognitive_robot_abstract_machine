@@ -70,7 +70,7 @@ before or after. To watch the robot drive, use `find_free_seats_in_mujoco.py`.
 
 The recordings are **not part of the repository**, and the ones the results below come
 from exist only on the computer they were made on. Bring your own: a `ros2 bag` folder
-of the HSR's head camera with these topics, as `RecordedTopic` in `coraplex/src/coraplex/camera_recordings.py`
+of the HSR's head camera with these topics, as `RecordedTopic` in `coraplex/src/coraplex/cameras/recordings.py`
 lists them:
 
 | Topic | Content |
@@ -171,10 +171,10 @@ up with the `map` frame of `apartment_master1_e57`: the kitchen is placed in it 
 | File | Role |
 |---|---|
 | `free_seats_demonstration.py` | What every run shares: `OneLookDoorToSofaDemonstration`, and `main`, which runs a demonstration and prints the free seats. |
-| `coraplex/src/coraplex/sofa_demonstrations.py` | What all sofa demos share: the scene, the drive around the furniture, the physics settings, and `DoorToSofaDemonstration`, which seats the people and scans the sofa. |
+| `coraplex/src/coraplex/guest_guiding/sofa.py` | What all sofa demos share: the scene, the drive around the furniture, the physics settings, and `DoorToSofaDemonstration`, which seats the people and scans the sofa. |
 | `find_free_seats_in_rviz.py` | Kinematic run, published for RViz. |
 | `find_free_seats_in_mujoco.py` | Physics run in MuJoCo. |
-| `find_free_seats_in_recording.py` | Run on a recording of the head camera, replayed by `coraplex/src/coraplex/camera_recordings.py`. |
+| `find_free_seats_in_recording.py` | Run on a recording of the head camera, replayed by `coraplex/src/coraplex/cameras/recordings.py`. |
 | `find_free_seats_on_hsr.py` | Real robot, driven by Pumas. |
 | `test_find_free_seats.py` | The check CI runs, see `.github/workflows/examples_and_demos.yml`. |
 
@@ -217,7 +217,7 @@ afterwards, and the demo names the free seat places of the sofa.
 | `scanning_torso_state = LOW` | `free_seats_demonstration.py` | Not measured; the camera height of the original recordings is unknown. |
 | `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | See the Pumas navigation demo's README; Pumas reports no outcome, so arriving is judged by the distance of the base to the goal position. |
 | `map_T_scene = (0.0, -0.16, yaw -0.006)` | `laser_map_T_scene` in `sofa_demonstrations.py` | Fitted by matching the occupied cells of the laser map `apartment_master1_e57` to the outlines of the kitchen model 0.25 m above the floor. Half of the cells lie within 6 cm of the model, two thirds within 10 cm. The walls at the sofa and the kitchen end fit best; the far end at the bedroom is off by up to about 25 cm, since the room is shorter in the model. |
-| `images_before_start = 30` | `coraplex/src/coraplex/camera_recordings.py` | About one second of images at 30 Hz before the plan starts. |
+| `images_before_start = 30` | `coraplex/src/coraplex/cameras/recordings.py` | About one second of images at 30 Hz before the plan starts. |
 | `chair_seat_place_size = 0.5 × 0.5 × 0.5` | `SeatPerceptionTask` | The seat place of a chair added to the world. Estimated, not measured. |
 | `chair_matching_distance = 0.5` | `SeatPerceptionTask` | How close a detected chair must be to a chair of the world to be that chair. Estimated. |
 

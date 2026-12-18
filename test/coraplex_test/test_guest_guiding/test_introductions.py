@@ -12,9 +12,9 @@ import pytest
 from typing_extensions import TYPE_CHECKING
 
 from coraplex.exceptions import NoScriptedGuestLeft
-from coraplex.guest_guiding import GuestName, GuidingSentence
+from coraplex.guest_guiding.demonstration import GuestName, GuidingSentence
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
-from coraplex.guest_introductions import ListeningHost, ScriptedHost
+from coraplex.guest_guiding.introductions import ListeningHost, ScriptedHost
 from cramspeech.human_robot_interaction import (
     Conversation,
     Guest,
@@ -25,14 +25,14 @@ from cramspeech.inference.introduction_model import IntroductionModel
 from semantic_digital_twin.adapters.multi_sim import SimulatedPerception
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 
-from ..cramspeech_test.dataset.conversation_stand_ins import (
+from ...cramspeech_test.dataset.conversation_stand_ins import (
     RecognizerHearingScriptedTurns,
     VoiceWritingDownSentences,
 )
-from ..cramspeech_test.dataset.language_model_stand_ins import (
+from ...cramspeech_test.dataset.language_model_stand_ins import (
     LanguageModelWritingTextsInTurn,
 )
-from .test_guest_guiding import (
+from .test_demonstration import (
     RecordingGuidingDemonstration,
     RecordingVoice,
     requires_hsr,

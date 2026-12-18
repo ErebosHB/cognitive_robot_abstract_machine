@@ -10,9 +10,9 @@ RoboKudo's ``guest_guiding`` pipeline as the README describes, put the robot abo
 
 from __future__ import annotations
 
-from coraplex.guest_guiding_steps import SofaScanningStep
+from coraplex.guest_guiding.steps import SofaScanningStep
 from coraplex.plans.executors import RealRobotPlanExecutor
-from coraplex.spoken_voice import SpokenVoice
+from coraplex.voices.spoken import SpokenVoice
 
 # %% running it
 

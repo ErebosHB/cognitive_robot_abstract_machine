@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 
 from typing_extensions import Callable
 
-from coraplex.sofa_demonstrations import SofaDemonstration
+from coraplex.guest_guiding.sofa import SofaDemonstration
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
 from cramph.statechart import Statechart

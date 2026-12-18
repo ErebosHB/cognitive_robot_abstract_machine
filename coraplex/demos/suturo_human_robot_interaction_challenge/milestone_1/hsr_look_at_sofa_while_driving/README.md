@@ -28,7 +28,7 @@ NavigateAndLookAtAction(
 ```
 
 The scene, the drive and the physics settings are shared with the milestone 0 demos, in
-`coraplex/src/coraplex/sofa_demonstrations.py`.
+`coraplex/src/coraplex/guest_guiding/sofa.py`.
 
 | Measured in MuJoCo, without a viewer | |
 |---|---|

@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from coraplex.plans.executors import ForwardDrivingPlanExecutor, PlanExecutor
-from coraplex.sofa_demonstrations import SofaDemonstration
+from coraplex.guest_guiding.sofa import SofaDemonstration
 from cramph.context import StatechartContext
 from cramph.statechart import Statechart
 

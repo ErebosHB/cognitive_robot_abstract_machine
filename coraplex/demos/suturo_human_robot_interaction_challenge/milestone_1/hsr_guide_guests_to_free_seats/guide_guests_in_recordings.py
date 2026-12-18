@@ -12,12 +12,12 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from coraplex.guest_guiding_recordings import (
+from coraplex.guest_guiding.recordings import (
     GuestRecordings,
     RecordedGuestGuidingDemonstration,
 )
-from coraplex.guest_introductions import ScriptedHost
-from coraplex.spoken_voice import SpokenVoice
+from coraplex.guest_guiding.introductions import ScriptedHost
+from coraplex.voices.spoken import SpokenVoice
 
 # %% running it
 

@@ -8,12 +8,12 @@ from dataclasses import dataclass, field
 
 import pytest
 
-from coraplex.guest_guiding import GuidingSentence
-from coraplex.guest_guiding_on_robot import (
+from coraplex.guest_guiding.demonstration import GuidingSentence
+from coraplex.guest_guiding.real_robot import (
     ActionAnnouncement,
     RealGuestGuidingDemonstration,
 )
-from coraplex.guest_introductions import (
+from coraplex.guest_guiding.introductions import (
     AnnouncementSentence,
     AnnouncingHost,
     ScriptedHost,
@@ -42,7 +42,7 @@ from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.connections import FixedConnection
 
 from .sofa_run_recording import RunRecording
-from .test_guest_guiding import RecordingVoice, requires_hsr, seat_name
+from .test_demonstration import RecordingVoice, requires_hsr, seat_name
 
 # %% mimics
 

@@ -13,8 +13,8 @@ from threading import Lock
 import numpy as np
 import pytest
 
-from coraplex import camera_view
-from coraplex.camera_view import CameraImage, ImageMark, ImageWindow, MarkColor
+from coraplex.cameras import view as camera_view
+from coraplex.cameras.view import CameraImage, ImageMark, ImageWindow, MarkColor
 from krrood.patterns.called_positionally import called_positionally
 from physics_simulators.mujoco_simulator import RGBDFrame
 from semantic_digital_twin.datastructures.camera_model import PinholeCameraModel

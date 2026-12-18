@@ -27,7 +27,7 @@ from tf2_ros import Buffer
 from coraplex.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.plan_transformations import DetectWithRoboKudo
-from coraplex.sofa_demonstrations import SofaDemonstration
+from coraplex.guest_guiding.sofa import SofaDemonstration
 from cramph.context import ContextExtension
 from semantic_digital_twin.adapters.ros.ros2_to_semdt_converters import (
     TransformToSemDTConverter,

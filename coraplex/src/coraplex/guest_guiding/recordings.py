@@ -9,15 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from coraplex.camera_recordings import (
+from coraplex.cameras.recordings import (
     RecordedSofaDemonstration,
     RecordedCameraMount,
 )
-from coraplex.guest_guiding import GuestGuidingView
-from coraplex.guest_guiding_on_robot import PerceivedGuestGuidingDemonstration
+from coraplex.guest_guiding.demonstration import GuestGuidingView
+from coraplex.guest_guiding.real_robot import PerceivedGuestGuidingDemonstration
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
 from semantic_digital_twin.world import World
 
 # %% the recordings of one guest
@@ -80,7 +80,7 @@ class RecordedGuestGuidingDemonstration(
     @property
     def simulates_guests(self) -> bool:
         """
-        Differs from :attr:`~coraplex.guest_guiding.GuestGuidingDemonstration.simulates_guests` in never
+        Differs from :attr:`~coraplex.guest_guiding.demonstration.GuestGuidingDemonstration.simulates_guests` in never
         simulating the guests: they are the people in the recordings.
         """
         return False
@@ -89,7 +89,7 @@ class RecordedGuestGuidingDemonstration(
     def guest_count(self) -> int:
         """
         Differs from
-        :attr:`~coraplex.guest_guiding.GuestGuidingDemonstration.guest_count` in one
+        :attr:`~coraplex.guest_guiding.demonstration.GuestGuidingDemonstration.guest_count` in one
         guest for each of the :attr:`guest_recordings`.
         """
         return len(self.guest_recordings)

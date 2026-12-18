@@ -9,7 +9,7 @@ from datetime import timedelta
 
 import pytest
 
-from coraplex.guest_guiding_steps import FaceFollowingStep, SofaScanningStep
+from coraplex.guest_guiding.steps import FaceFollowingStep, SofaScanningStep
 from coraplex.robot_plans.actions.core.misc import DetectSeatsAction, FollowFaceAction
 from coraplex.robot_plans.actions.core.navigation import (
     LookAtAction,
@@ -19,11 +19,11 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveTorsoAction,
     ParkArmsAction,
 )
-from coraplex.sofa_demonstrations import FreeSeatSentence
+from coraplex.guest_guiding.sofa import FreeSeatSentence
 from semantic_digital_twin.predefined_maps.sofa_seats import SofaSeat
 
 from .sofa_run_recording import RunRecording
-from .test_guest_guiding import RecordingVoice, requires_hsr
+from .test_demonstration import RecordingVoice, requires_hsr
 
 # %% mimics
 

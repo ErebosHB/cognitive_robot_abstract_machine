@@ -23,9 +23,9 @@ from pathlib import Path
 
 from rclpy.context import Context
 
-from coraplex.guest_guiding_on_robot import RealGuestGuidingDemonstration
-from coraplex.guest_introductions import AnnouncingHost, ListeningHost
-from coraplex.spoken_voice import SpokenVoice
+from coraplex.guest_guiding.real_robot import RealGuestGuidingDemonstration
+from coraplex.guest_guiding.introductions import AnnouncingHost, ListeningHost
+from coraplex.voices.spoken import SpokenVoice
 from cramspeech.human_robot_interaction import HumanRobotInteraction
 from cramspeech.microphone import Microphone
 

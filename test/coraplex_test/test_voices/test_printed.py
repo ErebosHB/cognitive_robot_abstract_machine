@@ -6,9 +6,13 @@ from __future__ import annotations
 
 import pytest
 
-from coraplex import voice
+from coraplex.voices import printed as voice
 from coraplex.exceptions import SpeechDispatcherMissing
-from coraplex.voice import PrintedVoice, SpeechDispatcherCommand, SpeechDispatcherVoice
+from coraplex.voices.printed import (
+    PrintedVoice,
+    SpeechDispatcherCommand,
+    SpeechDispatcherVoice,
+)
 
 # %% printing
 

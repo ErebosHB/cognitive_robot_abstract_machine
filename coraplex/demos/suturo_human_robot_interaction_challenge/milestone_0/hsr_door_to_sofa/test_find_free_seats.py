@@ -21,7 +21,7 @@ def main() -> None:
             KinematicallySimulatedPlanExecutor,
             ForwardDrivingPlanExecutor,
         )
-        from coraplex.sofa_demonstrations import (
+        from coraplex.guest_guiding.sofa import (
             DoorToSofaDemonstration,
             FreeSeatSentence,
         )
