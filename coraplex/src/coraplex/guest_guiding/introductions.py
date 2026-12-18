@@ -9,7 +9,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from enum import StrEnum
 
-from coraplex.exceptions import NoScriptedGuestLeft
+from coraplex.guest_guiding.exceptions import NoScriptedGuestLeft
 from coraplex.guest_guiding.demonstration import GuestHost, SpokenIntroduction
 from coraplex.voices.printed import PrintedVoice, RobotVoice
 from cramspeech.human_robot_interaction import (

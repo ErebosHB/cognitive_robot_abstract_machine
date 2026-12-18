@@ -19,73 +19,66 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from enum import StrEnum
 from pathlib import Path
 
 from rclpy.context import Context
 
-from coraplex.guest_guiding.real_robot import RealGuestGuidingDemonstration
 from coraplex.guest_guiding.introductions import AnnouncingHost, ListeningHost
+from coraplex.guest_guiding.real_robot import RealGuestGuidingDemonstration
 from coraplex.voices.spoken import SpokenVoice
 from cramspeech.human_robot_interaction import HumanRobotInteraction
 from cramspeech.microphone import Microphone
 
-REPOSITORY = Path(__file__).resolve().parents[5]
-"""
-The root of the repository.
-"""
-
-# The voice of the robot is part of the cramspeech demo, not of its library.
-sys.path.insert(0, str(REPOSITORY / "cramspeech/demo/human_robot_interaction"))
+sys.path.insert(
+    0,
+    str(
+        Path(__file__).resolve().parents[5] / "cramspeech/demo/human_robot_interaction"
+    ),
+)
 from demo import HumanRobotInteractionDemo  # noqa: E402
 
-WITHOUT_MICROPHONE = "--without-microphone"
-"""
-The option to run without listening to the guests.
-"""
+
+# %% options
 
 
-def demonstration_of(
-    *, settings: HumanRobotInteractionDemo, context: Context, listens: bool
-) -> RealGuestGuidingDemonstration:
+class GuideGuestsOption(StrEnum):
     """
-    :param settings: How the robot talks, and how many guests it receives.
-    :param context: The initialized ROS context the robot's voice joins.
-    :param listens: Whether the robot asks the guests for their name and favourite
-        drink. Otherwise it announces what it does, and no speech model is loaded.
-    :return: The demonstration, ready to run.
+    The options of this demo besides those of :class:`HumanRobotInteractionDemo`.
     """
-    if not listens:
-        return RealGuestGuidingDemonstration(
-            voice=SpokenVoice(
-                speech=settings.voice(context=context, microphone=Microphone())
-            ),
-            host=AnnouncingHost(),
-            announces_actions=True,
-            maximum_guest_count=settings.guest_count,
-        )
-    interaction = settings.human_robot_interaction(context=context)
-    return RealGuestGuidingDemonstration(
-        voice=SpokenVoice(speech=interaction.conversation.voice),
-        host=ListeningHost(interaction=interaction),
-        maximum_guest_count=settings.guest_count,
-    )
+
+    WITHOUT_MICROPHONE = "--without-microphone"
+    """
+    Asks the guests nothing, so no speech model is loaded, and announces instead what the
+    robot does.
+    """
 
 
 # %% running it
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(add_help=False, allow_abbrev=False)
-    parser.add_argument(WITHOUT_MICROPHONE, action="store_true")
+    parser.add_argument(GuideGuestsOption.WITHOUT_MICROPHONE, action="store_true")
     options, speech_arguments = parser.parse_known_args()
-    # Shows what the robot heard and understood on each try.
     logging.basicConfig()
     logging.getLogger(HumanRobotInteraction.__module__).setLevel(logging.INFO)
     settings = HumanRobotInteractionDemo.from_arguments(arguments=speech_arguments)
     with Context() as context:
-        demonstration = demonstration_of(
-            settings=settings,
-            context=context,
-            listens=not options.without_microphone,
-        )
+        if options.without_microphone:
+            demonstration = RealGuestGuidingDemonstration(
+                voice=SpokenVoice(
+                    speech=settings.voice(context=context, microphone=Microphone())
+                ),
+                host=AnnouncingHost(),
+                announces_actions=True,
+                maximum_guest_count=settings.guest_count,
+            )
+        else:
+            interaction = settings.human_robot_interaction(context=context)
+            demonstration = RealGuestGuidingDemonstration(
+                voice=SpokenVoice(speech=interaction.conversation.voice),
+                host=ListeningHost(interaction=interaction),
+                maximum_guest_count=settings.guest_count,
+            )
         demonstration.run()
         print(demonstration.report.to_text(), flush=True)

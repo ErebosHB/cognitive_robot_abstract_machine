@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 from typing_extensions import TYPE_CHECKING
 
-from coraplex.exceptions import NoScriptedGuestLeft
+from coraplex.guest_guiding.exceptions import NoScriptedGuestLeft
 from coraplex.guest_guiding.demonstration import GuestName, GuidingSentence
 from coraplex.robot_plans.actions.core.misc import FollowFaceAction
 from coraplex.guest_guiding.introductions import ListeningHost, ScriptedHost

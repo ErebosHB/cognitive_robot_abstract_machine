@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 import pytest
 
-from coraplex.guest_guiding import sofa as sofa_demonstrations
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
@@ -21,7 +20,6 @@ from coraplex.guest_guiding.sofa import SofaDemonstration, SofaScanningDemonstra
 from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
-from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa

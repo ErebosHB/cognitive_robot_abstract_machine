@@ -111,9 +111,9 @@ class RecordedGuestGuidingDemonstration(
         self, *, world: World, view: GuestGuidingView, guest_number: int
     ) -> None:
         """
-        At the sofa, lower the torso, look at the middle of the seat places, as the
-        recordings of the sofa do, and play the guest's sofa recording from where the
-        head camera is then; then as
+        At the sofa, lower the torso, look with the default camera at the middle of the
+        seat places, as the recordings of the sofa do, and play the guest's sofa
+        recording from where the head camera is then; then as
         :meth:`PerceivedGuestGuidingDemonstration.begin_viewing`.
 
         The door recording already plays since :meth:`receive_guest`.
@@ -123,8 +123,6 @@ class RecordedGuestGuidingDemonstration(
                 world=world,
                 build_nodes=lambda context: [
                     MoveTorsoAction(torso_state=self.scanning_torso_state),
-                    # The sofa recordings line up with the seat places when the
-                    # default camera, not the one that looks at guests, aims there.
                     LookAtAction(look_target=self.seat_middle_look_target(world=world)),
                 ],
             )

@@ -25,7 +25,7 @@ from coraplex.cameras.recordings import (
     RecordingLoop,
     TransformTopic,
 )
-from coraplex.exceptions import RecordedCameraNotOnBase
+from coraplex.cameras.exceptions import RecordedCameraNotOnBase
 from coraplex.guest_guiding.recordings import (
     GuestRecordings,
     RecordedGuestGuidingDemonstration,

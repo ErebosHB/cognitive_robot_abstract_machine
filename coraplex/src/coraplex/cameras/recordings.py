@@ -24,7 +24,7 @@ from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer
 
-from coraplex.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
+from coraplex.cameras.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.plan_transformations import DetectWithRoboKudo
 from coraplex.guest_guiding.sofa import SofaDemonstration

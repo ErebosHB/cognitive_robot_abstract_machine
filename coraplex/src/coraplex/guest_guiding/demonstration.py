@@ -16,7 +16,7 @@ from enum import Enum, StrEnum, auto
 import numpy as np
 from typing_extensions import Callable
 
-from coraplex.exceptions import TooFewGuestLooks
+from coraplex.guest_guiding.exceptions import TooFewGuestLooks
 from coraplex.plans.executors import (
     ForwardDrivingPlanExecutor,
     PlanExecutor,
@@ -519,7 +519,9 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
     def populate_scene(self, *, world: World) -> None:
         """
         As :meth:`DoorToSofaDemonstration.populate_scene`, with a queue of
-        :attr:`guest_count` guests at the door if :attr:`simulates_guests`.
+        :attr:`guest_count` guests at the door if :attr:`simulates_guests`: each a box of
+        :attr:`person_size` in the color of its look, that can be moved, and that the
+        physics neither lets fall nor pushes away.
 
         :raises TooFewGuestLooks: When :attr:`guest_looks` has no look for every
             simulated guest.
@@ -532,7 +534,26 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 guest_count=self.guest_count, look_count=len(self.guest_looks)
             )
         for number in range(1, self.guest_count + 1):
-            self.spawn_guest(world=world, number=number)
+            name = GuestName.NUMBERED.format(number=number)
+            guest = Human.get_annotation_specification(
+                name,
+                BodySpecification.box(
+                    name,
+                    self.person_size,
+                    self.guest_looks[number - 1].color,
+                    connection_specification=Connection6DoFSpecification(),
+                ),
+            ).spawn(
+                world, parent_T_self=self.queue_place(world=world, index=number - 1)
+            )
+            guest.root.add_simulator_property(GravityCompensation(fraction=1.0))
+            for shape in guest.root.collision:
+                shape.add_simulator_property(
+                    MujocoGeom(
+                        contact_type=ContactCategories.NONE,
+                        contact_affinity=ContactCategories.NONE,
+                    )
+                )
 
     def perform_plan(self, *, world: World) -> None:
         """
@@ -687,7 +708,6 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
             )
             return
         seat = free_seats[0]
-        # The guest may already sit down while the head would still turn to them.
         self.voice.say(
             sentence=GuidingSentence.TAKE_SEAT.format(seat=seat.name.lower())
         )
@@ -748,6 +768,7 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         :param conversation: What the robot says to the guest and hears from them.
         :param meets_guest: Whether the robot meets the guest, remembering their face
             while it first follows it.
+        :raises Exception: Whatever ``conversation`` raises, once it ended.
         """
         with ThreadPoolExecutor(max_workers=1) as speaker:
             talking = speaker.submit(conversation)
@@ -773,7 +794,6 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                         self.follow_guest_face(world=world, guest_number=guest_number)
                     ],
                 )
-            # Reading the result raises what the conversation raised.
             talking.result()
 
     def follow_guest_face(
@@ -783,24 +803,18 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
         :param world: The world holding the robot and its cameras.
         :param guest_number: Which guest the robot talks to, counted from one.
         :param remembers_face: Whether the face in view is remembered as the guest's.
-        :return: Following the face of the guest for :attr:`guest_following_duration`.
-        """
-        return FollowFaceAction(
-            person_name=self.face_name(guest_number=guest_number),
-            duration=self.guest_following_duration,
-            remembers_face=remembers_face,
-            camera=self.face_following_camera(world=world),
-        )
-
-    def face_following_camera(self, *, world: World) -> RobotCamera:
-        """
-        :param world: The world holding the robot.
-        :return: The camera of :attr:`face_following_camera_type` in ``world``.
+        :return: Following the face of the guest for :attr:`guest_following_duration`
+            with the camera of :attr:`face_following_camera_type`.
         """
         [camera] = world.get_semantic_annotations_by_type(
             self.face_following_camera_type
         )
-        return camera
+        return FollowFaceAction(
+            person_name=self.face_name(guest_number=guest_number),
+            duration=self.guest_following_duration,
+            remembers_face=remembers_face,
+            camera=camera,
+        )
 
     def face_name(self, *, guest_number: int) -> str:
         """
@@ -843,33 +857,6 @@ class GuestGuidingDemonstration(DoorToSofaDemonstration):
                 world=world, index=number - guest_number - 1
             )
             number += 1
-
-    def spawn_guest(self, *, world: World, number: int) -> None:
-        """
-        Let a guest stand at its place in the queue, as a box of :attr:`person_size` in
-        the color of its look, that can be moved, and that the physics neither lets fall
-        nor pushes away.
-
-        :param number: Which guest it is, counted from one at the head of the queue.
-        """
-        name = GuestName.NUMBERED.format(number=number)
-        guest = Human.get_annotation_specification(
-            name,
-            BodySpecification.box(
-                name,
-                self.person_size,
-                self.guest_looks[number - 1].color,
-                connection_specification=Connection6DoFSpecification(),
-            ),
-        ).spawn(world, parent_T_self=self.queue_place(world=world, index=number - 1))
-        guest.root.add_simulator_property(GravityCompensation(fraction=1.0))
-        for shape in guest.root.collision:
-            shape.add_simulator_property(
-                MujocoGeom(
-                    contact_type=ContactCategories.NONE,
-                    contact_affinity=ContactCategories.NONE,
-                )
-            )
 
     def queue_place(
         self, *, world: World, index: int

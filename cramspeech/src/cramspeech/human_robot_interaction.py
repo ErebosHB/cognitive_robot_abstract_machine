@@ -251,8 +251,10 @@ class HumanRobotInteraction:
 
     def welcome_guests(self) -> None:
         """
-        Meet :attr:`guest_count` guests: greet each, tell each about the guests who came
-        before, and wait for the next guest to say something before greeting them.
+        Meet :attr:`guest_count` guests: greet each, answer them, tell each about the
+        guests who came before in order of arrival, say that the robot waits while more
+        guests are expected, and wait for the next guest to say something before
+        greeting them.
 
         :raises GuestNotUnderstood: When a guest does not tell their name and favourite
             drink within :attr:`question_count` questions.
@@ -262,12 +264,20 @@ class HumanRobotInteraction:
             if self.guests:
                 self.conversation.hear_answer(timeout=inf)
             guest = self.meet_guest()
-            self.conversation.say(sentences=self.welcome_sentences(new_guest=guest))
+            sentences = [guest.reply_sentence()]
+            sentences.extend(
+                earlier_guest.introduction_sentence(listener=guest)
+                for earlier_guest in self.guests
+            )
+            if len(self.guests) + 1 < self.guest_count:
+                sentences.append(InteractionSentence.WAITING_FOR_NEXT_GUEST)
+            self.conversation.say(sentences=sentences)
             self.guests.append(guest)
 
     def meet_guest(self) -> Guest:
         """
-        Greet a guest and ask until the guest has told their name and favourite drink.
+        Greet a guest and ask until the guest has told their name and favourite drink,
+        each time only for what they have not told yet, the name first.
 
         :return: The guest with the name and favourite drink they told.
         :raises GuestNotUnderstood: When the guest has not told both within
@@ -300,38 +310,14 @@ class HumanRobotInteraction:
                 return Guest(
                     name=introduction.name, favourite_drink=introduction.favourite_drink
                 )
-            question = self.follow_up_question(introduction=introduction)
+            missing_details = introduction.missing_details
+            if len(missing_details) == len(GuestDetail):
+                question = InteractionSentence.NOTHING_UNDERSTOOD
+            elif GuestDetail.NAME in missing_details:
+                question = InteractionSentence.NAME_MISSING
+            else:
+                question = InteractionSentence.FAVOURITE_DRINK_MISSING
         raise GuestNotUnderstood(
             missing_details=introduction.missing_details,
             question_count=self.question_count,
         )
-
-    def follow_up_question(
-        self, *, introduction: GuestIntroduction
-    ) -> InteractionSentence:
-        """
-        :param introduction: What the guest has told so far, with a detail missing.
-        :return: The question for what the guest has not told yet, the name first.
-        """
-        missing_details = introduction.missing_details
-        if len(missing_details) == len(GuestDetail):
-            return InteractionSentence.NOTHING_UNDERSTOOD
-        if GuestDetail.NAME in missing_details:
-            return InteractionSentence.NAME_MISSING
-        return InteractionSentence.FAVOURITE_DRINK_MISSING
-
-    def welcome_sentences(self, *, new_guest: Guest) -> list[str]:
-        """
-        :param new_guest: The guest who just told their name and favourite drink, not
-            yet in :attr:`guests`.
-        :return: The reply to *new_guest*, one introduction per guest met before in
-            order of arrival, and, while more guests are expected, that the robot waits.
-        """
-        sentences = [new_guest.reply_sentence()]
-        sentences.extend(
-            earlier_guest.introduction_sentence(listener=new_guest)
-            for earlier_guest in self.guests
-        )
-        if len(self.guests) + 1 < self.guest_count:
-            sentences.append(InteractionSentence.WAITING_FOR_NEXT_GUEST)
-        return sentences

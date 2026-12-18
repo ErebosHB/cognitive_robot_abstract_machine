@@ -13,7 +13,7 @@ from threading import Lock
 import numpy as np
 import pytest
 
-from coraplex.cameras import view as camera_view
+from coraplex.cameras import view
 from coraplex.cameras.view import CameraImage, ImageMark, ImageWindow, MarkColor
 from krrood.patterns.called_positionally import called_positionally
 from physics_simulators.mujoco_simulator import RGBDFrame
@@ -205,9 +205,9 @@ def window_calls(monkeypatch: pytest.MonkeyPatch) -> WindowCallRecording:
     :return: The recording that the OpenCV window calls of the camera view go to.
     """
     recording = WindowCallRecording()
-    monkeypatch.setattr(camera_view.cv2, "imshow", recording.show_image)
-    monkeypatch.setattr(camera_view.cv2, "waitKey", recording.wait_for_key)
-    monkeypatch.setattr(camera_view.cv2, "destroyWindow", recording.destroy_window)
+    monkeypatch.setattr(view.cv2, "imshow", recording.show_image)
+    monkeypatch.setattr(view.cv2, "waitKey", recording.wait_for_key)
+    monkeypatch.setattr(view.cv2, "destroyWindow", recording.destroy_window)
     return recording
 
 
