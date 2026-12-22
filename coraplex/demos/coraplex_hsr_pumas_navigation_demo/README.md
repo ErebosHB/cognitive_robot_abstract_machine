@@ -8,6 +8,7 @@ the base. The plan of this demo is made of ordinary `NavigateAction`s, which
 |---|---|---|
 | `demo.py` | kinematic simulation of `KitchenEnvironment` | Giskard |
 | `real_demo.py` | real HSR on the laser map `apartment_master1_e57` | the lab's Pumas navigation |
+| `monitor_base_motion.py` | next to `real_demo.py`, in its own terminal | nobody: it only watches the base |
 
 ## The navigation action
 
@@ -49,6 +50,22 @@ map.
    fresh, so it holds no kitchen from an earlier run.
 3. Run `$PY real_demo.py` from this folder.
 
+### Measuring a run
+
+`monitor_base_motion.py` reads the pose of the base from tf while `real_demo.py` drives
+it, and reports how it arrived at the demo's goal and turned there:
+
+- within 1 m of the goal: how far the base turned while driving, and how far it drove
+  sideways,
+- during its final turn: how far it drove, how far it got from where the turn started, and
+  how often it reversed its direction of travel,
+- at the end: its distance to the goal and its yaw error.
+
+Start it before step 3, in its own terminal, with `$PY monitor_base_motion.py --csv-path
+run.csv`, and stop it with Ctrl+C once the base stands still. It also writes every sample
+to `run.csv`. It reads the frames `map`, `odom` and `base_footprint`; if one is missing, it
+says so after 3 s, and `--map-frame`, `--odometry-frame` and `--base-frame` change them.
+
 ## In simulation
 
 ```
@@ -67,6 +84,7 @@ goal north of the island.
 |---|---|---|
 | `position_threshold = 0.3`, `timeout = 3 min` | `coraplex/src/coraplex/pumas_navigation.py` | Not measured. |
 | 0.01 rad for the turn on the spot | `CartesianOrientation` in giskardpy | The default threshold of Giskard's tasks, as for the `NavigateAction` it replaces; not measured on the robot. |
+| `MotionThresholds` | `monitor_base_motion.py` | Chosen to sort the motion of the base for the report; not measured on the robot. |
 | `island_clearance = 0.8` | `demo.py` | More than the 0.6 m the safety limiter of the HSR stops at; the extra 0.2 m is a margin, not measured. |
 | `robot_start = (2.3, -1.0)`, facing north | `demo.py` | Between the counter and the kitchen island. |
 | `map_T_scene = (0.44, 0.14, yaw -0.058)` | `demo.py` | Where the kitchen lies on the laser map, fitted to three room corners of it. |
