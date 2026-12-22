@@ -5,6 +5,8 @@ sets a device up in, and, in CI, how each published device behaves in MuJoCo.
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import hashlib
 import importlib
 import io
@@ -14,8 +16,9 @@ import urllib.request
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path, PurePosixPath
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 
+import mujoco
 import numpy as np
 import pytest
 from scipy.spatial.transform import Rotation
@@ -26,7 +29,11 @@ from semantic_digital_twin.adapters.multi_sim import (
     MujocoSim,
 )
 from semantic_digital_twin.world import World
-from semantic_digital_twin.world_description.connections import Connection6DoF
+from semantic_digital_twin.world_description.connections import (
+    Connection6DoF,
+    ScrewAxisConnection,
+)
+from semantic_digital_twin.world_description.contact import ContactParameters
 from semantic_digital_twin.world_description.world_entity import (
     GravityCompensation,
     PositionServo,
@@ -142,7 +149,8 @@ def test_the_published_digests_list_the_model_and_contents_of_every_device(
 ):
     """
     The scene of each device reads its URDF and, for a device with a contents holder,
-    its ``contents.json``; both have to be among the published files.
+    its ``contents.json`` and the URDF of its loose pieces; all have to be among the
+    published files.
     """
     models = laboratory_devices.models.PublishedModels(cache=tmp_path)
     published = {published_file.path for published_file in models.published_files()}
@@ -151,13 +159,15 @@ def test_the_published_digests_list_the_model_and_contents_of_every_device(
         path
         for device in laboratory_devices.devices.LaboratoryDevice
         for path in [
-            models.laboratory_folder / device.model_folder / device.model_file_name
+            models.laboratory_folder / device.model_folder / file_name
+            for file_name in [device.model_file_name]
+            + (["contents.json"] if device.contents_holder is not None else [])
+            + (
+                [device.loose_piece_file_name]
+                if device.loose_piece_file_name is not None
+                else []
+            )
         ]
-        + (
-            [models.laboratory_folder / device.model_folder / "contents.json"]
-            if device.contents_holder is not None
-            else []
-        )
         if path not in published
     ]
 
@@ -411,7 +421,8 @@ def test_each_joint_is_driven_by_a_servo_named_after_it_as_stiff_as_its_part_nee
 ):
     """
     The lid's servo turns the lid, the cover coupled to it and the label seated on it,
-    30 g in all; the flap's servo is held by the loose cap, the drawer's slides.
+    30 g in all; the flap's servo is held by the loose cap and turns it with a limited
+    torque, the drawer's slides.
     """
     world = cup_scene.build_world()
 
@@ -428,7 +439,7 @@ def test_each_joint_is_driven_by_a_servo_named_after_it_as_stiff_as_its_part_nee
     assert sorted(gains) == ["cup_cap_flap_joint", "cup_drawer_joint", "cup_lid_joint"]
     assert gains["cup_lid_joint"] == pytest.approx((12.0, 1.2, math.inf))
     assert gains["cup_drawer_joint"] == pytest.approx((2000.0, 200.0, math.inf))
-    assert gains["cup_cap_flap_joint"] == pytest.approx((2.0, 0.2, math.inf))
+    assert gains["cup_cap_flap_joint"] == pytest.approx((2.0, 0.2, 0.05))
 
 
 def test_the_mechanism_is_carried_while_a_loose_part_bears_its_weight(cup_scene):
@@ -447,6 +458,10 @@ def test_the_mechanism_is_carried_while_a_loose_part_bears_its_weight(cup_scene)
 def test_an_assembly_touches_the_floor_and_the_other_assemblies_but_never_itself(
     cup_scene,
 ):
+    """
+    The mechanism and the cap with its flap have a category each; the label, a single
+    body, shares the category of single loose parts, which touch each other too.
+    """
     world = cup_scene.build_world()
 
     categories = {
@@ -460,8 +475,8 @@ def test_an_assembly_touches_the_floor_and_the_other_assemblies_but_never_itself
     }
 
     mechanism = (ContactCategories(2), ContactCategories(1 | 4 | 8))
-    label = (ContactCategories(4), ContactCategories(1 | 2 | 8))
-    cap = (ContactCategories(8), ContactCategories(1 | 2 | 4))
+    cap = (ContactCategories(4), ContactCategories(1 | 2 | 8))
+    label = (ContactCategories(8), ContactCategories(1 | 2 | 4 | 8))
     assert categories == {
         "cup_body": [mechanism],
         "cup_lid": [mechanism],
@@ -471,6 +486,352 @@ def test_an_assembly_touches_the_floor_and_the_other_assemblies_but_never_itself
         "cup_cap_flap": [cap],
         "cup_label": [label],
     }
+
+
+@dataclass(kw_only=True)
+class ClosedViewer:
+    """
+    Stands in for MuJoCo's viewer, closed by the time it is asked: it keeps the camera
+    it was given.
+    """
+
+    cam: mujoco.MjvCamera = field(default_factory=mujoco.MjvCamera)
+    """
+    The viewer's camera.
+    """
+
+    def lock(self) -> contextlib.nullcontext:
+        """
+        :return: A context that holds nothing, as no other thread draws.
+        """
+        return contextlib.nullcontext()
+
+    def is_running(self) -> bool:
+        """
+        :return: That the viewer is closed.
+        """
+        return False
+
+
+def test_the_viewer_opens_nearly_level_so_the_mouse_pulls_a_part_straight_up(
+    laboratory_devices, cup_scene
+):
+    viewer = ClosedViewer()
+    viewer.cam.elevation = -45.0
+    inspection = laboratory_devices.inspection.DeviceInspection(scene=cup_scene)
+
+    inspection._simulate_while_the_viewer_is_open(
+        simulation=SimpleNamespace(
+            simulator=SimpleNamespace(renderer=viewer),
+            synchronizer=SimpleNamespace(sync_rate_hz=math.inf),
+        ),
+        seated_pieces=[],
+    )
+
+    assert viewer.cam.elevation == -10.0
+
+
+def test_the_viewer_copies_the_poses_back_into_the_world_ten_times_a_second(
+    laboratory_devices, cup_scene
+):
+    synchronizer = SimpleNamespace(sync_rate_hz=math.inf)
+    inspection = laboratory_devices.inspection.DeviceInspection(scene=cup_scene)
+
+    inspection._simulate_while_the_viewer_is_open(
+        simulation=SimpleNamespace(
+            simulator=SimpleNamespace(renderer=ClosedViewer()),
+            synchronizer=synchronizer,
+        ),
+        seated_pieces=[],
+    )
+
+    assert synchronizer.sync_rate_hz == 10.0
+
+
+def test_a_rack_solves_its_constraints_by_conjugate_gradients_other_devices_by_newton(
+    laboratory_devices, cup_scene, tip_rack_scene
+):
+    solvers = [
+        laboratory_devices.inspection.DeviceInspection(scene=scene, headless=True)
+        .simulation_of(world=scene.build_world())
+        .simulator._mj_spec.option.solver
+        for scene in (cup_scene, tip_rack_scene)
+    ]
+
+    assert solvers == [mujoco.mjtSolver.mjSOL_NEWTON, mujoco.mjtSolver.mjSOL_CG]
+
+
+def test_the_device_slides_on_itself_more_easily_than_on_the_floor(cup_scene):
+    world = cup_scene.build_world()
+
+    frictions = {
+        body.name.name: [
+            (
+                None
+                if contact is None
+                else (
+                    contact.friction.sliding,
+                    contact.friction.torsional,
+                    contact.friction.rolling,
+                )
+            )
+            for shape in body.collision.shapes
+            for contact in [
+                shape.get_simulator_property_of_type(property_type=ContactParameters)
+            ]
+        ]
+        for body in world.bodies
+        if body.collision.shapes
+    }
+
+    assert frictions.pop("floor") == [None]
+    assert frictions == {
+        name: [(0.3, 0.0, 0.0)]
+        for name in [
+            "cup_body",
+            "cup_lid",
+            "cup_lid_cover",
+            "cup_drawer",
+            "cup_label",
+            "cup_cap",
+            "cup_cap_flap",
+        ]
+    }
+
+
+@pytest.fixture
+def autosampler_scene(laboratory_devices, tmp_path):
+    """
+    The scene of the gantry autosampler, read from a checkout whose autosampler is a
+    stand-in: a base with the front tray 0.05 m above it, and two vials in the tray whose
+    caps turn, listed in ``contents.json`` 0.06 m above the base.
+    """
+    folder = tmp_path / "objects" / "laboratory" / "gantry_autosampler"
+    folder.mkdir(parents=True)
+    (folder / "model.urdf").write_text(
+        '<?xml version="1.0"?><robot name="gantry_autosampler">'
+        + box_link(name="gantry_autosampler_base", size="0.3 0.3 0.02")
+        + box_link(name="gantry_autosampler_tray_front", size="0.1 0.1 0.01")
+        + '<joint name="gantry_autosampler_tray_front_fixed" type="fixed">'
+        '<parent link="gantry_autosampler_base"/>'
+        '<child link="gantry_autosampler_tray_front"/><origin xyz="0 0 0.05"/></joint>'
+        + "</robot>"
+    )
+    (folder / "vial.urdf").write_text(
+        '<?xml version="1.0"?><robot name="gantry_autosampler_vial">'
+        + box_link(name="gantry_autosampler_vial_body", size="0.01 0.01 0.03")
+        + box_link(name="gantry_autosampler_vial_cap", size="0.012 0.012 0.008")
+        + box_link(name="gantry_autosampler_vial_cap_lift", size="0.002 0.002 0.002")
+        + moving_joint(
+            name="gantry_autosampler_vial_cap_lift_joint",
+            kind="prismatic",
+            parent="gantry_autosampler_vial_body",
+            child="gantry_autosampler_vial_cap_lift",
+            origin="0 0 0.03",
+            axis="0 0 1",
+        )
+        + '<joint name="gantry_autosampler_vial_cap_joint" type="continuous">'
+        '<parent link="gantry_autosampler_vial_cap_lift"/>'
+        '<child link="gantry_autosampler_vial_cap"/><origin xyz="0 0 0"/>'
+        '<axis xyz="0 0 1"/><limit effort="1" velocity="1"/></joint>' + "</robot>"
+    )
+    (folder / "contents.json").write_text(
+        '{"piece_urdf": "piece.urdf", "frame": "gantry_autosampler_base",'
+        ' "names": ["front_1", "front_2"],'
+        ' "poses": [[0.01, 0.02, 0.06, 0, 0, 0, 1], [0.03, 0.02, 0.06, 0, 0, 0, 1]]}'
+    )
+    return laboratory_devices.scene.DeviceScene(
+        device=laboratory_devices.devices.LaboratoryDevice.GANTRY_AUTOSAMPLER,
+        models=laboratory_devices.models.CheckedOutModels(checkout=tmp_path),
+    )
+
+
+def test_a_loose_piece_is_welded_into_its_holder_with_names_of_its_own(
+    autosampler_scene,
+):
+    world = autosampler_scene.build_world()
+
+    welds = {
+        equality.name: equality
+        for equality in world.simulator_additional_properties
+        if isinstance(equality, MujocoEquality)
+    }
+    servos = sorted(
+        servo.name.name for servo in world.actuators if isinstance(servo, PositionServo)
+    )
+    weld = welds["gantry_autosampler_front_2_vial_body"]
+
+    assert sorted(welds) == [
+        "gantry_autosampler_front_1_vial_body",
+        "gantry_autosampler_front_2_vial_body",
+    ]
+    assert weld.name_2 == "gantry_autosampler_tray_front"
+    assert weld.data[3:7] == pytest.approx([-0.03, -0.02, -0.01, 1.0])
+    assert servos == [
+        "gantry_autosampler_front_1_vial_cap_joint",
+        "gantry_autosampler_front_1_vial_cap_lift_joint",
+        "gantry_autosampler_front_2_vial_cap_joint",
+        "gantry_autosampler_front_2_vial_cap_lift_joint",
+    ]
+
+
+def test_a_joint_a_loose_part_carries_slides_as_stiffly_as_the_mass_it_lifts(
+    autosampler_scene,
+):
+    """
+    The lift of a vial's cap slides the cap, 10 g, and the lift's own link, 10 g; the
+    cap's turn is held by the loose vial.
+    """
+    world = autosampler_scene.build_world()
+
+    gains = {
+        servo.name.name: (servo.gains.stiffness, servo.gains.damping)
+        for servo in world.actuators
+        if isinstance(servo, PositionServo)
+    }
+
+    assert gains["gantry_autosampler_front_1_vial_cap_lift_joint"] == pytest.approx(
+        (400.0, 40.0)
+    )
+    assert gains["gantry_autosampler_front_1_vial_cap_joint"] == pytest.approx(
+        (2.0, 0.2)
+    )
+
+
+def test_a_joint_a_loose_part_carries_turns_with_a_limited_torque(autosampler_scene):
+    """
+    Turning a vial's cap by several turns at once would twist the vial in its weld and
+    shove the tray; the cap's lift and the mechanism's joints stay unlimited.
+    """
+    world = autosampler_scene.build_world()
+
+    limits = {
+        servo.name.name: servo.gains.torque_limit
+        for servo in world.actuators
+        if isinstance(servo, PositionServo)
+    }
+
+    assert limits["gantry_autosampler_front_1_vial_cap_joint"] == pytest.approx(0.05)
+    assert limits["gantry_autosampler_front_1_vial_cap_lift_joint"] == math.inf
+
+
+def test_a_servo_counts_each_body_it_moves_with_the_least_mass_mujoco_gives_it(
+    autosampler_scene,
+):
+    """
+    MuJoCo gives every body at least the scene's least mass, so the lift of a vial's
+    cap, which slides two bodies of 10 g, moves 2 × 50 g when the least mass is 50 g.
+    """
+    scene = dataclasses.replace(autosampler_scene, minimum_body_mass=0.05)
+    world = scene.build_world()
+
+    [servo] = [
+        servo
+        for servo in world.actuators
+        if isinstance(servo, PositionServo)
+        and servo.name.name == "gantry_autosampler_front_1_vial_cap_lift_joint"
+    ]
+
+    assert servo.gains.stiffness == pytest.approx(2000.0)
+
+
+@pytest.fixture
+def tip_rack_scene(laboratory_devices, tmp_path):
+    """
+    The scene of the pipette tip rack, read from a checkout whose rack is a stand-in: a
+    body with two tips, listed in ``contents.json`` 0.02 m above it.
+    """
+    folder = tmp_path / "objects" / "laboratory" / "pipette_tip_rack"
+    folder.mkdir(parents=True)
+    (folder / "model.urdf").write_text(
+        '<?xml version="1.0"?><robot name="pipette_tip_rack">'
+        + box_link(name="pipette_tip_rack_body", size="0.1 0.1 0.02")
+        + "</robot>"
+    )
+    (folder / "piece.urdf").write_text(
+        '<?xml version="1.0"?><robot name="pipette_tip_rack_piece">'
+        + box_link(name="pipette_tip_rack_piece", size="0.005 0.005 0.05")
+        + "</robot>"
+    )
+    (folder / "contents.json").write_text(
+        '{"piece_urdf": "piece.urdf", "frame": "pipette_tip_rack_body",'
+        ' "names": ["A1", "A2"],'
+        ' "poses": [[0.0, 0.0, 0.02, 0, 0, 0, 1], [0.01, 0.0, 0.02, 0, 0, 0, 1]]}'
+    )
+    return laboratory_devices.scene.DeviceScene(
+        device=laboratory_devices.devices.LaboratoryDevice.PIPETTE_TIP_RACK,
+        models=laboratory_devices.models.CheckedOutModels(checkout=tmp_path),
+    )
+
+
+def test_a_seated_tip_touches_nothing_until_its_weld_is_released(tip_rack_scene):
+    """
+    The rack is the only assembly, so a released tip takes the category of single loose
+    parts and touches the floor, the rack and the other released tips.
+    """
+    world = tip_rack_scene.build_world()
+
+    seated_pieces = tip_rack_scene.seated_pieces(world=world)
+    tip = world.get_body_by_name(name="pipette_tip_rack_A1_piece")
+
+    assert sorted(
+        (piece.weld_name, piece.body_names, piece.category, piece.affinity)
+        for piece in seated_pieces
+    ) == [
+        (
+            "pipette_tip_rack_A1_piece",
+            ["pipette_tip_rack_A1_piece"],
+            ContactCategories(4),
+            ContactCategories(1 | 2 | 4),
+        ),
+        (
+            "pipette_tip_rack_A2_piece",
+            ["pipette_tip_rack_A2_piece"],
+            ContactCategories(4),
+            ContactCategories(1 | 2 | 4),
+        ),
+    ]
+    assert [
+        (geom.contact_type, geom.contact_affinity)
+        for shape in tip.collision.shapes
+        for geom in [shape.get_simulator_property_of_type(property_type=MujocoGeom)]
+    ] == [(ContactCategories.NONE, ContactCategories.NONE)]
+
+
+def test_a_piece_takes_up_its_contacts_once_the_viewer_releases_its_weld(
+    laboratory_devices,
+):
+    model = mujoco.MjModel.from_xml_string(
+        "<mujoco><worldbody>"
+        '<body name="rack"><geom type="box" size="0.05 0.05 0.01"/></body>'
+        '<body name="tip" pos="0 0 0.05"><freejoint/>'
+        '<geom type="box" size="0.005 0.005 0.02" contype="0" conaffinity="0"/>'
+        "</body></worldbody>"
+        '<equality><weld name="tip" body1="tip" body2="rack"/></equality>'
+        "</mujoco>"
+    )
+    data = mujoco.MjData(model)
+    piece = laboratory_devices.scene.SeatedPiece(
+        weld_name="tip",
+        body_names=["tip"],
+        category=ContactCategories(4),
+        affinity=ContactCategories(1 | 4),
+    )
+    watch = laboratory_devices.inspection.SeatedPieceWatch(
+        model=model, seated_pieces=[piece]
+    )
+    tip_geom = model.body("tip").geomadr[0]
+
+    watch.give_released_pieces_their_contacts(data=data)
+    held = (int(model.geom_contype[tip_geom]), int(model.geom_conaffinity[tip_geom]))
+    data.eq_active[0] = 0
+    watch.give_released_pieces_their_contacts(data=data)
+
+    assert held == (0, 0)
+    assert (
+        int(model.geom_contype[tip_geom]),
+        int(model.geom_conaffinity[tip_geom]),
+    ) == (4, 5)
 
 
 # %% the published devices in MuJoCo
@@ -551,6 +912,40 @@ class SimulatedDevice:
         self.world.notify_state_change()
 
 
+CARRIED_LIFT = 0.01
+"""
+How far a joint a loose part carries slides its part, in metres: a vial's cap lifts off
+its vial inside the closed drawer of the gantry autosampler, which leaves 16 mm above
+it, as it would on the real device.
+"""
+
+
+def commanded_target(*, world: World, servo: PositionServo) -> float:
+    """
+    :param world: The world of the device.
+    :param servo: The servo of a joint.
+    :return: :data:`CARRIED_LIFT` for a joint a loose part carries that slides its part
+        farther than that, else :func:`halfway_target`.
+    """
+    halfway = halfway_target(servo=servo)
+    [joint] = [
+        connection
+        for connection in world.connections
+        if isinstance(connection, ScrewAxisConnection)
+        and connection.name.name == servo.name.name
+    ]
+    sliding = np.allclose(joint.screw_axis.rotation_per_unit_position.to_np()[:3], 0.0)
+    carried = any(
+        isinstance(connection, Connection6DoF)
+        and joint.parent
+        in world.get_kinematic_structure_entities_of_branch(root=connection.child)
+        for connection in world.connections
+    )
+    if sliding and carried and abs(halfway) > CARRIED_LIFT:
+        return math.copysign(CARRIED_LIFT, halfway)
+    return halfway
+
+
 def halfway_target(*, servo: PositionServo) -> float:
     """
     :param servo: The servo of a joint.
@@ -593,7 +988,8 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
 ):
     """
     Every loose part rests in its seat, and each joint reaches the position it is
-    commanded to while the loose parts stay seated.
+    commanded to while the loose parts stay seated: halfway to its limit, or, if a
+    loose part carries it and it slides, :data:`CARRIED_LIFT`.
     """
     inspection = laboratory_devices.inspection.DeviceInspection(
         scene=laboratory_devices.scene.DeviceScene(
@@ -611,7 +1007,7 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
         if isinstance(equality, MujocoEquality)
     ]
     targets = {
-        servo: halfway_target(servo=servo)
+        servo: commanded_target(world=world, servo=servo)
         for servo in world.actuators
         if isinstance(servo, PositionServo)
     }
@@ -619,6 +1015,7 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
         world=world, simulation=inspection.simulation_of(world=world)
     )
     device.simulation.start_stepped_simulation()
+    device.simulation.synchronizer.sync_rate_hz = inspection.world_sync_rate_hz
     try:
         device.simulation.step_simulation(duration=timedelta(seconds=0.5))
         seat_errors = {

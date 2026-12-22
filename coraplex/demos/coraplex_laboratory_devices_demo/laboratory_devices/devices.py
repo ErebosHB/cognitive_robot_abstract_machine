@@ -8,6 +8,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
+import mujoco
+
 # %% how a device is set up
 
 
@@ -40,6 +42,28 @@ class DeviceSetup:
     its pose; ``None`` for a device without contents.
     """
 
+    loose_piece_file_name: str | None = None
+    """
+    A URDF in :attr:`model_folder` each piece is shown as instead of the one
+    ``contents.json`` names, as a loose part welded into the holder whose links and
+    joints carry the piece's name; ``None`` to fix the pieces in their places.
+    """
+
+    seated_pieces_touch: bool = True
+    """
+    Whether a loose piece touches other parts while its weld holds it in its holder. A
+    rack's 96 tips would touch the rack and each other in some 2000 places and slow the
+    simulation twenty-fold, so they touch nothing until the viewer releases their welds.
+    """
+
+    constraint_solver: mujoco.mjtSolver = mujoco.mjtSolver.mjSOL_NEWTON
+    """
+    The solver of the physics' constraints: Newton's method, or conjugate gradients for
+    a rack's 96 welded tips, which they hold as well in a ninth of the time, building no
+    matrix over the tips' 576 degrees of freedom. Conjugate gradients let a turning cap
+    of the gantry autosampler blow its scene apart.
+    """
+
 
 # %% the devices
 
@@ -58,12 +82,18 @@ class LaboratoryDevice(DeviceSetup, Enum):
         "model.urdf",
         0.0,
         "pipette_tip_rack_body",
+        "piece.urdf",
+        False,
+        mujoco.mjtSolver.mjSOL_CG,
     )
     REFILL_TIP_RACK = (
         "refill_tip_rack",
         "model.urdf",
         0.0,
         "refill_tip_rack_insert",
+        "piece.urdf",
+        False,
+        mujoco.mjtSolver.mjSOL_CG,
     )
     TWIST_BUTTON_PIPETTE = ("twist_button_pipette", "model.urdf", 0.1, None)
     SAMPLE_CUP = ("sample_cup", "model.urdf", 0.0, None)
@@ -76,12 +106,14 @@ class LaboratoryDevice(DeviceSetup, Enum):
         "model.urdf",
         0.0,
         "gantry_autosampler_tray_front",
+        "vial.urdf",
     )
     GANTRY_AUTOSAMPLER_WITH_SYRINGE = (
         "gantry_autosampler",
         "with_syringe.urdf",
         0.0,
         "gantry_autosampler_tray_front",
+        "vial.urdf",
     )
 
     @property

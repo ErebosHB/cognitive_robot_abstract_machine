@@ -114,7 +114,7 @@ class PublishedModels(LaboratoryModels):
     Where the files of ``private_meshes`` are served, by commit and path.
     """
 
-    commit: str = "5036272062c6c8ef4f74c18cf4221c58172e1f58"
+    commit: str = "723e435674fd3c71af58263d59722985a464271c"
     """
     The commit of ``private_meshes`` the models are taken from.
     """

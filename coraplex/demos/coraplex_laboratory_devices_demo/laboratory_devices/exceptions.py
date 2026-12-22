@@ -44,3 +44,41 @@ class PublishedModelFileCorrupted(DataclassException):
             "Check the network connection and that the pinned commit of private_meshes "
             "is still published; pin the new digests if the models changed."
         )
+
+
+# %% the scene
+
+
+@dataclass(kw_only=True)
+class TooManyAssemblies(DataclassException):
+    """
+    Raised when a device has more assemblies of several bodies than MuJoCo has contact
+    categories to keep each of them from touching itself.
+    """
+
+    device_name: str
+    """
+    The device's name on the command line.
+    """
+
+    assembly_count: int
+    """
+    How many assemblies of several bodies the device has, its mechanism included.
+    """
+
+    category_count: int
+    """
+    How many of them the contact categories can tell apart.
+    """
+
+    def error_message(self) -> str:
+        return (
+            f"{self.device_name} has {self.assembly_count} assemblies of several "
+            f"bodies, but only {self.category_count} contact categories are left for them."
+        )
+
+    def suggest_correction(self) -> str:
+        return (
+            "Fix some of the device's loose parts in place instead of welding them, or "
+            "let assemblies that never meet share a category."
+        )

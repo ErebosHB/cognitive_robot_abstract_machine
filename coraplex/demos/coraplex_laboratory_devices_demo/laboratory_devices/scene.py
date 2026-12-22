@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from datetime import timedelta
 from enum import StrEnum
@@ -22,6 +23,7 @@ from semantic_digital_twin.adapters.multi_sim import (
     ContactCategories,
     MujocoEquality,
     MujocoGeom,
+    MujocoBuilder,
     MujocoLight,
 )
 from semantic_digital_twin.adapters.package_resolver import (
@@ -37,6 +39,10 @@ from semantic_digital_twin.world_description.connections import (
     FixedConnection,
     ScrewAxisConnection,
 )
+from semantic_digital_twin.world_description.contact import (
+    ContactFriction,
+    ContactParameters,
+)
 from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
 from semantic_digital_twin.world_description.world_entity import (
@@ -47,6 +53,7 @@ from semantic_digital_twin.world_description.world_entity import (
 from typing_extensions import Any, Self
 
 from laboratory_devices.devices import LaboratoryDevice
+from laboratory_devices.exceptions import TooManyAssemblies
 from laboratory_devices.models import LaboratoryModels
 
 # %% names
@@ -142,12 +149,40 @@ class DeviceContents:
 
 
 @dataclass(kw_only=True)
+class SeatedPiece:
+    """
+    A loose piece that touches nothing while its weld holds it in its holder, and the
+    contacts it takes up once the weld is released.
+    """
+
+    weld_name: str
+    """
+    The name of the weld that holds the piece.
+    """
+
+    body_names: list[str]
+    """
+    The names of the piece's bodies.
+    """
+
+    category: ContactCategories
+    """
+    The contact category the piece's collision shapes offer once released.
+    """
+
+    affinity: ContactCategories
+    """
+    The contact categories they accept once released.
+    """
+
+
+@dataclass(kw_only=True)
 class DeviceScene:
     """
     A laboratory device on a lit floor, set up to be inspected in a physical simulation:
 
     a servo on each of its joints, each loose part welded to its seat by a weld a viewer
-    can release, and its contents fixed in their places.
+    can release, and its contents fixed in their places or welded into them.
     """
 
     device: LaboratoryDevice
@@ -184,7 +219,30 @@ class DeviceScene:
 
     sliding_stiffness: float = 2000.0
     """
-    The stiffness of the servo on a joint that only slides its part, per metre.
+    The stiffness of the servo on a joint of the mechanism that only slides its part,
+    per metre.
+    """
+
+    carried_torque_limit: float = 0.05
+    """
+    The largest torque of the servo on a joint that turns a part a loose part carries,
+    in newton metres: enough to turn a cap or a dispenser quickly, too little to twist
+    the loose part in its weld and shove what it is seated in when the slider jumps by
+    several turns, as 12 Nm turning a vial's cap by 6 rad did.
+    """
+
+    minimum_body_mass: float = MujocoBuilder.minimum_mass
+    """
+    The mass, in kilograms, MuJoCo gives a body at least, as a servo counts the bodies
+    it moves: a vial's cap of 0.3 g on two frames weighs 3 g there.
+    """
+
+    carried_sliding_stiffness_per_kilogram: float = 20000.0
+    """
+    The stiffness of the servo on a joint that slides a part a loose part carries, such
+    as the cap of a vial, per metre and per kilogram the joint moves: the part sags by
+    0.5 mm under its own weight, and a light cap driven against an obstacle does not
+    shove its vial out of the seat.
     """
 
     weld_torque_scale: float = 1.0
@@ -199,6 +257,22 @@ class DeviceScene:
     With MuJoCo's 20 ms, a light part that carries a lid or hangs on a moving arm leaves
     its seat by centimetres; MuJoCo stretches a time constant below two time steps to
     two.
+    """
+
+    contact_friction: ContactFriction = field(
+        default_factory=lambda: ContactFriction(sliding=0.3, torsional=0.0, rolling=0.0)
+    )
+    """
+    The friction of the device's surfaces, plastic, glass and metal on each other.
+
+    The floor keeps MuJoCo's 1.0, as two surfaces in contact take the larger of their
+    two frictions; with 1.0 between them, a probe pulled at a slant jams in its clip.
+    """
+
+    contact_category_count: int = 30
+    """
+    How many contact categories the assemblies can have: MuJoCo's ``contype`` has 32
+    bits, the first is the floor's and the sign bit is left alone.
     """
 
     floor_color: Color = field(
@@ -249,6 +323,7 @@ class DeviceScene:
         self._weld_loose_parts(world=world)
         self._carry_mechanism(world=world)
         self._separate_assemblies(world=world)
+        self._give_surfaces_friction(world=world)
         return world
 
     def _lay_out_floor(self, *, world: World) -> None:
@@ -303,13 +378,20 @@ class DeviceScene:
         """
         if self.device.contents_holder is None:
             return
-        contents = DeviceContents.from_json(
-            data=json.loads((device_folder / DeviceFile.CONTENTS).read_text())
-        )
+        contents = self._contents(device_folder=device_folder)
         holder = world.get_body_by_name(name=self.device.contents_holder)
         holder_T_frame = world.compute_forward_kinematics(
             root=holder, tip=world.get_body_by_name(name=contents.frame)
         )
+        if self.device.loose_piece_file_name is not None:
+            self._place_loose_pieces(
+                world=world,
+                device_folder=device_folder,
+                contents=contents,
+                holder=holder,
+                holder_T_frame=holder_T_frame,
+            )
+            return
         pieces = [
             self._parsed_world(
                 urdf=device_folder / contents.piece_file_name, prefix=name
@@ -326,6 +408,68 @@ class DeviceScene:
                         parent_T_connection_expression=holder_T_frame @ frame_T_piece,
                     ),
                 )
+
+    @staticmethod
+    def _contents(*, device_folder: Path) -> DeviceContents:
+        """
+        :param device_folder: The folder of the device's model.
+        :return: The pieces the device's ``contents.json`` lists.
+        """
+        return DeviceContents.from_json(
+            data=json.loads((device_folder / DeviceFile.CONTENTS).read_text())
+        )
+
+    def _place_loose_pieces(
+        self,
+        *,
+        world: World,
+        device_folder: Path,
+        contents: DeviceContents,
+        holder: Body,
+        holder_T_frame: HomogeneousTransformationMatrix3Dimensional,
+    ) -> None:
+        """
+        Add each piece the contents list as the device's
+        :attr:`~laboratory_devices.devices.DeviceSetup.loose_piece_file_name`, loose in
+        its pose in the holder, its links and joints named after the piece.
+
+        :param device_folder: The folder of the device's model.
+        :param contents: The pieces and their poses in their frame.
+        :param holder: The link that holds the pieces.
+        :param holder_T_frame: The frame of the poses in the holder's frame.
+        """
+        urdf = (device_folder / self.device.loose_piece_file_name).read_text()
+        for name, frame_T_piece in zip(contents.names, contents.poses):
+            piece = self._parsed_text(
+                urdf=self._renamed_piece(urdf=urdf, piece_name=name),
+                folder=device_folder,
+            )
+            piece_root = piece.root
+            with world.modify_world():
+                world.merge_world(
+                    other=piece,
+                    root_connection=Connection6DoF.create_with_dofs(
+                        parent=holder, child=piece_root, world=world
+                    ),
+                )
+            piece_root.parent_connection.origin = (
+                holder_T_frame @ frame_T_piece
+            ).copy_with_new_reference_frames(
+                new_reference_frame=holder, new_child_frame=piece_root
+            )
+
+    def _renamed_piece(self, *, urdf: str, piece_name: str) -> str:
+        """
+        :param urdf: The URDF of a piece, whose links and joints begin with the name of
+            the device's model folder.
+        :param piece_name: The name of one piece, such as the place it stands in.
+        :return: The URDF with the piece's name after the folder's name in every link
+            and joint, so that each piece has names of its own.
+        """
+        folder = re.escape(self.device.model_folder)
+        return re.sub(
+            rf'((?:name|link|joint)="{folder})_', rf"\g<1>_{piece_name}_", urdf
+        )
 
     def _weld_loose_parts(self, *, world: World) -> None:
         """
@@ -416,7 +560,12 @@ class DeviceScene:
                             joint=joint,
                             coupled=coupled,
                             carried=joint.parent in carried,
-                        )
+                        ),
+                        torque_limit=(
+                            self.carried_torque_limit
+                            if joint.parent in carried and not self._slides(joint=joint)
+                            else math.inf
+                        ),
                     ),
                 )
                 servo.add_dof(dof=degree_of_freedom)
@@ -435,14 +584,17 @@ class DeviceScene:
         :param coupled: The joint and the joints coupled to it, which the servo moves
             with it.
         :param carried: Whether a loose part carries the joint.
-        :return: :attr:`sliding_stiffness` for a joint that only slides its part,
-            :attr:`carried_turning_stiffness` for one a loose part carries and
-            :attr:`turning_stiffness_per_kilogram` times the mass the joints move for
-            any other.
+        :return: For a joint that only slides its part, :attr:`sliding_stiffness`, or,
+            if a loose part carries it, :attr:`carried_sliding_stiffness_per_kilogram`
+            times the mass the joints move. For a joint that turns its part,
+            :attr:`carried_turning_stiffness` if a loose part carries it, else
+            :attr:`turning_stiffness_per_kilogram` times the mass the joints move,
+            each body weighing at least :attr:`minimum_body_mass`.
         """
-        if np.allclose(joint.screw_axis.rotation_per_unit_position.to_np()[:3], 0.0):
+        sliding = self._slides(joint=joint)
+        if sliding and not carried:
             return self.sliding_stiffness
-        if carried:
+        if carried and not sliding:
             return self.carried_turning_stiffness
         moved = {
             entity
@@ -450,21 +602,38 @@ class DeviceScene:
             for entity in world.get_kinematic_structure_entities_of_branch(
                 root=coupled_joint.child
             )
-            if isinstance(entity, Body) and entity.inertial is not None
+            if isinstance(entity, Body)
         }
-        return self.turning_stiffness_per_kilogram * sum(
-            body.inertial.mass for body in moved
+        moved_mass = sum(
+            max(
+                0.0 if body.inertial is None else body.inertial.mass,
+                self.minimum_body_mass,
+            )
+            for body in moved
+        )
+        if sliding:
+            return self.carried_sliding_stiffness_per_kilogram * moved_mass
+        return self.turning_stiffness_per_kilogram * moved_mass
+
+    @staticmethod
+    def _slides(*, joint: ScrewAxisConnection) -> bool:
+        """
+        :return: Whether the joint only slides its part, without turning it.
+        """
+        return bool(
+            np.allclose(joint.screw_axis.rotation_per_unit_position.to_np()[:3], 0.0)
         )
 
-    def _servo_gains(self, *, stiffness: float) -> ServoGains:
+    def _servo_gains(self, *, stiffness: float, torque_limit: float) -> ServoGains:
         """
         :param stiffness: The stiffness of a servo.
-        :return: The servo's gains: damped by :attr:`servo_time_constant`, unlimited.
+        :param torque_limit: The largest torque, or force, the servo may exert.
+        :return: The servo's gains, damped by :attr:`servo_time_constant`.
         """
         return ServoGains(
             stiffness=stiffness,
             damping=stiffness * self.servo_time_constant.total_seconds(),
-            torque_limit=math.inf,
+            torque_limit=torque_limit,
         )
 
     def _carry_mechanism(self, *, world: World) -> None:
@@ -478,33 +647,139 @@ class DeviceScene:
             for body in self._mechanism(world=world, loose_assemblies=loose_assemblies):
                 body.add_simulator_property(simulator_property=GravityCompensation())
 
+    def seated_pieces(self, *, world: World) -> list[SeatedPiece]:
+        """
+        :param world: The scene's world, as :meth:`build_world` returns it.
+        :return: The loose pieces that touch nothing while their welds hold them, with
+            the contacts they take up once released; none if the device's seated pieces
+            touch.
+        """
+        seated_roots = self._roots_of_seated_pieces(world=world)
+        return [
+            SeatedPiece(
+                weld_name=root.name.name,
+                body_names=[body.name.name for body in bodies],
+                category=category,
+                affinity=affinity,
+            )
+            for bodies, category, affinity in self._contact_plan(world=world)
+            for root in seated_roots
+            if root in bodies
+        ]
+
     def _separate_assemblies(self, *, world: World) -> None:
         """
-        Give each assembly of the device, its mechanism and each loose part with what it
-        holds, a contact category of its own: an assembly touches the floor and every
-        other assembly, never itself, as its parts overlap where they meet.
+        Give each assembly of several bodies its own contact category, so it touches the
+        floor and every other assembly, never itself; single loose parts share one. A
+        seated piece of a device whose seated pieces do not touch gets none until the
+        viewer releases its weld.
+
+        :raises TooManyAssemblies: If MuJoCo has too few contact categories for the
+            assemblies of several bodies.
+        """
+        seated_roots = self._roots_of_seated_pieces(world=world)
+        with world.modify_world():
+            for bodies, category, affinity in self._contact_plan(world=world):
+                seated = any(root in bodies for root in seated_roots)
+                self._categorize(
+                    bodies=bodies,
+                    category=ContactCategories.NONE if seated else category,
+                    affinity=ContactCategories.NONE if seated else affinity,
+                )
+
+    def _contact_plan(
+        self, *, world: World
+    ) -> list[tuple[list[Body], ContactCategories, ContactCategories]]:
+        """
+        :return: The bodies of each assembly, the contact category they offer and the
+            categories they accept, as :meth:`_separate_assemblies` describes.
+        :raises TooManyAssemblies: If MuJoCo has too few contact categories for the
+            assemblies of several bodies.
         """
         loose_assemblies = self._loose_assemblies(world=world)
         assemblies = [
             self._mechanism(world=world, loose_assemblies=loose_assemblies)
-        ] + loose_assemblies
+        ] + [assembly for assembly in loose_assemblies if len(assembly) > 1]
+        single_parts = [assembly for assembly in loose_assemblies if len(assembly) == 1]
+        category_count = len(assemblies) + (1 if single_parts else 0)
+        if category_count > self.contact_category_count:
+            raise TooManyAssemblies(
+                device_name=self.device.command_line_name,
+                assembly_count=len(assemblies),
+                category_count=self.contact_category_count - (1 if single_parts else 0),
+            )
         categories = [
-            ContactCategories(1 << (index + 1)) for index in range(len(assemblies))
+            ContactCategories(1 << (index + 1)) for index in range(category_count)
         ]
+        every_category = ContactCategories.DEFAULT
+        for category in categories:
+            every_category |= category
+        plan = []
+        for index, bodies in enumerate(assemblies):
+            affinity = ContactCategories.DEFAULT
+            for other_index, category in enumerate(categories):
+                if other_index != index:
+                    affinity |= category
+            plan.append((bodies, categories[index], affinity))
+        return plan + [
+            (bodies, categories[-1], every_category) for bodies in single_parts
+        ]
+
+    def _roots_of_seated_pieces(self, *, world: World) -> list[Body]:
+        """
+        :return: The bodies that carry the loose pieces of a device whose seated pieces
+            touch nothing, the loose pieces of other devices being none.
+        """
+        if self.device.loose_piece_file_name is None or self.device.seated_pieces_touch:
+            return []
+        prefixes = tuple(
+            f"{self.device.model_folder}_{name}_"
+            for name in self._contents(
+                device_folder=self.models.device_folder(device=self.device)
+            ).names
+        )
+        return [
+            connection.child
+            for connection in world.connections
+            if isinstance(connection, Connection6DoF)
+            and connection.child.name.name.startswith(prefixes)
+        ]
+
+    @staticmethod
+    def _categorize(
+        *,
+        bodies: list[Body],
+        category: ContactCategories,
+        affinity: ContactCategories,
+    ) -> None:
+        """
+        :param bodies: The bodies of one assembly.
+        :param category: The contact category the assembly's collision shapes offer.
+        :param affinity: The contact categories they accept.
+        """
+        for body in bodies:
+            for shape in body.collision.shapes:
+                shape.add_simulator_property(
+                    simulator_property=MujocoGeom(
+                        contact_type=category, contact_affinity=affinity
+                    )
+                )
+
+    def _give_surfaces_friction(self, *, world: World) -> None:
+        """
+        Give every collision shape of the device :attr:`contact_friction`.
+        """
+        scenery = {SceneBody.SCENE, SceneBody.FLOOR}
         with world.modify_world():
-            for index, bodies in enumerate(assemblies):
-                affinity = ContactCategories.DEFAULT
-                for other_index, category in enumerate(categories):
-                    if other_index != index:
-                        affinity |= category
-                for body in bodies:
-                    for shape in body.collision.shapes:
-                        shape.add_simulator_property(
-                            simulator_property=MujocoGeom(
-                                contact_type=categories[index],
-                                contact_affinity=affinity,
-                            )
+            for body in world.bodies:
+                if body.name.name in scenery:
+                    continue
+                for shape in body.collision.shapes:
+                    shape.add_simulator_property(
+                        simulator_property=ContactParameters(
+                            friction=self.contact_friction
                         )
+                    )
 
     @staticmethod
     def _loose_assemblies(*, world: World) -> list[list[Body]]:
@@ -537,6 +812,20 @@ class DeviceScene:
             for body in world.bodies
             if body not in loose and body.name.name not in scenery
         ]
+
+    @staticmethod
+    def _parsed_text(*, urdf: str, folder: Path) -> World:
+        """
+        :param urdf: A URDF whose meshes are given relative to ``folder``.
+        :param folder: The folder the meshes are found in.
+        :return: The world the URDF describes, its names prefixed by its robot's name.
+        """
+        return URDFParser(
+            urdf=urdf,
+            path_resolver=CompositePathResolver(
+                resolvers=[SearchPathFileResolver(root_directories=[str(folder)])]
+            ),
+        ).create_world()
 
     @staticmethod
     def _parsed_world(*, urdf: Path, prefix: str | None) -> World:
