@@ -73,7 +73,8 @@ in a hand; the other devices stand on the floor. Each model's `README.md` in
 - **Tips**: a tip in a rack touches nothing while its weld holds it, as the contacts of
   96 tips with the rack and each other would slow the simulation twenty-fold. Untick its
   weld, and it touches the rack, the floor and the other released tips, not the tips
-  still in the rack.
+  still in the rack. Open the lid first with `…_lid_joint`: under the closed lid a
+  released tip rises 2 mm and then touches it.
 - **Vials**: the front tray sits in the top drawer. Open it first with
   `gantry_autosampler_drawer_top_joint`; in the closed drawer a released vial rises 16 mm
   and then touches the housing. Each vial's cap turns with `…_vial_cap_joint` and lifts
@@ -177,6 +178,8 @@ folder, which are downloaded with it.
   released tip falls off its cone. A vial's cap turns and lifts on its sliders, not on a
   thread.
 - A released tip passes through the tips still in their rack, which touch nothing.
+- A released tip dropped back into its hole sinks 5 to 20 mm below its seat and stands
+  on the floor.
 - The cables of the bench meter and the autosampler are rigid. A probe taken out of its
   holder leaves its cable there.
 - A joint driven into an obstacle pushes against it as hard as its servo allows; lowering

@@ -11,7 +11,11 @@ from dataclasses import dataclass, field
 from datetime import timedelta
 
 import mujoco
-from semantic_digital_twin.adapters.multi_sim import MujocoEquality, MujocoSim
+from semantic_digital_twin.adapters.multi_sim import (
+    GeomVisibilityAndCollisionType,
+    MujocoEquality,
+    MujocoSim,
+)
 from semantic_digital_twin.world import World
 from semantic_digital_twin.world_description.world_entity import PositionServo
 
@@ -179,38 +183,45 @@ class SeatedPieceWatch:
     The pieces whose welds are watched.
     """
 
-    _waiting: dict[int, tuple[list[int], SeatedPiece]] = field(init=False)
+    _waiting: dict[int, tuple[list[int], list[int], SeatedPiece]] = field(init=False)
     """
-    For each weld not yet released, its index and the piece's geoms with the piece.
+    For each weld not yet released, by its index: the piece's bodies, their collision
+    geoms and the piece.
     """
 
     def __post_init__(self) -> None:
         """
-        Look up each piece's weld and geoms in :attr:`model`.
+        Look up each piece's weld, bodies and collision geoms in :attr:`model`.
         """
         self._waiting = {}
         for piece in self.seated_pieces:
             weld = mujoco.mj_name2id(
                 self.model, mujoco.mjtObj.mjOBJ_EQUALITY, piece.weld_name
             )
+            bodies = [self.model.body(name) for name in piece.body_names]
             geoms = [
                 geom
-                for body_name in piece.body_names
-                for body in [self.model.body(body_name)]
+                for body in bodies
                 for geom in range(body.geomadr[0], body.geomadr[0] + body.geomnum[0])
+                if self.model.geom_group[geom]
+                != GeomVisibilityAndCollisionType.ONLY_VISIBLE
             ]
-            self._waiting[weld] = (geoms, piece)
+            self._waiting[weld] = ([body.id for body in bodies], geoms, piece)
 
     def give_released_pieces_their_contacts(self, *, data: mujoco.MjData) -> None:
         """
         Give each piece whose weld is no longer active the contacts it takes up once
-        released; it keeps them if the weld holds it again.
+        released, on its bodies, which MuJoCo checks first, and on their collision
+        geoms. The piece keeps them if the weld holds it again.
 
         :param data: The physics' state, whose welds are read.
         """
         released = [weld for weld in self._waiting if not data.eq_active[weld]]
         for weld in released:
-            geoms, piece = self._waiting.pop(weld)
+            bodies, geoms, piece = self._waiting.pop(weld)
+            for body in bodies:
+                self.model.body_contype[body] = int(piece.category)
+                self.model.body_conaffinity[body] = int(piece.affinity)
             for geom in geoms:
                 self.model.geom_contype[geom] = int(piece.category)
                 self.model.geom_conaffinity[geom] = int(piece.affinity)

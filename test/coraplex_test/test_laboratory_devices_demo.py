@@ -24,6 +24,7 @@ import pytest
 from scipy.spatial.transform import Rotation
 from semantic_digital_twin.adapters.multi_sim import (
     ContactCategories,
+    GeomVisibilityAndCollisionType,
     MujocoEquality,
     MujocoGeom,
     MujocoSim,
@@ -798,14 +799,23 @@ def test_a_seated_tip_touches_nothing_until_its_weld_is_released(tip_rack_scene)
     ] == [(ContactCategories.NONE, ContactCategories.NONE)]
 
 
-def test_a_piece_takes_up_its_contacts_once_the_viewer_releases_its_weld(
+def test_a_released_piece_rests_on_its_holder_on_its_collision_shapes(
     laboratory_devices,
 ):
+    """
+    A tip held 2 cm above its rack falls once released and rests on the rack with its
+    collision box, at 3 cm; its visible sphere, 3.5 cm in radius, touches nothing.
+    """
+    visible = GeomVisibilityAndCollisionType.ONLY_VISIBLE.value
+    collidable = GeomVisibilityAndCollisionType.ONLY_COLLIDABLE.value
     model = mujoco.MjModel.from_xml_string(
         "<mujoco><worldbody>"
         '<body name="rack"><geom type="box" size="0.05 0.05 0.01"/></body>'
         '<body name="tip" pos="0 0 0.05"><freejoint/>'
-        '<geom type="box" size="0.005 0.005 0.02" contype="0" conaffinity="0"/>'
+        '<geom type="box" size="0.005 0.005 0.02" contype="0" conaffinity="0"'
+        f' group="{collidable}"/>'
+        '<geom type="sphere" size="0.035" contype="0" conaffinity="0"'
+        f' group="{visible}"/>'
         "</body></worldbody>"
         '<equality><weld name="tip" body1="tip" body2="rack"/></equality>'
         "</mujoco>"
@@ -820,18 +830,13 @@ def test_a_piece_takes_up_its_contacts_once_the_viewer_releases_its_weld(
     watch = laboratory_devices.inspection.SeatedPieceWatch(
         model=model, seated_pieces=[piece]
     )
-    tip_geom = model.body("tip").geomadr[0]
 
-    watch.give_released_pieces_their_contacts(data=data)
-    held = (int(model.geom_contype[tip_geom]), int(model.geom_conaffinity[tip_geom]))
     data.eq_active[0] = 0
     watch.give_released_pieces_their_contacts(data=data)
+    for _ in range(500):
+        mujoco.mj_step(model, data)
 
-    assert held == (0, 0)
-    assert (
-        int(model.geom_contype[tip_geom]),
-        int(model.geom_conaffinity[tip_geom]),
-    ) == (4, 5)
+    assert data.body("tip").xpos[2] == pytest.approx(0.03, abs=1e-3)
 
 
 # %% the published devices in MuJoCo
