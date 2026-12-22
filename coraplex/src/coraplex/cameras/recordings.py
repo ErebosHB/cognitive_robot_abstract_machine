@@ -400,14 +400,16 @@ class CameraRecordingReplay(CameraRecordingPlayer):
         match mount:
             case RecordedCameraMount.HEAD_CAMERA:
                 transform = TransformStamped()
-                transform.header.frame_id = self.tf_publisher.frame_names.assign(camera)
+                transform.header.frame_id = self.tf_publisher.frame_names.assign(
+                    entity=camera
+                )
                 transform.transform.rotation.w = 1.0
             case RecordedCameraMount.CURRENT_VIEW:
                 transform = HomogeneousTransformationMatrixToRos2Converter.convert(
                     camera.global_transform
                 )
                 transform.header.frame_id = self.tf_publisher.frame_names.assign(
-                    self.world.root
+                    entity=self.world.root
                 )
             case RecordedCameraMount.RECORDED_VIEW:
                 transform = HomogeneousTransformationMatrixToRos2Converter.convert(
@@ -415,7 +417,7 @@ class CameraRecordingReplay(CameraRecordingPlayer):
                     @ self.recorded_base_T_camera(recording=recording)
                 )
                 transform.header.frame_id = self.tf_publisher.frame_names.assign(
-                    self.world.root
+                    entity=self.world.root
                 )
         transform.header.stamp = self.node.get_clock().now().to_msg()
         transform.child_frame_id = RecordedFrame.CAMERA
