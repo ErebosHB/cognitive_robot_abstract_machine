@@ -15,6 +15,7 @@ WRAPPER_PATHS = [
     DEMOS_ROOT / "coraplex_bullet_world_demo" / "test_demo.py",
     DEMOS_ROOT / "coraplex_failure_handling_demo" / "test_demo.py",
     DEMOS_ROOT / "coraplex_hsr_mujoco_demo" / "test_demo.py",
+    DEMOS_ROOT / "coraplex_laboratory_devices_demo" / "test_demo.py",
     DEMOS_ROOT / "coraplex_real_tracy" / "test_demo.py",
     DEMOS_ROOT / "coraplex_unitree_g1_warehouse_demo" / "test_demo.py",
 ]
