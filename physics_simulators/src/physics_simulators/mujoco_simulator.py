@@ -111,6 +111,12 @@ class MujocoSimulator(BaseSimulator):
     """
 
     def __post_init__(self, file_path: str = ""):
+        """
+        Read the model from its MJCF file and apply the options of :attr:`config`: the
+        integrator, the constraint solver, the friction cone and the others read here.
+
+        :param file_path: The MJCF file of the model.
+        """
         super().__post_init__()
         self._file_path = file_path
         root = ET.parse(file_path).getroot()
@@ -131,6 +137,9 @@ class MujocoSimulator(BaseSimulator):
         )
         self._mj_spec.option.cone = self.config.get(
             "cone", mujoco.mjtCone.mjCONE_PYRAMIDAL
+        )
+        self._mj_spec.option.solver = self.config.get(
+            "solver", mujoco.mjtSolver.mjSOL_NEWTON
         )
         self._mj_spec.option.impratio = float(self.config.get("impratio", 1))
         self._mj_spec.option.timestep = self.step_size

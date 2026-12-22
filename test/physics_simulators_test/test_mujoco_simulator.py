@@ -466,6 +466,22 @@ class TestMujocoSimulator:
 
         simulator.stop()
 
+    def test_the_constraint_solver_is_newton_unless_configured(self):
+        """
+        The solver is MuJoCo's default, Newton's method, unless the configuration names
+        another one, as conjugate gradients for a model of many free bodies.
+        """
+        file_path = os.path.join(resources_path, "mjx_single_cube_no_mesh.xml")
+        default = MujocoSimulator(_headless=True, file_path=file_path)
+        configured = MujocoSimulator(
+            _headless=True,
+            file_path=file_path,
+            config={"solver": mujoco.mjtSolver.mjSOL_CG},
+        )
+
+        assert default._mj_spec.option.solver == mujoco.mjtSolver.mjSOL_NEWTON
+        assert configured._mj_spec.option.solver == mujoco.mjtSolver.mjSOL_CG
+
     def test_set_geom_friction_overrides_the_model_value(self, *, simulator):
         """
         set_geom_friction must write directly into the compiled MuJoCo model, so a
