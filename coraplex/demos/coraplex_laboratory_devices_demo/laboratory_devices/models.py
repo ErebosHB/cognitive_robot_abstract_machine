@@ -114,7 +114,7 @@ class PublishedModels(LaboratoryModels):
     Where the files of ``private_meshes`` are served, by commit and path.
     """
 
-    commit: str = "e990f5adaff54135ecaf15a1ed3881f7b6c3f7cc"
+    commit: str = "5036272062c6c8ef4f74c18cf4221c58172e1f58"
     """
     The commit of ``private_meshes`` the models are taken from.
     """
@@ -175,6 +175,6 @@ class PublishedModels(LaboratoryModels):
                 actual_digest=digest,
             )
         target.parent.mkdir(parents=True, exist_ok=True)
-        partial = target.with_name(f"{target.name}.partial")
+        partial = target.with_name(f"{target.name}.{os.getpid()}.partial")
         partial.write_bytes(content)
         os.replace(partial, target)
