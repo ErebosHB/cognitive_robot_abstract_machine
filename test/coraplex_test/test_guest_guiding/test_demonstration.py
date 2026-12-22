@@ -13,8 +13,8 @@ import time
 import numpy as np
 import pytest
 
-from coraplex.exceptions import NoScriptedGuestLeft, TooFewGuestLooks
-from coraplex.guest_guiding import (
+from coraplex.guest_guiding.exceptions import NoScriptedGuestLeft, TooFewGuestLooks
+from coraplex.guest_guiding.demonstration import (
     GuestGuidingDemonstration,
     GuestName,
     GuidingReport,
@@ -35,7 +35,7 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveTorsoAction,
     ParkArmsAction,
 )
-from coraplex.voice import RobotVoice
+from coraplex.voices.printed import RobotVoice
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
@@ -381,7 +381,8 @@ def test_the_sofa_is_scanned_with_the_torso_low():
 def test_the_guest_beside_the_robot_stands_clear_of_the_furniture():
     """
     The guest who followed the robot to the sofa stands to the robot's right, where
-    their box overlaps no furniture.
+    their box overlaps no furniture; floors, which only touch it from below, do not
+    count.
     """
     demonstration = GuestGuidingDemonstration()
     world = demonstration.build_simulated_world()
@@ -409,7 +410,6 @@ def test_the_guest_beside_the_robot_stands_clear_of_the_furniture():
         ).bounding_box()
         lower = np.array([bounds.min_x, bounds.min_y, bounds.min_z])
         upper = np.array([bounds.max_x, bounds.max_y, bounds.max_z])
-        # Floors only touch the guest from below.
         if upper[2] <= guest_lower[2] + 0.01:
             continue
         if np.all(guest_lower < upper) and np.all(guest_upper > lower):

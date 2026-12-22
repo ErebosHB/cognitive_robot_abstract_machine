@@ -48,8 +48,6 @@ class ConcurrentlyDestroyableActionClient(ActionClient):
     """
 
     def __init__(self, node: Node, action_type: Any, action_name: str) -> None:
-        # Set before the base class registers the client with its node, from when on
-        # the executor may use them.
         self._destruction_lock = threading.Lock()
         """
         Keeps the client from being destroyed while the executor uses its handle.

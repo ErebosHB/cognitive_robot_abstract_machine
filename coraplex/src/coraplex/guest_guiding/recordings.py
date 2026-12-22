@@ -9,15 +9,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from coraplex.camera_recordings import (
+from coraplex.cameras.recordings import (
     RecordedSofaDemonstration,
     RecordedCameraMount,
 )
-from coraplex.guest_guiding import GuestGuidingView
-from coraplex.guest_guiding_on_robot import PerceivedGuestGuidingDemonstration
+from coraplex.guest_guiding.demonstration import GuestGuidingView
+from coraplex.guest_guiding.real_robot import PerceivedGuestGuidingDemonstration
 from coraplex.robot_plans.actions.core.navigation import LookAtAction
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
 from semantic_digital_twin.world import World
 
 # %% the recordings of one guest
@@ -80,7 +80,7 @@ class RecordedGuestGuidingDemonstration(
     @property
     def simulates_guests(self) -> bool:
         """
-        Differs from :attr:`~coraplex.guest_guiding.GuestGuidingDemonstration.simulates_guests` in never
+        Differs from :attr:`~coraplex.guest_guiding.demonstration.GuestGuidingDemonstration.simulates_guests` in never
         simulating the guests: they are the people in the recordings.
         """
         return False
@@ -89,7 +89,7 @@ class RecordedGuestGuidingDemonstration(
     def guest_count(self) -> int:
         """
         Differs from
-        :attr:`~coraplex.guest_guiding.GuestGuidingDemonstration.guest_count` in one
+        :attr:`~coraplex.guest_guiding.demonstration.GuestGuidingDemonstration.guest_count` in one
         guest for each of the :attr:`guest_recordings`.
         """
         return len(self.guest_recordings)
@@ -111,9 +111,9 @@ class RecordedGuestGuidingDemonstration(
         self, *, world: World, view: GuestGuidingView, guest_number: int
     ) -> None:
         """
-        At the sofa, lower the torso, look at the middle of the seat places, as the
-        recordings of the sofa do, and play the guest's sofa recording from where the
-        head camera is then; then as
+        At the sofa, lower the torso, look with the default camera at the middle of the
+        seat places, as the recordings of the sofa do, and play the guest's sofa
+        recording from where the head camera is then; then as
         :meth:`PerceivedGuestGuidingDemonstration.begin_viewing`.
 
         The door recording already plays since :meth:`receive_guest`.
@@ -123,8 +123,6 @@ class RecordedGuestGuidingDemonstration(
                 world=world,
                 build_nodes=lambda context: [
                     MoveTorsoAction(torso_state=self.scanning_torso_state),
-                    # The sofa recordings line up with the seat places when the
-                    # default camera, not the one that looks at guests, aims there.
                     LookAtAction(look_target=self.seat_middle_look_target(world=world)),
                 ],
             )

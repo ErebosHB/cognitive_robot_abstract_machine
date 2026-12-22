@@ -24,10 +24,10 @@ from sensor_msgs.msg import CameraInfo, CompressedImage
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer
 
-from coraplex.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
+from coraplex.cameras.exceptions import RecordedCameraNotOnBase, RecordingNotPlaying
 from coraplex.plans.plan_transformation import PlanRewriting
 from coraplex.robot_plans.plan_transformations import DetectWithRoboKudo
-from coraplex.sofa_demonstrations import SofaDemonstration
+from coraplex.guest_guiding.sofa import SofaDemonstration
 from cramph.context import ContextExtension
 from semantic_digital_twin.adapters.ros.ros2_to_semdt_converters import (
     TransformToSemDTConverter,
@@ -400,14 +400,16 @@ class CameraRecordingReplay(CameraRecordingPlayer):
         match mount:
             case RecordedCameraMount.HEAD_CAMERA:
                 transform = TransformStamped()
-                transform.header.frame_id = self.tf_publisher.frame_names.assign(camera)
+                transform.header.frame_id = self.tf_publisher.frame_names.assign(
+                    entity=camera
+                )
                 transform.transform.rotation.w = 1.0
             case RecordedCameraMount.CURRENT_VIEW:
                 transform = HomogeneousTransformationMatrixToRos2Converter.convert(
                     camera.global_transform
                 )
                 transform.header.frame_id = self.tf_publisher.frame_names.assign(
-                    self.world.root
+                    entity=self.world.root
                 )
             case RecordedCameraMount.RECORDED_VIEW:
                 transform = HomogeneousTransformationMatrixToRos2Converter.convert(
@@ -415,7 +417,7 @@ class CameraRecordingReplay(CameraRecordingPlayer):
                     @ self.recorded_base_T_camera(recording=recording)
                 )
                 transform.header.frame_id = self.tf_publisher.frame_names.assign(
-                    self.world.root
+                    entity=self.world.root
                 )
         transform.header.stamp = self.node.get_clock().now().to_msg()
         transform.child_frame_id = RecordedFrame.CAMERA

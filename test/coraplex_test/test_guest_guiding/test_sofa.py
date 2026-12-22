@@ -8,7 +8,6 @@ from dataclasses import dataclass
 
 import pytest
 
-from coraplex import sofa_demonstrations
 from coraplex.robot_plans.actions.core.navigation import (
     PathPlanningNavigateAction,
 )
@@ -17,16 +16,15 @@ from coraplex.robot_plans.actions.core.robot_body import (
     MoveTorsoAction,
     ParkArmsAction,
 )
-from coraplex.sofa_demonstrations import SofaDemonstration, SofaScanningDemonstration
+from coraplex.guest_guiding.sofa import SofaDemonstration, SofaScanningDemonstration
 from cramph.composites import Sequence
 from cramph.context import StatechartContext
 from cramph.node import StatechartNode
-from krrood_spatial_math.spatial_types import Pose
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.robots.hsrb import HSRB, HSRBJoint
 from semantic_digital_twin.semantic_annotations.semantic_annotations import Sofa
 
-from ..plan_running import robot_extensions, simulated_executor, statechart_of
+from ...plan_running import robot_extensions, simulated_executor, statechart_of
 from .sofa_run_recording import RunRecording
 
 pytestmark = pytest.mark.skipif(

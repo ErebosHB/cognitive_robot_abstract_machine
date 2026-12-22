@@ -118,7 +118,7 @@ from semantic_digital_twin.world_description.geometry import (
 from krrood_spatial_math.spatial_types import HomogeneousTransformationMatrix
 from semantic_digital_twin.datastructures.prefixed_name import PrefixedName
 from semantic_digital_twin.world_description.connections import Connection6DoF
-from semantic_digital_twin.world_description.world_entity import Body, Region
+from semantic_digital_twin.world_description.world_entity import Body
 
 from ..test_designator.test_multi_robot_action_designator import _handle_annotation
 from ..test_tool_based_actions import _add_box_body, _attach_box_to_gripper
@@ -218,17 +218,6 @@ def _gaze_target(world: World) -> Body:
     return gaze_target
 
 
-def _seat_region(world: World) -> Region:
-    """
-    :return: A named region a person could sit in, spawned into ``world``.
-    """
-    return RegionSpecification.box(
-        "seat_region",
-        Scale(0.6, 0.6, 0.9),
-        parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(x=1.5, y=2.0, z=0.9),
-    ).spawn(world)
-
-
 # %% nodes of the cases
 
 
@@ -248,17 +237,6 @@ def _face_and_look_at(world: World) -> FaceAndLookAtAction:
     return FaceAndLookAtAction(
         face_at=FaceAtAction(look_target=_pose(world)),
         look_at=LookAtAction(look_target=_pose(world)),
-    )
-
-
-def _navigate_and_look_at(world: World) -> NavigateAndLookAtAction:
-    """
-    :param world: The world the goal and the target are taken from.
-    :return: Navigating to the shared test pose while looking at it.
-    """
-    return NavigateAndLookAtAction(
-        navigate=_navigate(world),
-        look_at=LookAtWhileDrivingAction(look_target=_pose(world)),
     )
 
 
@@ -431,7 +409,13 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             lambda world: [LookAtWhileDrivingAction(look_target=_pose(world))],
         ),
         ActionRoundTripCase(
-            NavigateAndLookAtAction, lambda world: [_navigate_and_look_at(world)]
+            NavigateAndLookAtAction,
+            lambda world: [
+                NavigateAndLookAtAction(
+                    navigate=_navigate(world),
+                    look_at=LookAtWhileDrivingAction(look_target=_pose(world)),
+                )
+            ],
         ),
         ActionRoundTripCase(ElevatorNavigation, _elevator_navigation),
         ActionRoundTripCase(
@@ -458,7 +442,15 @@ def _navigation_and_perception_cases() -> list[ActionRoundTripCase]:
             lambda world: [
                 DetectSeatsAction(
                     look_targets=[
-                        Pose.from_xyz_rpy(reference_frame=_seat_region(world))
+                        Pose.from_xyz_rpy(
+                            reference_frame=RegionSpecification.box(
+                                "seat_region",
+                                Scale(0.6, 0.6, 0.9),
+                                parent_T_self=HomogeneousTransformationMatrix.from_xyz_rpy(
+                                    x=1.5, y=2.0, z=0.9
+                                ),
+                            ).spawn(world)
+                        )
                     ]
                 )
             ],

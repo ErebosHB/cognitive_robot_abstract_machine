@@ -14,7 +14,7 @@ import argparse
 from dataclasses import dataclass
 from pathlib import Path
 
-from coraplex.camera_recordings import (
+from coraplex.cameras.recordings import (
     RecordedSofaDemonstration,
     RecordedCameraMount,
 )

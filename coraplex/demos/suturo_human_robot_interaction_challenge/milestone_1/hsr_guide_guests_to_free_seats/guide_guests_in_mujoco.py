@@ -10,11 +10,11 @@ Run it from this folder, naming the seat places a person sits on from the start:
 
 from __future__ import annotations
 
-from coraplex.camera_view import SimulatedCameraView
-from coraplex.guest_guiding import GuestGuidingDemonstration
-from coraplex.guest_introductions import ScriptedHost
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
-from coraplex.spoken_voice import SpokenVoice
+from coraplex.cameras.view import SimulatedCameraView
+from coraplex.guest_guiding.demonstration import GuestGuidingDemonstration
+from coraplex.guest_guiding.introductions import ScriptedHost
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
+from coraplex.voices.spoken import SpokenVoice
 
 # %% running it
 

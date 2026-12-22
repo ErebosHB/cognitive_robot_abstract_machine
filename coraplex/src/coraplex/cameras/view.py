@@ -307,8 +307,8 @@ class CameraImage:
 class SimulatedCameraView(SimulatedPerception):
     """
     Shows what a camera of the simulated robot sees in a window, every time a frame is
-    captured, with the :meth:`seat_marks` and the :meth:`person_marks` outlined. It
-    talks to no ROS node.
+    captured, with every seat place :class:`WorldSeatPerception` reports in view and
+    every person the camera sees outlined. It talks to no ROS node.
     """
 
     robot_type: type[AbstractRobot] = HSRB
@@ -342,49 +342,20 @@ class SimulatedCameraView(SimulatedPerception):
 
     def capture_frame(self) -> None:
         world = self.simulation.world
-        image = self.take_image(world=world)
-        marks = self.seat_marks(world=world) + self.person_marks(world=world)
-        self.window.show(image=image.annotated(marks=marks))
-
-    def stop_perceiving(self) -> None:
-        self.window.close()
-        self.simulation = None
-
-    def camera(self, *, world: World) -> Camera[FieldOfViewCameraModel]:
-        """
-        :param world: The world holding the robot.
-        :return: The camera of :attr:`camera_type` in ``world``.
-        """
-        [camera] = world.get_semantic_annotations_by_type(self.camera_type)
-        return camera
-
-    def take_image(self, *, world: World) -> CameraImage:
-        """
-        :param world: The world of the running simulation.
-        :return: What the camera sees now.
-        """
         camera = self.camera(world=world)
         resolution = camera.resolution
-        frame = self.simulation.simulator.capture_rgbd(
-            camera_name=camera.root.name.name,
-            height=resolution.height,
-            width=resolution.width,
-        ).result
-        return CameraImage(
-            frame=frame,
+        image = CameraImage(
+            frame=self.simulation.simulator.capture_rgbd(
+                camera_name=camera.root.name.name,
+                height=resolution.height,
+                width=resolution.width,
+            ).result,
             camera_model=PinholeCameraModel.from_field_of_view(
                 resolution=resolution, field_of_view=camera.field_of_view
             ),
         )
-
-    def seat_marks(self, *, world: World) -> list[ImageMark]:
-        """
-        :param world: The world of the running simulation.
-        :return: A mark for every seat place :class:`WorldSeatPerception` reports in
-            view, telling whether somebody sits on it.
-        """
         [robot] = world.get_semantic_annotations_by_type(self.robot_type)
-        return [
+        seat_marks = [
             ImageMark.from_shapes(
                 shapes=report.seat_place.area,
                 world=world,
@@ -398,14 +369,7 @@ class SimulatedCameraView(SimulatedPerception):
             for report in WorldSeatPerception().report_seats(robot)
             if report.seat_place is not None
         ]
-
-    def person_marks(self, *, world: World) -> list[ImageMark]:
-        """
-        :param world: The world of the running simulation.
-        :return: A mark for every person the camera sees.
-        """
-        camera = self.camera(world=world)
-        return [
+        person_marks = [
             ImageMark.from_shapes(
                 shapes=person.root.collision,
                 world=world,
@@ -415,3 +379,16 @@ class SimulatedCameraView(SimulatedPerception):
             for person in world.get_semantic_annotations_by_type(Human)
             if VisibleTo(entity=person.root, camera=camera)()
         ]
+        self.window.show(image=image.annotated(marks=seat_marks + person_marks))
+
+    def stop_perceiving(self) -> None:
+        self.window.close()
+        self.simulation = None
+
+    def camera(self, *, world: World) -> Camera[FieldOfViewCameraModel]:
+        """
+        :param world: The world holding the robot.
+        :return: The camera of :attr:`camera_type` in ``world``.
+        """
+        [camera] = world.get_semantic_annotations_by_type(self.camera_type)
+        return camera

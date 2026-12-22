@@ -1,5 +1,6 @@
 """
-Single steps of :class:`~coraplex.guest_guiding.GuestGuidingDemonstration`, each run on
+Single steps of
+:class:`~coraplex.guest_guiding.demonstration.GuestGuidingDemonstration`, each run on
 its own from where the robot stands, to try them one at a time.
 """
 
@@ -9,9 +10,12 @@ import time
 from dataclasses import dataclass
 from datetime import timedelta
 
-from coraplex.guest_guiding import GuestGuidingDemonstration, GuidingReport
+from coraplex.guest_guiding.demonstration import (
+    GuestGuidingDemonstration,
+    GuidingReport,
+)
 from coraplex.robot_plans.actions.core.robot_body import MoveTorsoAction
-from coraplex.sofa_demonstrations import FreeSeatSentence
+from coraplex.guest_guiding.sofa import FreeSeatSentence
 from semantic_digital_twin.datastructures.definitions import TorsoState
 from semantic_digital_twin.world import World
 

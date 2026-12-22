@@ -17,7 +17,7 @@ from rclpy.serialization import serialize_message
 from sensor_msgs.msg import CompressedImage
 from tf2_msgs.msg import TFMessage
 
-from coraplex.camera_recordings import (
+from coraplex.cameras.recordings import (
     CameraRecordingReplay,
     RecordedCameraMount,
     RecordedFrame,
@@ -25,8 +25,8 @@ from coraplex.camera_recordings import (
     RecordingLoop,
     TransformTopic,
 )
-from coraplex.exceptions import RecordedCameraNotOnBase
-from coraplex.guest_guiding_recordings import (
+from coraplex.cameras.exceptions import RecordedCameraNotOnBase
+from coraplex.guest_guiding.recordings import (
     GuestRecordings,
     RecordedGuestGuidingDemonstration,
 )
@@ -38,7 +38,7 @@ from semantic_digital_twin.adapters.ros.semdt_to_ros2_converters import (
     HomogeneousTransformationMatrixToRos2Converter,
 )
 
-from .test_guest_guiding import requires_hsr
+from ..test_guest_guiding.test_demonstration import requires_hsr
 
 # %% a recording
 

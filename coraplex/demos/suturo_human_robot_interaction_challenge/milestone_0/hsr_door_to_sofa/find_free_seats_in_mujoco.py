@@ -9,7 +9,7 @@ Run it from this folder, naming the seat places a person sits on::
 from __future__ import annotations
 
 from coraplex.plans.executors import ForwardDrivingPlanExecutor
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
 from free_seats_demonstration import main
 
 # %% running it

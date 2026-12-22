@@ -46,10 +46,10 @@ An empty sofa takes about 6 to 7 minutes in MuJoCo.
 
 ## The code
 
-`GuestGuidingDemonstration` in `coraplex/src/coraplex/guest_guiding.py` lets its `host`
+`GuestGuidingDemonstration` in `coraplex/src/coraplex/guest_guiding/demonstration.py` lets its `host`
 talk with each guest. The hosts that introduce the guests, `ScriptedHost` and
-`ListeningHost`, are in `coraplex/src/coraplex/guest_introductions.py`; the voice that
-speaks out loud is `SpokenVoice` in `coraplex/src/coraplex/spoken_voice.py`, and the
-camera window is `SimulatedCameraView` in `coraplex/src/coraplex/camera_view.py`.
+`ListeningHost`, are in `coraplex/src/coraplex/guest_guiding/introductions.py`; the voice that
+speaks out loud is `SpokenVoice` in `coraplex/src/coraplex/voices/spoken.py`, and the
+camera window is `SimulatedCameraView` in `coraplex/src/coraplex/cameras/view.py`.
 
 Never run on the real robot.

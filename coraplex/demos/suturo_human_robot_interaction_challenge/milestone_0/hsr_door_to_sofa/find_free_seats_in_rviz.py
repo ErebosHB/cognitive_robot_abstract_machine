@@ -17,7 +17,7 @@ import threading
 import rclpy
 
 from coraplex.plans.executors import KinematicallySimulatedPlanExecutor
-from coraplex.sofa_demonstrations import DoorToSofaDemonstration
+from coraplex.guest_guiding.sofa import DoorToSofaDemonstration
 from free_seats_demonstration import main
 from semantic_digital_twin.adapters.ros.tf_publisher import TFPublisher
 from semantic_digital_twin.adapters.ros.visualization.viz_marker import (
