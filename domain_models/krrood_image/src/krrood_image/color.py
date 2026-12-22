@@ -162,6 +162,30 @@ class Color:
         return color
 
     @classmethod
+    def from_linear_red_green_blue(
+        cls,
+        *,
+        red: float,
+        green: float,
+        blue: float,
+        opacity: float = 1.0,
+    ) -> Self:
+        """
+        Create a color from linear red, green and blue channels, such as the base color
+        of a glTF material, encoding each channel with the sRGB transfer function of IEC
+        61966-2-1 the way a display shows it.
+
+        The opacity stays as it is.
+        """
+        linear = np.array([red, green, blue], dtype=float)
+        encoded = np.where(
+            linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055
+        )
+        return cls.from_red_green_blue(
+            red=encoded[0], green=encoded[1], blue=encoded[2], opacity=opacity
+        )
+
+    @classmethod
     def from_hexadecimal(
         cls,
         *,

@@ -42,6 +42,7 @@ from krrood.patterns.subclass_safe_generic import SubClassSafeGeneric
 from krrood.utils import get_full_class_name, recursive_subclasses
 from scipy.spatial.transform import Rotation
 from trimesh.visual import TextureVisuals
+from trimesh.visual.material import PBRMaterial
 
 from semantic_digital_twin.callbacks.callback import (
     ModelChangeCallback,
@@ -1331,6 +1332,12 @@ class MujocoEquality(SimulatorAdditionalProperty):
     Additional properties representing a MuJoCo equality constraint in the world model.
     """
 
+    name: str = ""
+    """
+    The name of the equality constraint, by which a viewer lists it; an empty name
+    leaves it unnamed.
+    """
+
     type: mujoco.mjtEq = field(kw_only=True)
     """
     The type of the equality constraint.
@@ -1354,6 +1361,20 @@ class MujocoEquality(SimulatorAdditionalProperty):
     data: list[float] = field(kw_only=True)
     """
     The data associated with the equality constraint.
+    """
+
+    solver_reference: list[float] = field(default_factory=lambda: [0.02, 1.0])
+    """
+    Constraint solver parameters for resolving a violation of the equality constraint:
+    its time constant, in seconds, and its damping ratio.
+    """
+
+    solver_impedance: list[float] = field(
+        default_factory=lambda: [0.9, 0.95, 0.001, 0.5, 2]
+    )
+    """
+    Constraint solver parameters for how hard the equality constraint holds as it is
+    violated.
     """
 
 
@@ -1762,12 +1783,15 @@ class MujocoMeshConverter(MujocoGeomConverter, MeshConverter):
         every candidate is resolved against that mesh's directory rather than the process
         working directory. An already absolute candidate passes through unchanged.
 
-        :param material: The trimesh material (``TextureVisuals.material``) to resolve.
+        :param material: The trimesh material (``TextureVisuals.material``) to resolve;
+            a physically based one, as glTF files carry, is read as its simple equivalent.
         :param mesh_directory: Directory of the mesh file the material came from.
         :return: The texture's file path, or ``None`` if the material has no image at
             all (a flat colour with no texture) or a programmatically generated image
             with no backing file.
         """
+        if isinstance(material, PBRMaterial):
+            material = material.to_simple()
         image = material.image
         if image is None:
             return None
@@ -2903,6 +2927,24 @@ class WavefrontCopy:
 
 
 @dataclass(kw_only=True)
+class PaintedPart:
+    """
+    The part of a mesh file that one flat material paints, without a texture, copied to a
+    file of its own: a MuJoCo geom carries a single color.
+    """
+
+    mesh_file_path: str
+    """
+    The copy.
+    """
+
+    color: Color
+    """
+    The color the material paints the part, as a display shows it.
+    """
+
+
+@dataclass(kw_only=True)
 class MujocoBuilder(MultiSimBuilder):
     """
     A builder to build a world in the Mujoco simulator.
@@ -2945,6 +2987,14 @@ class MujocoBuilder(MultiSimBuilder):
     geoms is copied, and its texture registered, once.
     """
 
+    _painted_parts: dict[str, list[PaintedPart]] = field(
+        default_factory=dict, init=False, repr=False
+    )
+    """
+    Memoizes :meth:`_painted_parts_of` by input path, so a mesh referenced by many geoms
+    is split once.
+    """
+
     def _start_build(self, *, file_path: str) -> None:
         self.spec = mujoco.MjSpec()
         self.spec.modelname = "scene"
@@ -2956,6 +3006,7 @@ class MujocoBuilder(MultiSimBuilder):
         self.spec.compiler.boundmass = self.minimum_mass
         self.spec.compiler.boundinertia = self.minimum_inertia
         self._thickened_mesh_paths = {}
+        self._painted_parts = {}
 
     def _end_build(self, *, file_path: str) -> None:
         self._build_contact_exclusions()
@@ -3034,6 +3085,24 @@ class MujocoBuilder(MultiSimBuilder):
             entity=shape, visible=is_visible, collidable=is_collidable
         )
         parent_body_spec = self.body_spec_of(entity=parent)
+        painted_parts = (
+            self._painted_parts_of(mesh_file_path=str(shape.local_file))
+            if isinstance(shape, Mesh) and is_visible and not is_collidable
+            else []
+        )
+        if painted_parts:
+            for index, painted_part in enumerate(painted_parts):
+                self._add_geom(
+                    parent_body_spec=parent_body_spec,
+                    shape=shape,
+                    geom_props=self._painted_part_geom_props(
+                        geom_props=geom_props,
+                        painted_part=painted_part,
+                        index=index,
+                    ),
+                    is_collidable=is_collidable,
+                )
+            return
         if geom_props["type"] == mujoco.mjtGeom.mjGEOM_MESH:
             if not self._parse_geom(geom_props=geom_props):
                 logger.warning(
@@ -3050,6 +3119,30 @@ class MujocoBuilder(MultiSimBuilder):
                     texture_repeat=texture_repeat,
                     texture_uniform=texture_uniform,
                 )
+        self._add_geom(
+            parent_body_spec=parent_body_spec,
+            shape=shape,
+            geom_props=geom_props,
+            is_collidable=is_collidable,
+        )
+
+    def _add_geom(
+        self,
+        *,
+        parent_body_spec: mujoco.MjsBody,
+        shape: Shape,
+        geom_props: dict[str, Any],
+        is_collidable: bool,
+    ) -> None:
+        """
+        Add a geom to a body of the spec, with the contact and MuJoCo properties of the
+        shape it shows.
+
+        :param parent_body_spec: The body the geom belongs to.
+        :param shape: The shape the geom shows.
+        :param geom_props: The geom's properties.
+        :param is_collidable: Whether the geom takes part in contacts.
+        """
         contact = shape.get_simulator_property_of_type(property_type=ContactParameters)
         if contact is not None:
             geom_props["friction"] = contact.friction.to_list()
@@ -3078,6 +3171,91 @@ class MujocoBuilder(MultiSimBuilder):
                 entity_type=mujoco.mjtObj.mjOBJ_GEOM,
                 action="add",
             )
+
+    def _painted_part_geom_props(
+        self, *, geom_props: dict[str, Any], painted_part: PaintedPart, index: int
+    ) -> dict[str, Any]:
+        """
+        :param geom_props: The properties of the geom of the whole mesh.
+        :param painted_part: A part of the mesh's file.
+        :param index: The part's position among the parts of the file.
+        :return: The properties of the geom showing only the part, in its color.
+        """
+        mesh_entity = geom_props["mesh"]
+        part_props = {
+            key: value
+            for key, value in geom_props.items()
+            if key not in ("mesh", "texture_file_path")
+        }
+        part_props["name"] = f"{geom_props['name']}_{index}"
+        part_props[MujocoGeomConverter.rgba_str] = list(
+            painted_part.color.to_red_green_blue_opacity()
+        )
+        part_props["meshname"] = self._mesh_name_for(
+            mesh_file_path=self._thicken_if_near_planar(
+                mesh_file_path=painted_part.mesh_file_path
+            ),
+            mesh_scale=[mesh_entity.scale.x, mesh_entity.scale.y, mesh_entity.scale.z],
+            file_T_mesh=mesh_entity.file_T_mesh,
+        )
+        return part_props
+
+    def _painted_parts_of(self, *, mesh_file_path: str) -> list[PaintedPart]:
+        """
+        Split a binary glTF file whose parts are painted by flat materials into one copy
+        for each material, in the order the file holds its parts.
+
+        :param mesh_file_path: The mesh file.
+        :return: The copies, or none if the file is not binary glTF or a part of it has
+            a texture or no physically based material, which keeps the file whole.
+        """
+        if mesh_file_path in self._painted_parts:
+            return self._painted_parts[mesh_file_path]
+        self._painted_parts[mesh_file_path] = []
+        if Path(mesh_file_path).suffix.removeprefix(".").lower() != MeshFileFormat.GLB:
+            return []
+        file_scene = trimesh.load_scene(mesh_file_path, process=False)
+        surfaces_by_color: dict[tuple[int, ...], list[trimesh.Trimesh]] = {}
+        placements = [
+            file_scene.graph[node]
+            for geometry_name in file_scene.geometry
+            for node in file_scene.graph.geometry_nodes[geometry_name]
+        ]
+        for file_T_part, geometry_name in placements:
+            part = file_scene.geometry[geometry_name]
+            if not (
+                isinstance(part, trimesh.Trimesh)
+                and isinstance(part.visual, TextureVisuals)
+                and isinstance(part.visual.material, PBRMaterial)
+                and part.visual.material.baseColorTexture is None
+            ):
+                return []
+            surface = trimesh.Trimesh(
+                vertices=part.vertices, faces=part.faces, process=False
+            )
+            surface.apply_transform(file_T_part)
+            color = tuple(
+                int(channel) for channel in part.visual.material.baseColorFactor
+            )
+            surfaces_by_color.setdefault(color, []).append(surface)
+        painted_parts = []
+        for index, (color, surfaces) in enumerate(surfaces_by_color.items()):
+            copy_file_path = self._asset_file_path_for(
+                source_file_path=mesh_file_path,
+                suffix=f"_{index}.{MeshFileFormat.OBJ}",
+            )
+            trimesh.util.concatenate(surfaces).export(copy_file_path)
+            red, green, blue, opacity = (channel / 255 for channel in color)
+            painted_parts.append(
+                PaintedPart(
+                    mesh_file_path=copy_file_path,
+                    color=Color.from_linear_red_green_blue(
+                        red=red, green=green, blue=blue, opacity=opacity
+                    ),
+                )
+            )
+        self._painted_parts[mesh_file_path] = painted_parts
+        return painted_parts
 
     def _create_stl_from_dae_mesh(
         self, *, original_mesh_file_path: str, stl_file_path: str
@@ -3603,11 +3781,14 @@ class MujocoBuilder(MultiSimBuilder):
         for mujoco_equality in self.world.simulator_additional_properties:
             if isinstance(mujoco_equality, MujocoEquality):
                 equality = self.spec.add_equality()
+                equality.name = mujoco_equality.name
                 equality.type = mujoco_equality.type
                 equality.objtype = mujoco_equality.object_type
                 equality.name1 = mujoco_equality.name_1
                 equality.name2 = mujoco_equality.name_2
                 equality.data = mujoco_equality.data
+                equality.solref = mujoco_equality.solver_reference
+                equality.solimp = mujoco_equality.solver_impedance
 
     def _build_tendons(self):
         """

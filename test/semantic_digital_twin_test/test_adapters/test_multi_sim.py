@@ -16,7 +16,8 @@ import pytest
 import numpy
 import trimesh
 from PIL import Image
-from trimesh.visual.material import SimpleMaterial
+from trimesh.visual import TextureVisuals
+from trimesh.visual.material import PBRMaterial, SimpleMaterial
 
 from semantic_digital_twin.adapters.mesh import STLParser
 from semantic_digital_twin.adapters.urdf import URDFParser
@@ -68,6 +69,7 @@ from semantic_digital_twin.adapters.multi_sim import (
     MujocoActuator,
     MujocoBuilder,
     MujocoContactDimensionality,
+    MujocoEquality,
     MujocoGeom,
     MujocoLight,
     MujocoSynchronizer,
@@ -428,6 +430,75 @@ def test_builder_assigns_material_to_every_geom_sharing_a_texture(tmp_path):
     assert materials["quad_0"] != ""
 
 
+def _write_painted_gltf_tetrahedra(directory, colors) -> str:
+    """
+    Writes a binary glTF file holding one tetrahedron for each color, each painted by a
+    flat material of its own with that color as its linear base color, and returns the
+    file's path.
+    """
+    scene = trimesh.Scene()
+    for index, color in enumerate(colors):
+        tetrahedron = trimesh.Trimesh(
+            vertices=[
+                [index, 0.0, 0.0],
+                [index + 1.0, 0.0, 0.0],
+                [index, 1.0, 0.0],
+                [index, 0.0, 1.0],
+            ],
+            faces=[[0, 2, 1], [0, 1, 3], [0, 3, 2], [1, 2, 3]],
+            process=False,
+        )
+        tetrahedron.visual = TextureVisuals(
+            material=PBRMaterial(name=f"paint_{index}", baseColorFactor=color)
+        )
+        scene.add_geometry(tetrahedron, geom_name=f"part_{index}")
+    mesh_file = directory / "painted.glb"
+    scene.export(mesh_file)
+    return str(mesh_file)
+
+
+def test_builder_gives_each_flat_material_of_a_gltf_mesh_a_geom_of_its_color(
+    tmp_path,
+):
+    """
+    A MuJoCo geom carries one color, so a glTF mesh that paints its parts with flat
+    materials becomes one visual geom for each material, colored as a display shows the
+    material's linear base color.
+    """
+    colors = [(140, 3, 3, 255), (219, 222, 219, 178)]
+    world = World()
+    with world.modify_world():
+        root = Body(name=PrefixedName(name="root"))
+        world.add_body(body=root)
+        body = Body(
+            name=PrefixedName(name="painted"),
+            visual=ShapeCollection(
+                shapes=[
+                    Mesh(
+                        filename=_write_painted_gltf_tetrahedra(tmp_path, colors),
+                        scale=Scale(x=1, y=1, z=1),
+                    )
+                ]
+            ),
+        )
+        world.add_kinematic_structure_entity(kinematic_structure_entity=body)
+        world.add_connection(connection=FixedConnection(parent=root, child=body))
+
+    builder = MujocoBuilder()
+    builder.build_world(world=world, file_path=str(tmp_path / "scene.xml"))
+
+    [painted] = [body for body in builder.spec.bodies if body.name == "painted"]
+    expected = [
+        Color.from_linear_red_green_blue(
+            red=red / 255, green=green / 255, blue=blue / 255, opacity=opacity / 255
+        ).to_red_green_blue_opacity()
+        for red, green, blue, opacity in colors
+    ]
+    assert [tuple(geom.rgba) for geom in painted.geoms] == [
+        pytest.approx(color, abs=1e-6) for color in expected
+    ]
+
+
 def test_builder_does_not_confuse_different_textures_sharing_a_basename(tmp_path):
     """
     Regression test: RoboCasa's asset pipeline reuses generic texture basenames (e.g.
@@ -453,6 +524,73 @@ def test_builder_does_not_confuse_different_textures_sharing_a_basename(tmp_path
     assert materials["quad_0"] != materials["quad_1"]
     texture_files = {texture.name: texture.file for texture in builder.spec.textures}
     assert len(texture_files) == 2
+
+
+def test_builder_names_an_equality_constraint_as_its_property_does(tmp_path):
+    """
+    An equality constraint carries the name its property gives it, so that a viewer
+    lists it by that name.
+    """
+    world = World()
+    with world.modify_world():
+        root = Body(name=PrefixedName(name="root"))
+        part = Body(name=PrefixedName(name="part"))
+        world.add_connection(
+            connection=Connection6DoF.create_with_dofs(
+                world=world, parent=root, child=part
+            )
+        )
+    seat = MujocoEquality(
+        name="part_seat",
+        type=mujoco.mjtEq.mjEQ_WELD,
+        object_type=mujoco.mjtObj.mjOBJ_BODY,
+        name_1="part",
+        name_2="root",
+        data=[0.0] * mujoco.mjNEQDATA,
+    )
+    with world.modify_world():
+        world.add_simulator_property(simulator_property=seat)
+
+    builder = MujocoBuilder()
+    builder.build_world(world=world, file_path=str(tmp_path / "scene.xml"))
+
+    assert [equality.name for equality in builder.spec.equalities] == [seat.name]
+
+
+def test_builder_resolves_an_equality_constraint_as_stiffly_as_its_property_asks(
+    tmp_path,
+):
+    """
+    An equality constraint resolves with the solver reference and impedance its property
+    gives it, so that a weld can hold its part more stiffly than MuJoCo's default.
+    """
+    world = World()
+    with world.modify_world():
+        root = Body(name=PrefixedName(name="root"))
+        part = Body(name=PrefixedName(name="part"))
+        world.add_connection(
+            connection=Connection6DoF.create_with_dofs(
+                world=world, parent=root, child=part
+            )
+        )
+    seat = MujocoEquality(
+        type=mujoco.mjtEq.mjEQ_WELD,
+        object_type=mujoco.mjtObj.mjOBJ_BODY,
+        name_1="part",
+        name_2="root",
+        data=[0.0] * mujoco.mjNEQDATA,
+        solver_reference=[0.002, 1.0],
+        solver_impedance=[0.95, 0.99, 0.002, 0.5, 2.0],
+    )
+    with world.modify_world():
+        world.add_simulator_property(simulator_property=seat)
+
+    builder = MujocoBuilder()
+    builder.build_world(world=world, file_path=str(tmp_path / "scene.xml"))
+
+    [equality] = builder.spec.equalities
+    assert list(equality.solref) == [0.002, 1.0]
+    assert list(equality.solimp) == [0.95, 0.99, 0.002, 0.5, 2.0]
 
 
 def test_builder_writes_a_light_attached_to_a_body(tmp_path):

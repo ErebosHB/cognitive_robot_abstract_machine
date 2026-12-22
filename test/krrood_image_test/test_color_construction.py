@@ -44,6 +44,20 @@ def test_red_green_blue_factory_accepts_explicit_channels() -> None:
     assert color.to_red_green_blue_opacity() == (0.25, 0.5, 0.75, 0.5)
 
 
+def test_linear_channels_are_encoded_with_the_srgb_transfer_function() -> None:
+    """
+    A linear channel below the knee of the sRGB curve is scaled by 12.92, one above it
+    follows the curve's power law, and the opacity stays as it is.
+    """
+    color = Color.from_linear_red_green_blue(
+        red=0.002, green=0.5, blue=1.0, opacity=0.5
+    )
+
+    assert color.to_red_green_blue_opacity() == pytest.approx(
+        (0.02584, 1.055 * 0.5 ** (1 / 2.4) - 0.055, 1.0, 0.5)
+    )
+
+
 def test_default_color_is_opaque_white() -> None:
     """
     The generated dataclass constructor defaults to opaque white.
