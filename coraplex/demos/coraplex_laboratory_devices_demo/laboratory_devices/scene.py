@@ -42,6 +42,7 @@ from semantic_digital_twin.world_description.connections import (
 from semantic_digital_twin.world_description.contact import (
     ContactFriction,
     ContactParameters,
+    ContactStiffness,
 )
 from semantic_digital_twin.world_description.geometry import Box, Scale
 from semantic_digital_twin.world_description.shape_collection import ShapeCollection
@@ -269,6 +270,15 @@ class DeviceScene:
     two frictions; with 1.0 between them, a probe pulled at a slant jams in its clip.
     """
 
+    contact_time_constant: timedelta = timedelta(milliseconds=2)
+    """
+    How fast a contact of the scene, the floor's too, pushes two surfaces apart,
+    critically damped, as fast as a weld.
+
+    With MuJoCo's 20 ms, a tip dropped 2 cm into its hole sinks 5 mm through the ledge
+    its collar rests on.
+    """
+
     contact_category_count: int = 30
     """
     How many contact categories the assemblies can have: MuJoCo's ``contype`` has 32
@@ -323,7 +333,7 @@ class DeviceScene:
         self._weld_loose_parts(world=world)
         self._carry_mechanism(world=world)
         self._separate_assemblies(world=world)
-        self._give_surfaces_friction(world=world)
+        self._give_surfaces_contact_parameters(world=world)
         return world
 
     def _lay_out_floor(self, *, world: World) -> None:
@@ -765,19 +775,25 @@ class DeviceScene:
                     )
                 )
 
-    def _give_surfaces_friction(self, *, world: World) -> None:
+    def _give_surfaces_contact_parameters(self, *, world: World) -> None:
         """
-        Give every collision shape of the device :attr:`contact_friction`.
+        Give every collision shape of the scene contacts as stiff as
+        :attr:`contact_time_constant`, with :attr:`contact_friction` on the device and
+        MuJoCo's friction on the floor.
         """
         scenery = {SceneBody.SCENE, SceneBody.FLOOR}
+        stiffness = ContactStiffness(time_constant=self.contact_time_constant)
         with world.modify_world():
             for body in world.bodies:
-                if body.name.name in scenery:
-                    continue
+                friction = (
+                    ContactFriction()
+                    if body.name.name in scenery
+                    else self.contact_friction
+                )
                 for shape in body.collision.shapes:
                     shape.add_simulator_property(
                         simulator_property=ContactParameters(
-                            friction=self.contact_friction
+                            friction=friction, stiffness=stiffness
                         )
                     )
 

@@ -585,7 +585,7 @@ def test_the_device_slides_on_itself_more_easily_than_on_the_floor(cup_scene):
         if body.collision.shapes
     }
 
-    assert frictions.pop("floor") == [None]
+    assert frictions.pop("floor") == [(1.0, 0.005, 0.0001)]
     assert frictions == {
         name: [(0.3, 0.0, 0.0)]
         for name in [
@@ -645,6 +645,24 @@ def autosampler_scene(laboratory_devices, tmp_path):
         device=laboratory_devices.devices.LaboratoryDevice.GANTRY_AUTOSAMPLER,
         models=laboratory_devices.models.CheckedOutModels(checkout=tmp_path),
     )
+
+
+def test_every_contact_of_the_scene_pushes_its_surfaces_apart_within_2_ms(cup_scene):
+    world = cup_scene.build_world()
+
+    time_constants = {
+        (
+            contact.stiffness.time_constant,
+            contact.stiffness.damping_ratio,
+        )
+        for body in world.bodies
+        for shape in body.collision.shapes
+        for contact in [
+            shape.get_simulator_property_of_type(property_type=ContactParameters)
+        ]
+    }
+
+    assert time_constants == {(timedelta(milliseconds=2), 1.0)}
 
 
 def test_a_loose_piece_is_welded_into_its_holder_with_names_of_its_own(
@@ -905,6 +923,17 @@ class SimulatedDevice:
             self.simulation.simulator.get_joint_value(joint_name=servo.name.name).result
         )
 
+    def bodies_touching(self, *, body_name: str) -> set[str]:
+        """
+        :param body_name: The name of a body.
+        :return: The names of the bodies outside its branch that its branch touches.
+        """
+        return set(
+            self.simulation.simulator.get_contact_bodies(
+                body_name=body_name, including_children=True
+            ).result
+        )
+
     def command(self, *, servos_and_positions: dict[PositionServo, float]) -> None:
         """
         Command servos to positions through the world, as a controller does.
@@ -933,12 +962,7 @@ def commanded_target(*, world: World, servo: PositionServo) -> float:
         farther than that, else :func:`halfway_target`.
     """
     halfway = halfway_target(servo=servo)
-    [joint] = [
-        connection
-        for connection in world.connections
-        if isinstance(connection, ScrewAxisConnection)
-        and connection.name.name == servo.name.name
-    ]
+    joint = joint_of(world=world, servo=servo)
     sliding = np.allclose(joint.screw_axis.rotation_per_unit_position.to_np()[:3], 0.0)
     carried = any(
         isinstance(connection, Connection6DoF)
@@ -949,6 +973,50 @@ def commanded_target(*, world: World, servo: PositionServo) -> float:
     if sliding and carried and abs(halfway) > CARRIED_LIFT:
         return math.copysign(CARRIED_LIFT, halfway)
     return halfway
+
+
+def joint_of(*, world: World, servo: PositionServo) -> ScrewAxisConnection:
+    """
+    :param servo: The servo of a joint.
+    :return: The joint.
+    """
+    [joint] = [
+        connection
+        for connection in world.connections
+        if isinstance(connection, ScrewAxisConnection)
+        and connection.name.name == servo.name.name
+    ]
+    return joint
+
+
+def meets_a_seated_part(
+    *,
+    world: World,
+    device: SimulatedDevice,
+    servo: PositionServo,
+    welds: list[MujocoEquality],
+) -> bool:
+    """
+    :param servo: The servo of a joint.
+    :param welds: The welds of the loose parts.
+    :return: Whether the part the joint moves touches a loose part held in a seat that
+        neither moves with the joint nor carries it, as a pipette's ejector meets its tip.
+    """
+    joint = joint_of(world=world, servo=servo)
+    moved = {
+        entity.name.name
+        for entity in world.get_kinematic_structure_entities_of_branch(root=joint.child)
+    }
+    met = device.bodies_touching(body_name=joint.child.name.name)
+    return any(
+        weld.name_1 in met
+        and weld.name_2 not in moved
+        and joint.parent
+        not in world.get_kinematic_structure_entities_of_branch(
+            root=world.get_body_by_name(name=weld.name_1)
+        )
+        for weld in welds
+    )
 
 
 def halfway_target(*, servo: PositionServo) -> float:
@@ -994,7 +1062,8 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
     """
     Every loose part rests in its seat, and each joint reaches the position it is
     commanded to while the loose parts stay seated: halfway to its limit, or, if a
-    loose part carries it and it slides, :data:`CARRIED_LIFT`.
+    loose part carries it and it slides, :data:`CARRIED_LIFT`. A joint whose part meets
+    a seated part on the way stops there, as a pipette's ejector stops at its tip.
     """
     inspection = laboratory_devices.inspection.DeviceInspection(
         scene=laboratory_devices.scene.DeviceScene(
@@ -1036,6 +1105,9 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
             for servo, target in targets.items()
             if abs(device.joint_position(servo=servo) - target)
             > 0.01 * abs(target) + 0.002
+            and not meets_a_seated_part(
+                world=world, device=device, servo=servo, welds=welds
+            )
         }
     finally:
         device.simulation.stop_simulation()
@@ -1046,3 +1118,63 @@ def test_a_published_device_holds_its_loose_parts_while_its_joints_move(
         if error[0] > 0.001 or error[1] > 0.01
     } == {}
     assert missed == {}
+
+
+@pytest.mark.skipif(
+    not runs_in_continuous_integration(), reason="MuJoCo tests only run in CI"
+)
+@pytest.mark.parametrize("device_name", ["pipette_tip_rack", "refill_tip_rack"])
+def test_a_released_tip_dropped_into_its_hole_comes_to_rest_in_its_seat(
+    laboratory_devices, published_models, device_name
+):
+    """
+    With the lid open, tip A1, released and let fall 2 cm into its hole, rests on the
+    ledge its collar sits on, where its weld held it.
+    """
+    inspection = laboratory_devices.inspection.DeviceInspection(
+        scene=laboratory_devices.scene.DeviceScene(
+            device=laboratory_devices.devices.LaboratoryDevice.from_command_line_name(
+                name=device_name
+            ),
+            models=published_models,
+        ),
+        headless=True,
+    )
+    world = inspection.scene.build_world()
+    tip = f"{device_name}_A1_piece"
+    [weld] = [
+        equality
+        for equality in world.simulator_additional_properties
+        if isinstance(equality, MujocoEquality) and equality.name == tip
+    ]
+    [lid] = [
+        servo
+        for servo in world.actuators
+        if isinstance(servo, PositionServo)
+        and servo.name.name == f"{device_name}_lid_joint"
+    ]
+    device = SimulatedDevice(
+        world=world, simulation=inspection.simulation_of(world=world)
+    )
+    device.simulation.start_stepped_simulation()
+    device.simulation.synchronizer.sync_rate_hz = inspection.world_sync_rate_hz
+    simulator = device.simulation.simulator
+    try:
+        device.command(servos_and_positions={lid: lid.dofs[0].limits.upper.position})
+        device.simulation.step_simulation(duration=timedelta(seconds=1.5))
+        watch = laboratory_devices.inspection.SeatedPieceWatch(
+            model=simulator._mj_model,
+            seated_pieces=inspection.scene.seated_pieces(world=world),
+        )
+        simulator._mj_data.eq_active[
+            mujoco.mj_name2id(simulator._mj_model, mujoco.mjtObj.mjOBJ_EQUALITY, tip)
+        ] = 0
+        watch.give_released_pieces_their_contacts(data=simulator._mj_data)
+        seat = np.array(simulator.get_body_position(body_name=tip).result)
+        simulator.set_body_position(body_name=tip, position=seat + [0.0, 0.0, 0.02])
+        device.simulation.step_simulation(duration=timedelta(seconds=1.0))
+        distance, _ = device.seat_error(weld=weld)
+    finally:
+        device.simulation.stop_simulation()
+
+    assert distance < 0.0005

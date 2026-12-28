@@ -61,8 +61,9 @@ in a hand; the other devices stand on the floor. Each model's `README.md` in
   follows its slider.
 - **Equality** (right panel, above Control): one weld for each loose part, named after
   the part. Untick it, and the part comes free: a pipette tip falls off its cone, a
-  probe rests loose in its holder. The unnamed entries (`equality 0`, …) couple joints
-  to each other; leave them ticked.
+  probe rests loose in its holder. A pipette's ejector stops at a tip its weld still
+  holds and pushes off a released one. The unnamed entries (`equality 0`, …) couple
+  joints to each other; leave them ticked.
 - **Moving a part**: double-click it to select it, then drag with Ctrl and the right
   mouse button to pull it, or with Ctrl and the left one to turn it. This is how a
   released probe, tip or vial is taken out. The mouse pulls in the plane of the picture,
@@ -113,7 +114,10 @@ The demo logs the names of the sliders and the welds when it starts.
   other assembly, never itself, as its parts overlap where they meet. The loose parts of
   a single body share one category and touch each other too. The device's surfaces have
   a friction of 0.3 on each other; the floor keeps MuJoCo's 1.0, and two surfaces in
-  contact take the larger of their two frictions.
+  contact take the larger of their two frictions. Every contact, the floor's too, pushes
+  its surfaces apart with a time constant of 2 ms, as a weld pulls. With MuJoCo's
+  default of 20 ms, a tip dropped 2 cm into its hole sinks 5 mm through the ledge its
+  collar rests on, and a pipette's ejector sinks into the tip it pushes.
 - **Contents**: the pieces a device's `contents.json` lists are loose parts welded into
   its contents holder, named after their places: the tips in the racks, as
   `pipette_tip_rack_A1_piece`, and the vials in the front tray, as
@@ -165,7 +169,7 @@ folder, which are downloaded with it.
 
 | File | What it covers |
 |---|---|
-| `test/coraplex_test/test_laboratory_devices_demo.py` | Downloading, checking and keeping the published files against a stand-in server; that the digests list every device's model and contents; the scene of a stand-in device (welds, servos and their stiffness and torque limits, gravity compensation, contact categories, friction, loose pieces and the tips that touch nothing until released, the viewer's camera, sync rate and solver); and, in CI, that every published device keeps its loose parts seated while all its joints move halfway to their limits, and that each joint gets there. |
+| `test/coraplex_test/test_laboratory_devices_demo.py` | Downloading, checking and keeping the published files against a stand-in server; that the digests list every device's model and contents; the scene of a stand-in device (welds, servos and their stiffness and torque limits, gravity compensation, contact categories, friction and stiffness, loose pieces and the tips that touch nothing until released, the viewer's camera, sync rate and solver); and, in CI, that every published device keeps its loose parts seated while all its joints move halfway to their limits, that each joint gets there or stops where its part meets a seated part, and that a released tip dropped into its hole comes to rest in its seat. |
 | `test/coraplex_test/test_demo_scripts.py` | That `test_demo.py` reports a failing demo. |
 | `test/semantic_digital_twin_test/test_adapters/test_multi_sim.py` | Painted parts, the name and the solver parameters of an equality constraint. |
 | `test/krrood_image_test/test_color_construction.py` | `Color.from_linear_red_green_blue`. |
@@ -178,8 +182,6 @@ folder, which are downloaded with it.
   released tip falls off its cone. A vial's cap turns and lifts on its sliders, not on a
   thread.
 - A released tip passes through the tips still in their rack, which touch nothing.
-- A released tip dropped back into its hole sinks 5 to 20 mm below its seat and stands
-  on the floor.
 - The cables of the bench meter and the autosampler are rigid. A probe taken out of its
   holder leaves its cable there.
 - A joint driven into an obstacle pushes against it as hard as its servo allows; lowering
